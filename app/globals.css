@@ -147,4 +147,22 @@
   .text-pretty {
     text-wrap: pretty;
   }
+  /* Infinite canvas dotted background */
+  .dot-grid {
+    background-color: var(--background);
+    background-image: radial-gradient(
+      var(--border) 1.2px,
+      transparent 1.2px
+    );
+    background-size: 22px 22px;
+  }
+  /* Flowing dashed edge for active workflow connections */
+  .edge-flow {
+    animation: edge-dash 0.7s linear infinite;
+  }
+  @keyframes edge-dash {
+    to {
+      stroke-dashoffset: -14;
+    }
+  }
 }

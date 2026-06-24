@@ -16,7 +16,7 @@ const fraunces = Fraunces({
   style: ['normal', 'italic'],
 })
 
-// 注：中日韩字体不走 next/font（Turbopack 无法解析 CJK 字体 src，且依赖外网）。
+// 注：中日韩字体不走 next/font（Turbopack 无法解析 CJK 字体 src，且依赖外网会导致启动崩溃）。
 // CJK 字形由 globals.css 的系统栈兜底（PingFang / Songti），Latin 仍用 Fraunces / Geist。
 
 export const metadata: Metadata = {

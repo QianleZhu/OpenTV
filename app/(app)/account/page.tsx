@@ -1,0 +1,251 @@
+"use client"
+
+import { useState } from "react"
+import Image from "next/image"
+import { Camera, Check, Link2, ShieldCheck } from "lucide-react"
+import { CURRENT_USER } from "@/lib/app-data"
+
+export default function AccountPage() {
+  const [name, setName] = useState(CURRENT_USER.name)
+  const [handle, setHandle] = useState(CURRENT_USER.handle)
+  const [bio, setBio] = useState("用 AI 把脑子里的故事讲出来。")
+  const [wechatBound, setWechatBound] = useState(CURRENT_USER.wechatBound)
+  const [saved, setSaved] = useState(false)
+
+  function save() {
+    setSaved(true)
+    setTimeout(() => setSaved(false), 2000)
+  }
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      <div className="mb-8">
+        <h2 className="font-heading text-3xl font-medium tracking-tight text-ink">个人资料</h2>
+        <p className="mt-1 text-sm text-muted-foreground">管理你的头像、昵称与账户安全。</p>
+      </div>
+
+      {/* avatar + identity */}
+      <Section title="基本信息" desc="这些信息会展示在你的创作里。">
+        <div className="flex items-center gap-5">
+          <div className="group relative">
+            <Image
+              src={CURRENT_USER.avatar || "/placeholder.svg"}
+              alt={name}
+              width={80}
+              height={80}
+              className="h-20 w-20 rounded-full object-cover"
+            />
+            <button className="absolute inset-0 flex items-center justify-center rounded-full bg-ink/50 text-paper opacity-0 transition-opacity group-hover:opacity-100">
+              <Camera className="h-5 w-5" />
+            </button>
+          </div>
+          <div>
+            <p className="text-sm font-medium text-ink">更换头像</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">JPG / PNG,建议 400×400 以上。</p>
+            <button className="mt-2 rounded-full border border-border bg-background px-3 py-1.5 text-xs text-ink transition-colors hover:border-vermilion/40">
+              上传图片
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-6 grid gap-5 sm:grid-cols-2">
+          <Field label="昵称" value={name} onChange={setName} />
+          <Field label="用户名" value={handle} onChange={setHandle} />
+        </div>
+        <div className="mt-5">
+          <label className="block">
+            <span className="mb-2 block text-xs tracking-[0.15em] text-muted-foreground">简介</span>
+            <textarea
+              value={bio}
+              onChange={(e) => setBio(e.target.value)}
+              rows={2}
+              className="w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-sm text-ink outline-none transition-colors focus:border-vermilion"
+            />
+          </label>
+        </div>
+        <div className="mt-5 flex items-center gap-3">
+          <button
+            onClick={save}
+            className="inline-flex items-center gap-1.5 rounded-full bg-ink px-5 py-2.5 text-sm font-medium text-paper transition-opacity hover:opacity-90"
+          >
+            {saved ? <Check className="h-4 w-4" /> : null}
+            {saved ? "已保存" : "保存修改"}
+          </button>
+        </div>
+      </Section>
+
+      {/* email / account */}
+      <Section title="账户" desc="登录邮箱与会员信息。">
+        <Row label="登录邮箱" value={CURRENT_USER.email} action="更换" />
+        <Row label="会员套餐" value={CURRENT_USER.plan} action="管理" badge />
+        <Row label="加入时间" value={CURRENT_USER.joinedAt} />
+      </Section>
+
+      {/* security */}
+      <Section title="安全" desc="密码与账户保护。">
+        <PasswordBlock />
+      </Section>
+
+      {/* connected accounts */}
+      <Section title="绑定账号" desc="绑定后可用于快捷登录与消息通知。">
+        <div className="flex items-center justify-between rounded-xl border border-border bg-background px-4 py-3.5">
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[oklch(0.62_0.13_150)] text-paper">
+              <Link2 className="h-4 w-4" />
+            </span>
+            <div>
+              <p className="text-sm font-medium text-ink">微信</p>
+              <p className="text-xs text-muted-foreground">
+                {wechatBound ? "已绑定 · 微信昵称「林深」" : "未绑定"}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => setWechatBound((v) => !v)}
+            className={`rounded-full border px-4 py-1.5 text-sm transition-colors ${
+              wechatBound
+                ? "border-border text-muted-foreground hover:text-ink"
+                : "border-ink bg-ink text-paper hover:opacity-90"
+            }`}
+          >
+            {wechatBound ? "解绑" : "绑定微信"}
+          </button>
+        </div>
+      </Section>
+    </div>
+  )
+}
+
+function Section({
+  title,
+  desc,
+  children,
+}: {
+  title: string
+  desc: string
+  children: React.ReactNode
+}) {
+  return (
+    <section className="mb-5 rounded-2xl border border-border bg-card p-6">
+      <div className="mb-5">
+        <h3 className="font-heading text-lg font-medium text-ink">{title}</h3>
+        <p className="mt-0.5 text-sm text-muted-foreground">{desc}</p>
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function Field({
+  label,
+  value,
+  onChange,
+}: {
+  label: string
+  value: string
+  onChange: (v: string) => void
+}) {
+  return (
+    <label className="block">
+      <span className="mb-2 block text-xs tracking-[0.15em] text-muted-foreground">{label}</span>
+      <input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-ink outline-none transition-colors focus:border-vermilion"
+      />
+    </label>
+  )
+}
+
+function Row({
+  label,
+  value,
+  action,
+  badge,
+}: {
+  label: string
+  value: string
+  action?: string
+  badge?: boolean
+}) {
+  return (
+    <div className="flex items-center justify-between border-b border-border py-3.5 last:border-0">
+      <span className="text-sm text-muted-foreground">{label}</span>
+      <div className="flex items-center gap-3">
+        <span
+          className={`text-sm ${
+            badge
+              ? "rounded-full border border-vermilion/40 bg-vermilion/10 px-2.5 py-0.5 text-vermilion"
+              : "text-ink"
+          }`}
+        >
+          {value}
+        </span>
+        {action && (
+          <button className="text-sm text-muted-foreground transition-colors hover:text-vermilion">
+            {action}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function PasswordBlock() {
+  const [editing, setEditing] = useState(false)
+  if (!editing) {
+    return (
+      <div className="flex items-center justify-between rounded-xl border border-border bg-background px-4 py-3.5">
+        <div className="flex items-center gap-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-muted text-ink">
+            <ShieldCheck className="h-4 w-4" />
+          </span>
+          <div>
+            <p className="text-sm font-medium text-ink">登录密码</p>
+            <p className="text-xs text-muted-foreground">上次修改于 30 天前</p>
+          </div>
+        </div>
+        <button
+          onClick={() => setEditing(true)}
+          className="rounded-full border border-border px-4 py-1.5 text-sm text-ink transition-colors hover:border-vermilion/40"
+        >
+          修改密码
+        </button>
+      </div>
+    )
+  }
+  return (
+    <div className="grid gap-4">
+      <PwField label="当前密码" />
+      <PwField label="新密码" />
+      <PwField label="确认新密码" />
+      <div className="flex gap-3">
+        <button
+          onClick={() => setEditing(false)}
+          className="rounded-full bg-ink px-5 py-2.5 text-sm font-medium text-paper transition-opacity hover:opacity-90"
+        >
+          更新密码
+        </button>
+        <button
+          onClick={() => setEditing(false)}
+          className="px-4 py-2.5 text-sm text-muted-foreground hover:text-ink"
+        >
+          取消
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function PwField({ label }: { label: string }) {
+  return (
+    <label className="block">
+      <span className="mb-2 block text-xs tracking-[0.15em] text-muted-foreground">{label}</span>
+      <input
+        type="password"
+        placeholder="••••••••"
+        className="w-full max-w-sm rounded-lg border border-border bg-background px-3 py-2 text-sm text-ink outline-none transition-colors focus:border-vermilion"
+      />
+    </label>
+  )
+}

@@ -4,6 +4,7 @@ import { useState } from "react"
 import { motion, AnimatePresence } from "motion/react"
 import { ArrowRight, Loader2 } from "lucide-react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 
 type Mode = "login" | "register"
 
@@ -34,12 +35,13 @@ function Field({
 export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
   const [mode, setMode] = useState<Mode>(defaultMode)
   const [loading, setLoading] = useState(false)
+  const router = useRouter()
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setLoading(true)
     // front-end demo only — no real auth
-    setTimeout(() => setLoading(false), 1400)
+    setTimeout(() => router.push("/workspace"), 1000)
   }
 
   return (

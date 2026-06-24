@@ -1,0 +1,144 @@
+"use client"
+
+import Link from "next/link"
+import Image from "next/image"
+import { usePathname } from "next/navigation"
+import { motion } from "motion/react"
+import {
+  LayoutGrid,
+  Sparkles,
+  Wallet,
+  User,
+  Settings,
+  LifeBuoy,
+  ChevronRight,
+  Compass,
+} from "lucide-react"
+import { CURRENT_USER, CREDIT_ACCOUNT } from "@/lib/app-data"
+
+const nav = [
+  { href: "/workspace", label: "工作台", icon: LayoutGrid, hint: "你的所有创作" },
+  { href: "/market", label: "市场", icon: Compass, hint: "发现与 fork 别人的创作" },
+  { href: "/billing", label: "积分与账单", icon: Wallet, hint: "用量与充值" },
+]
+
+const accountNav = [
+  { href: "/account", label: "个人资料", icon: User },
+  { href: "/settings", label: "设置", icon: Settings },
+]
+
+export function AppSidebar() {
+  const pathname = usePathname()
+  const pct = Math.round((CREDIT_ACCOUNT.monthlyUsed / CREDIT_ACCOUNT.monthlyGranted) * 100)
+
+  return (
+    <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-border bg-sidebar lg:flex">
+      {/* brand */}
+      <Link href="/workspace" className="flex items-center gap-2.5 px-6 py-5">
+        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-ink text-paper">
+          <Sparkles className="h-4 w-4" />
+        </span>
+        <span className="font-heading text-xl font-medium tracking-tight text-ink">Inspira</span>
+      </Link>
+
+      {/* main nav */}
+      <nav className="flex flex-1 flex-col gap-1 px-3 py-2">
+        <p className="px-3 pb-1 pt-3 text-[11px] uppercase tracking-[0.2em] text-muted-foreground">创作</p>
+        {nav.map((item) => (
+          <NavItem
+            key={item.href}
+            {...item}
+            active={item.href === "/workspace" ? pathname === item.href : pathname.startsWith(item.href)}
+          />
+        ))}
+
+        <p className="px-3 pb-1 pt-5 text-[11px] uppercase tracking-[0.2em] text-muted-foreground">账户</p>
+        {accountNav.map((item) => (
+          <NavItem key={item.href} {...item} active={pathname.startsWith(item.href)} />
+        ))}
+
+        <div className="mt-auto" />
+
+        {/* credits widget */}
+        <Link
+          href="/billing"
+          className="group mx-1 mb-2 rounded-xl border border-border bg-card p-3.5 transition-colors hover:border-vermilion/40"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-muted-foreground">本月积分</span>
+            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+          </div>
+          <p className="mt-1 font-heading text-2xl font-medium text-ink tabular-nums">
+            {CREDIT_ACCOUNT.balance.toLocaleString()}
+          </p>
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+            <div className="h-full rounded-full bg-vermilion" style={{ width: `${pct}%` }} />
+          </div>
+          <p className="mt-1.5 text-[11px] text-muted-foreground">
+            已用 {pct}% · 还剩 {(CREDIT_ACCOUNT.monthlyGranted - CREDIT_ACCOUNT.monthlyUsed).toLocaleString()}
+          </p>
+        </Link>
+
+        <a
+          href="https://vercel.com/help"
+          className="mx-1 flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:text-ink"
+        >
+          <LifeBuoy className="h-4 w-4" />
+          帮助与支持
+        </a>
+      </nav>
+
+      {/* user */}
+      <Link
+        href="/account"
+        className="flex items-center gap-3 border-t border-border px-4 py-3.5 transition-colors hover:bg-accent/50"
+      >
+        <Image
+          src={CURRENT_USER.avatar || "/placeholder.svg"}
+          alt={CURRENT_USER.name}
+          width={36}
+          height={36}
+          className="h-9 w-9 rounded-full object-cover"
+        />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-ink">{CURRENT_USER.name}</p>
+          <p className="truncate text-xs text-muted-foreground">{CURRENT_USER.plan}</p>
+        </div>
+      </Link>
+    </aside>
+  )
+}
+
+function NavItem({
+  href,
+  label,
+  icon: Icon,
+  hint,
+  active,
+}: {
+  href: string
+  label: string
+  icon: React.ComponentType<{ className?: string }>
+  hint?: string
+  active: boolean
+}) {
+  return (
+    <Link
+      href={href}
+      className={`group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors ${
+        active ? "text-ink" : "text-muted-foreground hover:text-ink"
+      }`}
+    >
+      {active && (
+        <motion.span
+          layoutId="sidebar-active"
+          className="absolute inset-0 rounded-lg bg-accent"
+          transition={{ type: "spring", stiffness: 400, damping: 32 }}
+        />
+      )}
+      <Icon className="relative z-10 h-[18px] w-[18px]" />
+      <span className="relative z-10 flex-1 font-medium">{label}</span>
+      {active && <span className="relative z-10 h-1.5 w-1.5 rounded-full bg-vermilion" />}
+    </Link>
+  )
+}
