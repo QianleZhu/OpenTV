@@ -26,7 +26,7 @@ export default function AccountPage() {
   const [name, setName] = useState("")
   const [handle, setHandle] = useState("")
   const [bio, setBio] = useState("")
-  const [avatarSrc, setAvatarSrc] = useState("")
+  const [avatarSrc, setAvatarSrc] = useState("/placeholder-user.jpg")
   const [uploading, setUploading] = useState(false)
   const [wechatBound, setWechatBound] = useState(false)
   const [saved, setSaved] = useState(false)
