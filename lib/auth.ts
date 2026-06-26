@@ -69,6 +69,7 @@ export const auth = betterAuth({
   user: {
     additionalFields: {
       handle: { type: "string", required: false },
+      bio: { type: "string", required: false },
     },
   },
 

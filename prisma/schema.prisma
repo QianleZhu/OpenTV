@@ -34,11 +34,17 @@ model User {
   /// 用户唯一短标识（@handle），用于 @ 提及和公开个人页，可选
   handle String? @unique
 
+  /// 个人简介，展示在创作者 profile 和作品署名处，可选
+  bio String?
+
   /// 账号创建时间
   createdAt DateTime @default(now())
 
   /// 账号信息最后更新时间
   updatedAt DateTime @updatedAt
+
+  /// 软删除时间戳。非 null 表示账号已注销，查询时需过滤 deletedAt IS NULL
+  deletedAt DateTime?
 
   sessions           Session[]
   accounts           Account[]
@@ -194,6 +200,12 @@ model Organization {
   /// 组织创建时间
   createdAt DateTime @default(now())
 
+  /// 组织信息最后更新时间（名称/logo/套餐变更时自动更新）
+  updatedAt DateTime @updatedAt
+
+  /// 软删除时间戳。非 null 表示组织已解散，查询时需过滤 deletedAt IS NULL
+  deletedAt DateTime?
+
   members     Member[]
   invitations Invitation[]
   projects    Project[]
@@ -224,6 +236,12 @@ model Member {
 
   /// 成员加入时间
   createdAt DateTime @default(now())
+
+  /// 成员信息最后更新时间（角色变更时自动更新）
+  updatedAt DateTime @updatedAt
+
+  /// 软删除时间戳。非 null 表示成员已移出，查询时需过滤 deletedAt IS NULL
+  deletedAt DateTime?
 
   @@unique([organizationId, userId])
   @@map("member")
@@ -257,6 +275,15 @@ model Invitation {
   inviterId String
 
   inviter User @relation(fields: [inviterId], references: [id], onDelete: Cascade)
+
+  /// 邀请创建时间
+  createdAt DateTime @default(now())
+
+  /// 邀请状态最后更新时间
+  updatedAt DateTime @updatedAt
+
+  /// 软删除时间戳（撤销邀请时设置，非 null 表示已撤销）
+  deletedAt DateTime?
 
   @@map("invitation")
 }
@@ -295,6 +322,12 @@ model Project {
   /// 项目创建时间
   createdAt DateTime @default(now())
 
+  /// 项目信息最后更新时间（名称/状态/风格变更时自动更新）
+  updatedAt DateTime @updatedAt
+
+  /// 软删除时间戳。非 null 表示项目已归档删除，查询时需过滤 deletedAt IS NULL
+  deletedAt DateTime?
+
   members ProjectMember[]
 
   @@unique([organizationId, slug])
@@ -323,6 +356,12 @@ model ProjectMember {
 
   /// 加入项目时间
   createdAt DateTime @default(now())
+
+  /// 成员信息最后更新时间（角色变更时自动更新）
+  updatedAt DateTime @updatedAt
+
+  /// 软删除时间戳（移出项目时设置）
+  deletedAt DateTime?
 
   @@unique([projectId, userId])
   @@map("project_member")

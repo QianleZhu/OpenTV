@@ -25,19 +25,21 @@ export default function AccountPage() {
   const user = session?.user
   const [name, setName] = useState("")
   const [handle, setHandle] = useState("")
-  const [bio, setBio] = useState("用 AI 把脑子里的故事讲出来。")
+  const [bio, setBio] = useState("")
   const [wechatBound, setWechatBound] = useState(false)
   const [saved, setSaved] = useState(false)
 
   useEffect(() => {
     if (user) {
-      setName(user.name || "")
-      setHandle((user as { handle?: string }).handle || "")
+      const u = user as { handle?: string; bio?: string } & typeof user
+      setName(u.name || "")
+      setHandle(u.handle || "")
+      setBio(u.bio || "")
     }
   }, [user])
 
   async function save() {
-    await authClient.updateUser({ name }) // 真实持久化昵称
+    await authClient.updateUser({ name, handle, bio } as Parameters<typeof authClient.updateUser>[0])
     setSaved(true)
     router.refresh()
     setTimeout(() => setSaved(false), 2000)
