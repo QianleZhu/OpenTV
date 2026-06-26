@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { motion, AnimatePresence } from "motion/react"
 import { ArrowRight, Loader2 } from "lucide-react"
 
@@ -81,7 +81,15 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
   const [otp, setOtp] = useState("")
   // 密码注册的第二步：等待输入邮箱验证码
   const [pendingVerify, setPendingVerify] = useState(false)
+  // 重发验证码的 60s 倒计时（前端体验；真正的限流在服务端）
+  const [cooldown, setCooldown] = useState(0)
   const router = useRouter()
+
+  useEffect(() => {
+    if (cooldown <= 0) return
+    const t = setTimeout(() => setCooldown((c) => c - 1), 1000)
+    return () => clearTimeout(t)
+  }, [cooldown])
 
   function goAfterAuth() {
     router.push(redirectTarget())
@@ -98,6 +106,7 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
         const { error } = await authClient.signUp.email({ name, email, password })
         if (error) throw error
         setPendingVerify(true)
+        setCooldown(60)
         setLoading(false)
         return
       }
@@ -132,16 +141,22 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
   }
 
   async function resendRegisterCode() {
+    if (cooldown > 0) return
     setError(null)
     const { error } = await authClient.emailOtp.sendVerificationOtp({
       email,
       type: "email-verification",
     })
-    if (error) setError(toCN(error.code, error.message))
+    if (error) {
+      setError(toCN(error.code, error.message))
+      return
+    }
+    setCooldown(60)
   }
 
   // 发送验证码（sign-in 类型；该邮箱不存在会在验证时自动创建账号）
   async function sendCode() {
+    if (cooldown > 0) return
     if (!email) {
       setError("请先填写邮箱")
       return
@@ -158,6 +173,7 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
       return
     }
     setOtpSent(true)
+    setCooldown(60)
   }
 
   // 校验验证码 → 登录/注册
@@ -293,9 +309,10 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
                   <button
                     type="button"
                     onClick={resendRegisterCode}
-                    className="hover:text-ink"
+                    disabled={cooldown > 0}
+                    className="transition-colors hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-muted-foreground"
                   >
-                    重发验证码
+                    {cooldown > 0 ? `重发验证码 (${cooldown}s)` : "重发验证码"}
                   </button>
                 </div>
               </form>
@@ -374,11 +391,13 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
                 <button
                   type="button"
                   onClick={sendCode}
-                  disabled={loading}
+                  disabled={loading || cooldown > 0}
                   className="group mt-2 inline-flex items-center justify-center gap-2 bg-ink px-6 py-3.5 text-sm tracking-wide text-paper transition-colors hover:bg-vermilion disabled:opacity-70"
                 >
                   {loading ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : cooldown > 0 ? (
+                    `重新发送 (${cooldown}s)`
                   ) : (
                     "发送验证码"
                   )}
@@ -414,9 +433,10 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
                     <button
                       type="button"
                       onClick={sendCode}
-                      className="hover:text-ink"
+                      disabled={cooldown > 0}
+                      className="transition-colors hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-muted-foreground"
                     >
-                      重发验证码
+                      {cooldown > 0 ? `重发验证码 (${cooldown}s)` : "重发验证码"}
                     </button>
                   </div>
                 </>

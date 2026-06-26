@@ -1,20 +1,51 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import Image from "next/image"
-import { Camera, Check, Link2, ShieldCheck } from "lucide-react"
-import { CURRENT_USER } from "@/lib/app-data"
+import { useRouter } from "next/navigation"
+import { Camera, Check, Link2, ShieldCheck, LogOut } from "lucide-react"
+import { authClient, useSession, signOut } from "@/lib/auth-client"
+
+function formatDate(d?: string | Date | null) {
+  if (!d) return "—"
+  try {
+    return new Date(d).toLocaleDateString("zh-CN", {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    })
+  } catch {
+    return "—"
+  }
+}
 
 export default function AccountPage() {
-  const [name, setName] = useState(CURRENT_USER.name)
-  const [handle, setHandle] = useState(CURRENT_USER.handle)
+  const router = useRouter()
+  const { data: session } = useSession()
+  const user = session?.user
+  const [name, setName] = useState("")
+  const [handle, setHandle] = useState("")
   const [bio, setBio] = useState("用 AI 把脑子里的故事讲出来。")
-  const [wechatBound, setWechatBound] = useState(CURRENT_USER.wechatBound)
+  const [wechatBound, setWechatBound] = useState(false)
   const [saved, setSaved] = useState(false)
 
-  function save() {
+  useEffect(() => {
+    if (user) {
+      setName(user.name || "")
+      setHandle((user as { handle?: string }).handle || "")
+    }
+  }, [user])
+
+  async function save() {
+    await authClient.updateUser({ name }) // 真实持久化昵称
     setSaved(true)
+    router.refresh()
     setTimeout(() => setSaved(false), 2000)
+  }
+
+  async function handleSignOut() {
+    await signOut()
+    router.push("/login")
   }
 
   return (
@@ -29,8 +60,8 @@ export default function AccountPage() {
         <div className="flex items-center gap-5">
           <div className="group relative">
             <Image
-              src={CURRENT_USER.avatar || "/placeholder.svg"}
-              alt={name}
+              src={user?.image || "/placeholder-user.jpg"}
+              alt={name || "用户"}
               width={80}
               height={80}
               className="h-20 w-20 rounded-full object-cover"
@@ -76,9 +107,22 @@ export default function AccountPage() {
 
       {/* email / account */}
       <Section title="账户" desc="登录邮箱与会员信息。">
-        <Row label="登录邮箱" value={CURRENT_USER.email} action="更换" />
-        <Row label="会员套餐" value={CURRENT_USER.plan} action="管理" badge />
-        <Row label="加入时间" value={CURRENT_USER.joinedAt} />
+        <Row
+          label="登录邮箱"
+          value={user?.email || "—"}
+          badge={user?.emailVerified ? "已验证" : undefined}
+        />
+        <Row label="会员套餐" value="免费版" action="管理" />
+        <Row label="加入时间" value={formatDate(user?.createdAt)} />
+        <div className="pt-4">
+          <button
+            onClick={handleSignOut}
+            className="inline-flex items-center gap-2 rounded-full border border-border px-4 py-2 text-sm text-muted-foreground transition-colors hover:border-vermilion/40 hover:text-vermilion"
+          >
+            <LogOut className="h-4 w-4" />
+            退出登录
+          </button>
+        </div>
       </Section>
 
       {/* security */}
@@ -166,21 +210,18 @@ function Row({
   label: string
   value: string
   action?: string
-  badge?: boolean
+  badge?: string
 }) {
   return (
     <div className="flex items-center justify-between border-b border-border py-3.5 last:border-0">
       <span className="text-sm text-muted-foreground">{label}</span>
       <div className="flex items-center gap-3">
-        <span
-          className={`text-sm ${
-            badge
-              ? "rounded-full border border-vermilion/40 bg-vermilion/10 px-2.5 py-0.5 text-vermilion"
-              : "text-ink"
-          }`}
-        >
-          {value}
-        </span>
+        <span className="text-sm text-ink">{value}</span>
+        {badge && (
+          <span className="rounded-full border border-vermilion/40 bg-vermilion/10 px-2.5 py-0.5 text-xs text-vermilion">
+            {badge}
+          </span>
+        )}
         {action && (
           <button className="text-sm text-muted-foreground transition-colors hover:text-vermilion">
             {action}

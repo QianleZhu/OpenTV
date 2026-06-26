@@ -32,6 +32,21 @@ if (process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET) {
 export const auth = betterAuth({
   database: prismaAdapter(prisma, { provider: "postgresql" }),
 
+  // 服务端限流（真正的防爆破，强制开启，不只靠前端倒计时）
+  // 注：默认内存存储，单实例够用；多实例部署改用数据库存储。
+  rateLimit: {
+    enabled: true,
+    window: 60,
+    max: 60, // 每 IP 每 60s 默认上限
+    customRules: {
+      "/email-otp/send-verification-otp": { window: 60, max: 1 }, // 发码：60s 仅 1 次
+      "/sign-in/email-otp": { window: 60, max: 5 }, // 验证码登录尝试
+      "/email-otp/verify-email": { window: 60, max: 5 }, // 邮箱验证尝试
+      "/sign-up/email": { window: 300, max: 5 }, // 5 分钟内最多注册 5 次
+      "/sign-in/email": { window: 300, max: 10 }, // 5 分钟内最多密码登录 10 次
+    },
+  },
+
   emailAndPassword: {
     enabled: true,
     // 注册必须通过邮箱验证码：未验证邮箱不能登录（配合 emailOTP sendVerificationOnSignUp）
@@ -83,6 +98,7 @@ export const auth = betterAuth({
       sendVerificationOnSignUp: true,
       otpLength: 6,
       expiresIn: 600, // 10 分钟
+      allowedAttempts: 3, // 验证码最多试 3 次，超出作废，防止暴力猜码
       async sendVerificationOTP({ email, otp, type }) {
         await sendOtpEmail(email, otp, otpLabel(type))
       },

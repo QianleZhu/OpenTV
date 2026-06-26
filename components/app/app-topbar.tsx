@@ -4,7 +4,7 @@ import Link from "next/link"
 import Image from "next/image"
 import { usePathname } from "next/navigation"
 import { Bell, Search, Plus } from "lucide-react"
-import { CURRENT_USER } from "@/lib/app-data"
+import { useSession } from "@/lib/auth-client"
 
 const titles: Record<string, string> = {
   "/workspace": "工作台",
@@ -16,6 +16,8 @@ const titles: Record<string, string> = {
 export function AppTopbar() {
   const pathname = usePathname()
   const title = titles[pathname] ?? "Inspira"
+  const { data: session } = useSession()
+  const user = session?.user
 
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center gap-4 border-b border-border bg-background/85 px-5 backdrop-blur-md sm:px-8">
@@ -53,8 +55,8 @@ export function AppTopbar() {
 
       <Link href="/account" className="lg:hidden">
         <Image
-          src={CURRENT_USER.avatar || "/placeholder.svg"}
-          alt={CURRENT_USER.name}
+          src={user?.image || "/placeholder-user.jpg"}
+          alt={user?.name || "用户"}
           width={36}
           height={36}
           className="h-9 w-9 rounded-full object-cover"

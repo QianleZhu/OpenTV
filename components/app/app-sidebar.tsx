@@ -14,7 +14,8 @@ import {
   ChevronRight,
   Compass,
 } from "lucide-react"
-import { CURRENT_USER, CREDIT_ACCOUNT } from "@/lib/app-data"
+import { CREDIT_ACCOUNT } from "@/lib/app-data"
+import { useSession } from "@/lib/auth-client"
 
 const nav = [
   { href: "/workspace", label: "工作台", icon: LayoutGrid, hint: "你的所有创作" },
@@ -29,6 +30,8 @@ const accountNav = [
 
 export function AppSidebar() {
   const pathname = usePathname()
+  const { data: session } = useSession()
+  const user = session?.user
   const pct = Math.round((CREDIT_ACCOUNT.monthlyUsed / CREDIT_ACCOUNT.monthlyGranted) * 100)
 
   return (
@@ -94,15 +97,19 @@ export function AppSidebar() {
         className="flex items-center gap-3 border-t border-border px-4 py-3.5 transition-colors hover:bg-accent/50"
       >
         <Image
-          src={CURRENT_USER.avatar || "/placeholder.svg"}
-          alt={CURRENT_USER.name}
+          src={user?.image || "/placeholder-user.jpg"}
+          alt={user?.name || "用户"}
           width={36}
           height={36}
           className="h-9 w-9 rounded-full object-cover"
         />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-ink">{CURRENT_USER.name}</p>
-          <p className="truncate text-xs text-muted-foreground">{CURRENT_USER.plan}</p>
+          <p className="truncate text-sm font-medium text-ink">
+            {user?.name || user?.email?.split("@")[0] || "我的账户"}
+          </p>
+          <p className="truncate text-xs text-muted-foreground">
+            {user?.email || "—"}
+          </p>
         </div>
       </Link>
     </aside>
