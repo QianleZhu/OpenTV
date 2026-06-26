@@ -3,27 +3,58 @@
 import { useState } from "react"
 import { motion, AnimatePresence } from "motion/react"
 import { ArrowRight, Loader2 } from "lucide-react"
+
+function GithubMark({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden>
+      <path d="M12 .5C5.37.5 0 5.78 0 12.29c0 5.2 3.44 9.6 8.21 11.16.6.11.82-.25.82-.56 0-.28-.01-1.02-.02-2-3.34.71-4.04-1.58-4.04-1.58-.55-1.37-1.34-1.74-1.34-1.74-1.09-.73.08-.72.08-.72 1.2.08 1.84 1.21 1.84 1.21 1.07 1.79 2.81 1.27 3.5.97.11-.76.42-1.27.76-1.56-2.67-.3-5.47-1.31-5.47-5.83 0-1.29.47-2.34 1.24-3.17-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.21a11.6 11.6 0 0 1 3-.4c1.02 0 2.04.13 3 .4 2.28-1.53 3.29-1.21 3.29-1.21.66 1.66.24 2.88.12 3.18.77.83 1.24 1.88 1.24 3.17 0 4.53-2.81 5.53-5.49 5.82.43.37.81 1.1.81 2.22 0 1.6-.01 2.9-.01 3.29 0 .32.21.69.83.57A12.02 12.02 0 0 0 24 12.29C24 5.78 18.63.5 12 .5Z" />
+    </svg>
+  )
+}
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+import { authClient } from "@/lib/auth-client"
 
 type Mode = "login" | "register"
+
+// better-auth 的英文错误码 → 中文
+const ERR_CN: Record<string, string> = {
+  INVALID_EMAIL_OR_PASSWORD: "邮箱或密码不正确",
+  USER_ALREADY_EXISTS: "该邮箱已注册，请直接登录",
+  PASSWORD_TOO_SHORT: "密码至少 8 位",
+}
+function toCN(code?: string, msg?: string) {
+  return (code && ERR_CN[code]) || msg || "出错了，请重试"
+}
 
 function Field({
   label,
   type = "text",
   placeholder,
   autoComplete,
+  value,
+  onChange,
+  minLength,
 }: {
   label: string
   type?: string
   placeholder: string
   autoComplete?: string
+  value: string
+  onChange: (v: string) => void
+  minLength?: number
 }) {
   return (
     <label className="block">
-      <span className="mb-2 block text-xs tracking-[0.2em] text-muted-foreground">{label}</span>
+      <span className="mb-2 block text-xs tracking-[0.2em] text-muted-foreground">
+        {label}
+      </span>
       <input
         type={type}
+        required
+        minLength={minLength}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         autoComplete={autoComplete}
         className="w-full border-b border-border bg-transparent pb-2 text-base text-ink outline-none transition-colors placeholder:text-muted-foreground/50 focus:border-vermilion"
@@ -32,22 +63,56 @@ function Field({
   )
 }
 
+function redirectTarget() {
+  if (typeof window === "undefined") return "/workspace"
+  return new URLSearchParams(window.location.search).get("redirect") || "/workspace"
+}
+
 export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
   const [mode, setMode] = useState<Mode>(defaultMode)
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [name, setName] = useState("")
+  const [email, setEmail] = useState("")
+  const [password, setPassword] = useState("")
   const router = useRouter()
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    setError(null)
     setLoading(true)
-    // front-end demo only — no real auth
-    setTimeout(() => router.push("/workspace"), 1000)
+    try {
+      if (mode === "register") {
+        const { error } = await authClient.signUp.email({ name, email, password })
+        if (error) throw error
+      } else {
+        const { error } = await authClient.signIn.email({ email, password })
+        if (error) throw error
+      }
+      router.push(redirectTarget())
+      router.refresh()
+    } catch (err) {
+      const e2 = err as { code?: string; message?: string }
+      setError(toCN(e2.code, e2.message))
+      setLoading(false)
+    }
+  }
+
+  async function social(provider: "google" | "github") {
+    setError(null)
+    const { error } = await authClient.signIn.social({
+      provider,
+      callbackURL: redirectTarget(),
+    })
+    if (error) setError(toCN(error.code, error.message))
   }
 
   return (
     <div className="flex w-full max-w-md flex-col">
-      {/* mobile brand */}
-      <Link href="/" className="mb-10 font-serif text-2xl tracking-tight lg:hidden">
+      <Link
+        href="/"
+        className="mb-10 font-serif text-2xl tracking-tight lg:hidden"
+      >
         Inspira
       </Link>
 
@@ -56,7 +121,11 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
         {(["register", "login"] as Mode[]).map((m) => (
           <button
             key={m}
-            onClick={() => setMode(m)}
+            type="button"
+            onClick={() => {
+              setMode(m)
+              setError(null)
+            }}
             className={`relative pb-2 transition-colors ${mode === m ? "text-ink" : "text-muted-foreground hover:text-ink"}`}
           >
             {m === "register" ? "创建账号" : "登录"}
@@ -84,21 +153,41 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
             {mode === "register"
-              ? "注册后,说出你的想法,Agent 帮你想,工作流帮你做成片。"
-              : "回来继续,让 Agent 和工作流接着把活干完。"}
+              ? "注册后，说出你的想法，Agent 帮你想，工作流帮你做成片。"
+              : "回来继续，让 Agent 和工作流接着把活干完。"}
           </p>
 
           <form onSubmit={handleSubmit} className="mt-8 flex flex-col gap-6">
             {mode === "register" && (
-              <Field label="昵称" placeholder="怎么称呼你" />
+              <Field
+                label="昵称"
+                placeholder="怎么称呼你"
+                value={name}
+                onChange={setName}
+                autoComplete="name"
+              />
             )}
-            <Field label="邮箱" type="email" placeholder="you@studio.com" autoComplete="email" />
+            <Field
+              label="邮箱"
+              type="email"
+              placeholder="you@studio.com"
+              autoComplete="email"
+              value={email}
+              onChange={setEmail}
+            />
             <Field
               label="密码"
               type="password"
               placeholder="至少 8 位"
               autoComplete={mode === "register" ? "new-password" : "current-password"}
+              value={password}
+              onChange={setPassword}
+              minLength={8}
             />
+
+            {error && (
+              <p className="-mt-2 text-sm text-vermilion">{error}</p>
+            )}
 
             <button
               type="submit"
@@ -122,9 +211,24 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
             <span className="h-px flex-1 bg-border" />
           </div>
 
-          <button className="mt-6 w-full border border-border py-3 text-sm text-ink transition-colors hover:border-ink">
-            使用工作邮箱继续
-          </button>
+          <div className="mt-6 grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => social("google")}
+              className="flex items-center justify-center gap-2 border border-border py-3 text-sm text-ink transition-colors hover:border-ink"
+            >
+              <span className="font-serif text-base font-bold text-vermilion">G</span>
+              Google
+            </button>
+            <button
+              type="button"
+              onClick={() => social("github")}
+              className="flex items-center justify-center gap-2 border border-border py-3 text-sm text-ink transition-colors hover:border-ink"
+            >
+              <GithubMark className="h-4 w-4" />
+              GitHub
+            </button>
+          </div>
 
           <p className="mt-8 text-xs leading-relaxed text-muted-foreground">
             {mode === "register" ? "创建账号即表示同意" : "登录即表示同意"}
