@@ -3,23 +3,14 @@ import { prismaAdapter } from "better-auth/adapters/prisma"
 import { organization, emailOTP } from "better-auth/plugins"
 import { nextCookies } from "better-auth/next-js"
 import { prisma } from "./db"
+import { sendOtpEmail } from "./email"
 
-// 发送邮箱验证码。未配置 RESEND_API_KEY 时（开发环境）打印到控制台。
-async function sendOTP(email: string, otp: string, type: string) {
-  const label =
-    type === "sign-in"
-      ? "登录"
-      : type === "email-verification"
-        ? "邮箱验证"
-        : "重置密码"
-  if (!process.env.RESEND_API_KEY) {
-    console.log(
-      `\n┌─ Inspira 邮箱验证码 · ${label} ────────────\n│  ${email}\n│  验证码：${otp}\n│  （未配置 RESEND_API_KEY，开发环境打印到控制台）\n└──────────────────────────────────────\n`,
-    )
-    return
-  }
-  // TODO(P1+): 配置 RESEND_API_KEY 后用 Resend 真实发送
-  console.log(`[Resend 待接入] ${label} ${email} -> ${otp}`)
+function otpLabel(type: string) {
+  return type === "sign-in"
+    ? "登录"
+    : type === "email-verification"
+      ? "邮箱验证"
+      : "重置密码"
 }
 
 // 仅在配置了 client id 时才启用对应社交登录（P2 填真实值）
@@ -93,7 +84,7 @@ export const auth = betterAuth({
       otpLength: 6,
       expiresIn: 600, // 10 分钟
       async sendVerificationOTP({ email, otp, type }) {
-        await sendOTP(email, otp, type)
+        await sendOtpEmail(email, otp, otpLabel(type))
       },
     }),
     organization(),
