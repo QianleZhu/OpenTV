@@ -3,8 +3,9 @@
 import { useEffect, useState } from "react"
 import Image from "next/image"
 import { useRouter } from "next/navigation"
-import { Camera, Check, Link2, ShieldCheck, LogOut } from "lucide-react"
+import { Camera, Link2, ShieldCheck, LogOut } from "lucide-react"
 import { authClient, useSession, signOut } from "@/lib/auth-client"
+import { useToast } from "@/components/ui/toast"
 
 function formatDate(d?: string | Date | null) {
   if (!d) return "—"
@@ -27,9 +28,10 @@ export default function AccountPage() {
   const [handle, setHandle] = useState("")
   const [bio, setBio] = useState("")
   const [avatarSrc, setAvatarSrc] = useState("/placeholder-user.jpg")
+  const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [wechatBound, setWechatBound] = useState(false)
-  const [saved, setSaved] = useState(false)
+  const toast = useToast()
 
   useEffect(() => {
     if (user) {
@@ -42,16 +44,23 @@ export default function AccountPage() {
   }, [user])
 
   async function save() {
-    await authClient.updateUser({ name, bio } as Parameters<typeof authClient.updateUser>[0])
-    setSaved(true)
-    router.refresh()
-    setTimeout(() => setSaved(false), 2000)
+    setSaving(true)
+    try {
+      const result = await authClient.updateUser({ name, bio } as Parameters<typeof authClient.updateUser>[0])
+      if (result.error) {
+        toast("保存失败，请重试", "error")
+      } else {
+        toast("个人资料已保存", "success")
+        router.refresh()
+      }
+    } finally {
+      setSaving(false)
+    }
   }
 
   async function uploadAvatar(file: File) {
     setUploading(true)
     try {
-      // 1. 从服务端拿预签名上传 URL
       const res = await fetch("/api/upload/avatar", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -59,23 +68,27 @@ export default function AccountPage() {
       })
       if (!res.ok) {
         const { error } = await res.json()
-        alert(error || "获取上传地址失败")
+        toast(error || "获取上传地址失败", "error")
         return
       }
       const { uploadUrl, imageUrl } = await res.json()
 
-      // 2. 直传 OSS
       const put = await fetch(uploadUrl, {
         method: "PUT",
         headers: { "Content-Type": file.type },
         body: file,
       })
-      if (!put.ok) { alert("上传失败，请重试"); return }
+      if (!put.ok) {
+        toast("头像上传失败，请重试", "error")
+        return
+      }
 
-      // 3. 更新用户头像 URL
       await authClient.updateUser({ image: imageUrl } as Parameters<typeof authClient.updateUser>[0])
       setAvatarSrc(imageUrl)
+      toast("头像已更新", "success")
       router.refresh()
+    } catch {
+      toast("网络错误，请重试", "error")
     } finally {
       setUploading(false)
     }
@@ -103,6 +116,7 @@ export default function AccountPage() {
               width={80}
               height={80}
               priority
+              loading="eager"
               className="h-20 w-20 rounded-full object-cover"
             />
             <span className="absolute inset-0 flex items-center justify-center rounded-full bg-ink/50 text-paper opacity-0 transition-opacity group-hover:opacity-100">
@@ -154,10 +168,11 @@ export default function AccountPage() {
         <div className="mt-5 flex items-center gap-3">
           <button
             onClick={save}
-            className="inline-flex items-center gap-1.5 rounded-full bg-ink px-5 py-2.5 text-sm font-medium text-paper transition-opacity hover:opacity-90"
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 rounded-full bg-ink px-5 py-2.5 text-sm font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-60"
           >
-            {saved ? <Check className="h-4 w-4" /> : null}
-            {saved ? "已保存" : "保存修改"}
+            {saving ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-paper border-t-transparent" /> : null}
+            {saving ? "保存中…" : "保存修改"}
           </button>
         </div>
       </Section>
