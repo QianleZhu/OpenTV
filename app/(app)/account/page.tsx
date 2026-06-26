@@ -26,6 +26,8 @@ export default function AccountPage() {
   const [name, setName] = useState("")
   const [handle, setHandle] = useState("")
   const [bio, setBio] = useState("")
+  const [avatarSrc, setAvatarSrc] = useState("")
+  const [uploading, setUploading] = useState(false)
   const [wechatBound, setWechatBound] = useState(false)
   const [saved, setSaved] = useState(false)
 
@@ -35,6 +37,7 @@ export default function AccountPage() {
       setName(u.name || "")
       setHandle(u.handle || "")
       setBio(u.bio || "")
+      setAvatarSrc(u.image || "/placeholder-user.jpg")
     }
   }, [user])
 
@@ -43,6 +46,39 @@ export default function AccountPage() {
     setSaved(true)
     router.refresh()
     setTimeout(() => setSaved(false), 2000)
+  }
+
+  async function uploadAvatar(file: File) {
+    setUploading(true)
+    try {
+      // 1. 从服务端拿预签名上传 URL
+      const res = await fetch("/api/upload/avatar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contentType: file.type, size: file.size }),
+      })
+      if (!res.ok) {
+        const { error } = await res.json()
+        alert(error || "获取上传地址失败")
+        return
+      }
+      const { uploadUrl, imageUrl } = await res.json()
+
+      // 2. 直传 OSS
+      const put = await fetch(uploadUrl, {
+        method: "PUT",
+        headers: { "Content-Type": file.type },
+        body: file,
+      })
+      if (!put.ok) { alert("上传失败，请重试"); return }
+
+      // 3. 更新用户头像 URL
+      await authClient.updateUser({ image: imageUrl } as Parameters<typeof authClient.updateUser>[0])
+      setAvatarSrc(imageUrl)
+      router.refresh()
+    } finally {
+      setUploading(false)
+    }
   }
 
   async function handleSignOut() {
@@ -60,24 +96,37 @@ export default function AccountPage() {
       {/* avatar + identity */}
       <Section title="基本信息" desc="这些信息会展示在你的创作里。">
         <div className="flex items-center gap-5">
-          <div className="group relative">
+          <label className={`group relative cursor-pointer ${uploading ? "pointer-events-none" : ""}`}>
             <Image
-              src={user?.image || "/placeholder-user.jpg"}
+              src={avatarSrc || "/placeholder-user.jpg"}
               alt={name || "用户"}
               width={80}
               height={80}
+              priority
               className="h-20 w-20 rounded-full object-cover"
             />
-            <button className="absolute inset-0 flex items-center justify-center rounded-full bg-ink/50 text-paper opacity-0 transition-opacity group-hover:opacity-100">
-              <Camera className="h-5 w-5" />
-            </button>
-          </div>
+            <span className="absolute inset-0 flex items-center justify-center rounded-full bg-ink/50 text-paper opacity-0 transition-opacity group-hover:opacity-100">
+              {uploading ? (
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-paper border-t-transparent" />
+              ) : (
+                <Camera className="h-5 w-5" />
+              )}
+            </span>
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="sr-only"
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                if (file) uploadAvatar(file)
+              }}
+            />
+          </label>
           <div>
             <p className="text-sm font-medium text-ink">更换头像</p>
-            <p className="mt-0.5 text-xs text-muted-foreground">JPG / PNG,建议 400×400 以上。</p>
-            <button className="mt-2 rounded-full border border-border bg-background px-3 py-1.5 text-xs text-ink transition-colors hover:border-vermilion/40">
-              上传图片
-            </button>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {uploading ? "上传中…" : "点击头像上传 · JPG / PNG · 建议 400×400 以上"}
+            </p>
           </div>
         </div>
 
