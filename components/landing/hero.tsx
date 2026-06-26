@@ -1,16 +1,26 @@
 "use client"
 
+import { useEffect, useRef } from "react"
 import Image from "next/image"
 import Link from "next/link"
-import { motion, useMotionValue, useSpring, useTransform } from "motion/react"
+import {
+  motion,
+  useMotionValue,
+  useSpring,
+  useTransform,
+  type MotionValue,
+} from "motion/react"
+import { gsap } from "gsap"
+import { ScrollTrigger } from "gsap/ScrollTrigger"
 
 const ease = [0.22, 1, 0.36, 1] as const
 
 const floats = [
-  { src: "/results/liubei.png", className: "right-0 top-4 w-44 sm:w-56", depth: 26, rotate: 5, delay: 0.3 },
-  { src: "/projects/ai-grad.png", className: "left-2 bottom-8 w-36 sm:w-44", depth: 16, rotate: -7, delay: 0.45 },
-  { src: "/projects/cyber-commute.png", className: "right-24 bottom-0 w-40 sm:w-48", depth: 40, rotate: 8, delay: 0.6 },
+  { src: "/results/liubei.png", alt: "三国·第一人称「刘备」成片画面", className: "right-0 top-4 w-44 sm:w-56", depth: 26, rotate: 5, delay: 0.3 },
+  { src: "/projects/ai-grad.png", alt: "毕业生玩转 AI 成片画面", className: "left-2 bottom-8 w-36 sm:w-44", depth: 16, rotate: -7, delay: 0.45 },
+  { src: "/projects/cyber-commute.png", alt: "赛博通勤成片画面", className: "right-24 bottom-0 w-40 sm:w-48", depth: 40, rotate: 8, delay: 0.6 },
 ]
+type Float = (typeof floats)[number]
 
 export function Hero() {
   const mx = useMotionValue(0)
@@ -20,7 +30,7 @@ export function Hero() {
 
   return (
     <section
-      className="relative flex min-h-screen items-center overflow-hidden pt-28"
+      className="relative flex min-h-[100dvh] items-center overflow-hidden pt-28"
       onPointerMove={(e) => {
         const r = e.currentTarget.getBoundingClientRect()
         mx.set((e.clientX - r.left) / r.width - 0.5)
@@ -88,33 +98,7 @@ export function Hero() {
         {/* floating result cards */}
         <div className="relative hidden h-[460px] lg:block">
           {floats.map((f, i) => (
-            <motion.div
-              key={f.src}
-              initial={{ opacity: 0, y: 40, rotate: f.rotate * 1.6 }}
-              animate={{ opacity: 1, y: 0, rotate: f.rotate }}
-              transition={{ duration: 1, ease, delay: f.delay }}
-              style={{
-                x: useTransform(sx, (v) => v * f.depth),
-                y: useTransform(sy, (v) => v * f.depth),
-              }}
-              className={`absolute ${f.className}`}
-            >
-              <motion.div
-                animate={{ y: [0, -12, 0] }}
-                transition={{ duration: 5 + i, repeat: Infinity, ease: "easeInOut" }}
-                className="overflow-hidden rounded-2xl border border-border/60 bg-card shadow-[0_24px_60px_-24px_rgba(0,0,0,0.45)]"
-                style={{ rotate: `${f.rotate}deg` }}
-              >
-                <Image
-                  src={f.src || "/placeholder.svg"}
-                  alt="成片画面示例"
-                  width={420}
-                  height={746}
-                  className="h-auto w-full object-cover"
-                  priority={i === 0}
-                />
-              </motion.div>
-            </motion.div>
+            <FloatCard key={f.src} f={f} i={i} sx={sx} sy={sy} />
           ))}
         </div>
       </div>
@@ -135,5 +119,67 @@ export function Hero() {
         </div>
       </motion.div>
     </section>
+  )
+}
+
+/** 单张漂浮成片卡。抽成组件后，视差用的 useTransform 在顶层调用，不再违反 Hooks 规则。 */
+function FloatCard({
+  f,
+  i,
+  sx,
+  sy,
+}: {
+  f: Float
+  i: number
+  sx: MotionValue<number>
+  sy: MotionValue<number>
+}) {
+  const x = useTransform(sx, (v) => v * f.depth)
+  const y = useTransform(sy, (v) => v * f.depth)
+  const wrapRef = useRef<HTMLDivElement>(null)
+
+  // 外层：按景深做滚动视差（越"深"的卡移动越多）。与内层鼠标视差分离，互不冲突。
+  useEffect(() => {
+    gsap.registerPlugin(ScrollTrigger)
+    const ctx = gsap.context(() => {
+      gsap.to(wrapRef.current, {
+        yPercent: -(10 + f.depth * 0.5),
+        ease: "none",
+        scrollTrigger: {
+          trigger: wrapRef.current,
+          start: "top bottom",
+          end: "bottom top",
+          scrub: 1,
+        },
+      })
+    })
+    return () => ctx.revert()
+  }, [f.depth])
+
+  return (
+    <div ref={wrapRef} className={`absolute ${f.className}`}>
+      <motion.div
+        initial={{ opacity: 0, y: 40, rotate: f.rotate * 1.6 }}
+        animate={{ opacity: 1, y: 0, rotate: f.rotate }}
+        transition={{ duration: 1, ease, delay: f.delay }}
+        style={{ x, y }}
+      >
+        <motion.div
+          animate={{ y: [0, -12, 0] }}
+          transition={{ duration: 5 + i, repeat: Infinity, ease: "easeInOut" }}
+          className="overflow-hidden rounded-2xl border border-border/60 bg-card shadow-[0_24px_60px_-24px_rgba(0,0,0,0.45)]"
+          style={{ rotate: `${f.rotate}deg` }}
+        >
+          <Image
+            src={f.src || "/placeholder.svg"}
+            alt={f.alt}
+            width={420}
+            height={746}
+            className="h-auto w-full object-cover"
+            priority={i === 0}
+          />
+        </motion.div>
+      </motion.div>
+    </div>
   )
 }

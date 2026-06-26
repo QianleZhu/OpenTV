@@ -1,23 +1,14 @@
 import { Analytics } from '@vercel/analytics/next'
 import type { Metadata, Viewport } from 'next'
-import { Geist, Geist_Mono, Fraunces } from 'next/font/google'
+// 全部字体本地自托管（@fontsource），零 Google 网络依赖——
+// 不再用 next/font/google，彻底避免拉取失败导致 dev/build 崩溃。
+import '@fontsource-variable/geist/index.css' // 家族名 "Geist Variable"
+import '@fontsource-variable/fraunces/index.css' // 家族名 "Fraunces Variable"（正体）
+import '@fontsource-variable/fraunces/standard-italic.css' // Fraunces 斜体
 import './globals.css'
 
-const geistSans = Geist({ variable: '--font-geist-sans', subsets: ['latin'] })
-const geistMono = Geist_Mono({
-  variable: '--font-geist-mono',
-  subsets: ['latin'],
-})
-
-const fraunces = Fraunces({
-  variable: '--font-fraunces',
-  subsets: ['latin'],
-  weight: ['300', '400', '500', '600', '700'],
-  style: ['normal', 'italic'],
-})
-
-// 注：中日韩字体不走 next/font（Turbopack 无法解析 CJK 字体 src，且依赖外网会导致启动崩溃）。
-// CJK 字形由 globals.css 的系统栈兜底（PingFang / Songti），Latin 仍用 Fraunces / Geist。
+// 字体家族名在 globals.css 的 @theme（--font-sans / --font-mono / --font-serif）里引用。
+// 中日韩字形由系统栈兜底（PingFang / Songti）。
 
 export const metadata: Metadata = {
   title: 'Inspira · 想法是最重要的东西',
@@ -48,7 +39,7 @@ export default function RootLayout({
     <html
       lang="zh"
       suppressHydrationWarning
-      className={`${geistSans.variable} ${geistMono.variable} ${fraunces.variable} bg-background`}
+      className="bg-background"
     >
       <body className="font-sans antialiased" suppressHydrationWarning>
         {children}

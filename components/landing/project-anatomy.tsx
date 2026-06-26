@@ -1,13 +1,16 @@
 "use client"
 
+import { useEffect, useRef } from "react"
 import { motion } from "motion/react"
-import { Sparkles, MessagesSquare, Workflow } from "lucide-react"
+import { gsap } from "gsap"
+import { ScrollTrigger } from "gsap/ScrollTrigger"
+import { Lightbulb, MessagesSquare, Workflow } from "lucide-react"
 import { Reveal } from "@/components/reveal"
 
 const PILLARS = [
   {
     tag: "Inspiration",
-    icon: Sparkles,
+    icon: Lightbulb,
     title: "灵感",
     desc: "你的想法,是一切的起点。一句话,就能长成一条可以一直讲下去的内容线。",
   },
@@ -26,53 +29,91 @@ const PILLARS = [
 ]
 
 export function ProjectAnatomy() {
+  const sectionRef = useRef<HTMLElement>(null)
+  const leftRef = useRef<HTMLDivElement>(null)
+
+  // 桌面端：把左侧标题 pin 住，右侧时间轴滑过它（移动端堆叠不 pin）
+  useEffect(() => {
+    gsap.registerPlugin(ScrollTrigger)
+    const ctx = gsap.context(() => {
+      const mm = gsap.matchMedia()
+      mm.add("(min-width: 1024px)", () => {
+        ScrollTrigger.create({
+          trigger: leftRef.current,
+          start: "top 120px",
+          endTrigger: sectionRef.current,
+          end: "bottom bottom",
+          pin: leftRef.current,
+          pinSpacing: false,
+        })
+      })
+    }, sectionRef)
+    return () => ctx.revert()
+  }, [])
+
   return (
-    <section id="how" className="relative border-t border-border py-24 sm:py-32">
-      <div className="mx-auto max-w-7xl px-5 sm:px-8">
-        <div className="mx-auto max-w-2xl text-center">
+    <section
+      ref={sectionRef}
+      id="how"
+      className="relative border-t border-border py-24 sm:py-32"
+    >
+      <div className="mx-auto grid max-w-7xl gap-x-16 gap-y-12 px-5 sm:px-8 lg:grid-cols-[0.8fr_1.2fr]">
+        {/* 左侧：标题区，桌面端被 GSAP pin 住 */}
+        <div ref={leftRef} className="lg:self-start">
           <Reveal>
-            <span className="text-xs uppercase tracking-[0.3em] text-vermilion">
+            <span className="font-mono text-xs uppercase tracking-[0.3em] text-vermilion">
               三件事,就这么简单
             </span>
           </Reveal>
           <Reveal delay={1}>
-            <h2 className="mt-6 font-heading text-4xl font-medium leading-tight tracking-tight text-ink text-balance sm:text-5xl">
-              你只管想,它帮你做
+            <h2 className="mt-6 font-heading text-4xl font-medium leading-[1.1] tracking-tight text-ink text-balance sm:text-5xl">
+              你只管想,
+              <br />
+              它帮你做
             </h2>
+          </Reveal>
+          <Reveal delay={2}>
+            <p className="mt-6 max-w-sm leading-relaxed text-foreground/60 text-pretty">
+              从一句话到一条成片,中间这条路,Inspira 替你走完——而且每一集都接得上一集。
+            </p>
           </Reveal>
         </div>
 
-        <div className="mt-14 grid gap-4 md:grid-cols-3">
+        {/* 右侧：带朱砂脉络线的编辑式时间轴 */}
+        <ol className="relative">
           {PILLARS.map((p, i) => (
             <Reveal key={p.title} delay={(i % 3) as 0 | 1 | 2}>
-              <motion.div
-                whileHover={{ y: -6 }}
-                transition={{ type: "spring", stiffness: 300, damping: 22 }}
-                className="group relative h-full overflow-hidden rounded-3xl border border-border bg-card/60 p-7 transition-colors hover:border-vermilion/50"
-              >
-                <span className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-                  0{i + 1} · {p.tag}
-                </span>
-                <div className="mt-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-ink text-paper transition-colors group-hover:bg-vermilion">
-                  <p.icon className="h-5 w-5" />
+              <motion.li className="group relative grid grid-cols-[56px_1fr] gap-x-5 pb-20 last:pb-0 sm:grid-cols-[64px_1fr] sm:gap-x-7 sm:pb-28">
+                {/* 轨道：节点 + 向下延伸的脉络线 */}
+                <div className="relative flex justify-center">
+                  {i < PILLARS.length - 1 && (
+                    <span className="absolute top-14 bottom-0 w-px bg-gradient-to-b from-vermilion/55 to-vermilion/5 sm:top-16" />
+                  )}
+                  <motion.div
+                    whileHover={{ y: -3 }}
+                    transition={{ type: "spring", stiffness: 320, damping: 20 }}
+                    className="relative z-10 flex size-14 items-center justify-center rounded-2xl bg-ink text-paper transition-colors duration-300 group-hover:bg-vermilion sm:size-16"
+                  >
+                    <p.icon className="size-5 sm:size-6" strokeWidth={1.75} />
+                  </motion.div>
                 </div>
-                <h3 className="mt-5 font-heading text-2xl font-medium text-ink">
-                  {p.title}
-                </h3>
-                <p className="mt-3 text-sm leading-relaxed text-foreground/70 text-pretty">
-                  {p.desc}
-                </p>
 
-                {/* connector arrow between pillars */}
-                {i < PILLARS.length - 1 && (
-                  <span className="pointer-events-none absolute -right-3 top-1/2 hidden -translate-y-1/2 text-2xl text-vermilion/40 md:block">
-                    →
+                {/* 内容 */}
+                <div className="pt-1.5">
+                  <span className="font-mono text-[11px] uppercase tracking-[0.22em] text-muted-foreground">
+                    0{i + 1} · {p.tag}
                   </span>
-                )}
-              </motion.div>
+                  <h3 className="mt-2 font-heading text-2xl font-medium text-ink sm:text-[1.75rem]">
+                    {p.title}
+                  </h3>
+                  <p className="mt-3 max-w-md leading-relaxed text-foreground/70 text-pretty">
+                    {p.desc}
+                  </p>
+                </div>
+              </motion.li>
             </Reveal>
           ))}
-        </div>
+        </ol>
       </div>
     </section>
   )

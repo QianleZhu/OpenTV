@@ -1,10 +1,33 @@
 'use client'
 
+import { useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { motion } from 'motion/react'
+import { gsap } from 'gsap'
+import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { Reveal } from '@/components/reveal'
 
 export function CtaFooter() {
+  const markRef = useRef<HTMLDivElement>(null)
+
+  // 超大字标随滚动轻微上浮（苹果式视差）
+  useEffect(() => {
+    gsap.registerPlugin(ScrollTrigger)
+    const ctx = gsap.context(() => {
+      gsap.to(markRef.current, {
+        yPercent: -18,
+        ease: 'none',
+        scrollTrigger: {
+          trigger: markRef.current,
+          start: 'top bottom',
+          end: 'bottom bottom',
+          scrub: 1,
+        },
+      })
+    })
+    return () => ctx.revert()
+  }, [])
+
   return (
     <footer className="relative overflow-hidden border-t border-border bg-ink text-[color:var(--paper)]">
       <div className="mx-auto max-w-7xl px-5 py-28 sm:px-8 sm:py-36">
@@ -46,18 +69,20 @@ export function CtaFooter() {
         </Reveal>
       </div>
 
-      {/* oversized wordmark */}
-      <motion.div
-        initial={{ opacity: 0, y: 40 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true }}
-        transition={{ duration: 1, ease: [0.22, 1, 0.36, 1] }}
-        className="pointer-events-none select-none px-4"
-      >
-        <span className="block translate-y-[18%] text-center font-heading text-[28vw] font-semibold leading-none tracking-tighter text-[color:var(--paper)]/10">
-          Inspira
-        </span>
-      </motion.div>
+      {/* oversized wordmark — 外层 GSAP 视差，内层 motion 入场，分离不冲突 */}
+      <div ref={markRef} className="pointer-events-none select-none">
+        <motion.div
+          initial={{ opacity: 0, y: 40 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+          transition={{ duration: 1, ease: [0.22, 1, 0.36, 1] }}
+          className="px-4"
+        >
+          <span className="block translate-y-[18%] text-center font-heading text-[28vw] font-semibold leading-none tracking-tighter text-[color:var(--paper)]/10">
+            Inspira
+          </span>
+        </motion.div>
+      </div>
 
       <div className="border-t border-[color:var(--paper)]/10">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-5 py-6 text-xs text-[color:var(--paper)]/50 sm:flex-row sm:px-8">
@@ -69,8 +94,11 @@ export function CtaFooter() {
             <a href="#how" className="hover:text-[color:var(--paper)]">
               怎么做
             </a>
-            <a href="#demo" className="hover:text-[color:var(--paper)]">
+            <a href="#workflow" className="hover:text-[color:var(--paper)]">
               演示
+            </a>
+            <a href="#works" className="hover:text-[color:var(--paper)]">
+              作品
             </a>
           </span>
         </div>

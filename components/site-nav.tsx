@@ -7,7 +7,7 @@ import { motion } from "motion/react"
 const links = [
   { id: "inspirations", label: "灵感" },
   { id: "how", label: "怎么做" },
-  { id: "demo", label: "演示" },
+  { id: "workflow", label: "演示" },
   { id: "works", label: "作品" },
 ]
 

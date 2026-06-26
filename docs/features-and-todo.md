@@ -1,0 +1,146 @@
+# Inspira · 功能梳理与 TODO
+
+> 本文记录**当前代码里实际有什么**,以及**接下来要做什么**。
+> 产品「为什么这样设计」见 [../doc/product.md](../doc/product.md);本文只谈现状与待办。
+> 最后更新:2026-06-24
+
+---
+
+## 现状一句话
+
+当前项目是一个**高保真前端原型(high-fidelity prototype)**:
+
+- ✅ 所有**页面、布局、交互、流程**都已经搭出来,能点、能看、能走通整条产品动线。
+- ⚠️ 所有**数据都是写死的 mock**(集中在 `lib/*.ts`)。**没有数据库、没有后端 API、没有真实 AI、没有真实鉴权。**
+- 🎯 所以它的价值是:把「产品长什么样、有哪些页面、信息如何流转」定下来。真实的后端、Agent、工作流引擎都还没接。
+
+---
+
+## 技术栈
+
+| 层 | 选型 |
+|---|---|
+| 框架 | Next.js 16(App Router,Turbopack) |
+| 语言 | TypeScript、React 19 |
+| 样式 | Tailwind CSS v4 + shadcn / Base UI(`components/ui`) |
+| 动效 | Motion(`motion/react`)、GSAP |
+| 3D | three.js + @react-three/fiber + drei(落地页灵感画廊) |
+| 图标 | lucide-react |
+| 图表 | recharts(用量统计) |
+| 包管理 | **npm**(只用 npm,不要混用 pnpm) |
+
+启动方式见根目录 `CLAUDE.md` 或:`npm install` → `npm run dev` → http://localhost:3000
+
+---
+
+## 站点地图(路由)
+
+```
+/                          落地页(对外宣传)
+/login  /register          登录 / 注册(仅 UI)
+
+(app) —— 登录后的应用外壳(共享侧边栏)
+  /workspace               工作台:所有「内容线 / 项目」总览
+  /market                  市场:发现并 fork 别人的创作
+  /market/[id]             市场条目详情(含 fork 血缘)
+  /billing                 积分与账单:用量统计 + 充值
+  /account                 个人资料
+  /settings                设置
+
+projects/[id] —— 单个项目工作区(共享项目导航)
+  /projects/[id]           项目概览
+  /projects/[id]/chat      与策划 Agent 对话(= 策划层)
+  /projects/[id]/knowledge 知识库(史实/资料,供 Agent 查)
+  /projects/[id]/workflow  制作工作流画布(= 制作层)
+  /projects/[id]/assets    资产:脚本/图片/音频/成片(= 灵感库产物)
+  /projects/[id]/mcp       MCP 工具连接
+  /projects/[id]/team      团队成员与权限
+```
+
+---
+
+## 功能清单(现状 × 对应产品概念)
+
+> 完成度:🟢 UI 完整 · 🟡 部分 · ⚪ 占位。数据除非注明,均为 `lib/*.ts` 的 mock。
+
+### 1. 落地页 `/` — 🟡
+- Hero、3D 灵感画廊(拖拽翻看角色卡)、流程介绍、作品展示、CTA。
+- ⚠️ **设计方向尚未定稿**——这块还在反复试,见下方 TODO「落地页」。
+
+### 2. 登录 / 注册 — ⚪
+- `/login` `/register` 有表单 UI,**无真实鉴权**,点击不产生会话。
+
+### 3. 工作台 `/workspace` — 🟢
+- 列出所有「内容线」(三国、Google 工程师、毕业生玩转 AI、深海未解之谜…),含状态(active/draft/paused)、集数、草稿数、风格标签。
+- 新建项目对话框(`create-project-dialog`)、克隆对话框(`clone-dialog`)。
+- 数据:`lib/app-data.ts` → `PROJECTS`。
+
+### 4. 项目工作区 `projects/[id]/*` —— 产品核心,对应两层架构
+
+| 子页 | 完成度 | 内容 | 对应 product.md |
+|---|---|---|---|
+| `chat` | 🟢 | 与策划 Agent 对话;消息含**思考步骤**(回顾讲过谁、核对史实、找钩子)与**产出的灵感卡**(集号/角色/角度);可「送进工作流」 | **策划层**(有记忆、留钩子) |
+| `knowledge` | 🟢 | 知识库文档列表,状态(ready/processing/failed)、范围(shared/private) | 策划层的工具/知识库 |
+| `workflow` | 🟢 | 制作工作流**无限画布**:节点(触发/Agent/工具)+ 连线;节点内部展示调用什么工具、在想什么、上游产物、进度、产出的图片/视频。流水线:灵感入口 → 文案 → 配图 → 配音 → 运镜剪辑 → 成片 → 发布 | **制作层**(确定性流水线,节点可为 Agent) |
+| `assets` | 🟢 | 资产库:脚本/图片/音频/成片 | 灵感库的产物 |
+| `mcp` | 🟢 | MCP 工具连接,状态(connected/disconnected/error) | 工具层 |
+| `team` | 🟢 | 成员与权限(owner/admin/editor/viewer) | 协作 |
+
+- 数据:`lib/project-data.ts`、`lib/workflow-data.ts`。
+
+### 5. 市场 `/market` — 🟢
+- 五个可发布维度:内容线 / 风格预设 / 知识库 / MCP 工具 / 工作流模板。
+- GitHub 式 **star / fork**,带 **fork 血缘**(forkedFrom)。
+- 数据:`lib/market-data.ts`。对应理念「灵感是资产,可复用」。
+
+### 6. 积分与账单 `/billing` `/account` `/settings` — 🟢
+- 用量统计图表(按天 / 按模型,recharts)、充值套餐、交易流水、个人资料、设置。
+- 数据:`lib/app-data.ts`(`CREDIT_ACCOUNT`、`RECHARGE_PACKAGES`、`MODELS`、`DAILY_USAGE`、`TRANSACTIONS`)。
+
+---
+
+## TODO
+
+> 优先级:**P0** 让它「真」起来的基建 → **P1** 两层核心能力 → **P2** 周边 → **P3** 打磨。
+> 与 product.md「后续要构建的模块」对应。
+
+### P0 · 基础设施(从 mock 走向真实)
+- [ ] 接入数据库 + 后端 API,替换 `lib/*.ts` 的写死数据
+- [ ] 真实鉴权与会话(登录/注册/权限),打通 `/login` `/register`
+- [ ] 前端数据层:请求/缓存/状态管理(替换直接 import mock)
+- [ ] **灵感库 schema 落库**(两层唯一契约,product.md 建议最先定):集号、顺序、主题/角度、代入角色、与前后集关联(钩子/呼应/独立)、消费状态
+
+### P1 · 策划层(Agent 范式)
+- [ ] 策划 Agent 真实接入(对话 → 产出灵感 → 落库)
+- [ ] Agent **记忆与跨集承诺**(记得讲过谁、上集留了什么钩子)
+- [ ] 知识库真实化:文档上传、向量化、RAG 检索(史实/人物核验)
+- [ ] 可复用 skills(找钩子、设计呼应、规划多集弧线)
+- [ ] MCP 工具真实连接
+
+### P1 · 制作层(工作流范式)
+- [ ] 工作流引擎(product.md 建议 LangGraph):节点按图推进
+- [ ] 节点契约规范:「节点可为 Agent,但边界须确定」(固定输入/输出、可重试)
+- [ ] 各节点真实实现:文案 → 配图 → 配音 → 运镜剪辑 → 成片
+- [ ] 中间产物落盘、断点续跑、单节点重跑
+- [ ] 模型 / TTS / 图片生成的可替换 **adapter 层**
+- [ ] 制作页:从灵感库选集、调整顺序、触发制作、观测进度(画布已有 UI,需接真实执行)
+
+### P2 · 周边
+- [ ] 市场真实化:发布 / star / fork / 血缘
+- [ ] 账单接真实支付与计量
+- [ ] 团队协作:邀请、真实权限校验
+- [ ] 主题、风格、平台、角色音色等配置中心
+
+### P3 · 打磨
+- [ ] **落地页设计定稿**(方向尚未确定,需要先想清楚再做)
+- [ ] 响应式与移动端适配核查
+- [ ] 可访问性(a11y)、SEO、性能(3D 画廊懒加载已做)
+- [ ] 错误态 / 空态 / 加载态统一
+
+---
+
+## 已知约定与坑(改代码前必看)
+
+1. **中文字体不要走 `next/font/google`**。Turbopack 解析不了 CJK 字体的 `src`,且依赖外网,会导致 `dev`/`build` 崩溃。CJK 由 `app/globals.css` 的系统字体栈兜底(宋体/黑体),Latin 才用 Fraunces / Geist。详见 `CLAUDE.md`。
+2. **只用 npm**,不要混用 pnpm(锁文件只保留 `package-lock.json`)。
+3. 所有业务数据现在都是 `lib/*.ts` 的 mock,**不是**真实接口。

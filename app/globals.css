@@ -6,11 +6,13 @@
 
 @theme inline {
   --font-heading: var(--font-serif);
-  --font-serif: var(--font-fraunces), "Songti SC", "STSong", "Noto Serif SC",
+  /* 全部本地自托管（@fontsource）。Latin 用 Geist / Fraunces，CJK 用系统宋体/黑体兜底 */
+  --font-serif: "Fraunces Variable", "Songti SC", "STSong", "Noto Serif SC",
     Georgia, serif;
-  --font-sans: var(--font-geist-sans), "PingFang SC", "Hiragino Sans GB",
+  --font-sans: "Geist Variable", "PingFang SC", "Hiragino Sans GB",
     "Microsoft YaHei", "Noto Sans SC", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  /* 等宽仅用于小标签，系统等宽栈即可，避免额外字体依赖 */
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Menlo", monospace;
 
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
@@ -122,6 +124,12 @@
   }
   html {
     @apply font-sans;
+    scroll-behavior: smooth;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
   }
   ::selection {
     background-color: var(--vermilion);
