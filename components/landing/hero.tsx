@@ -86,7 +86,7 @@ export function Hero() {
               免费开始
             </Link>
             <a
-              href="#demo"
+              href="#how"
               className="group inline-flex items-center gap-2 rounded-full border border-border bg-card/60 px-7 py-3.5 text-sm text-ink backdrop-blur transition-colors hover:border-vermilion"
             >
               看怎么用
