@@ -43,8 +43,8 @@ export const auth = betterAuth({
 
   emailAndPassword: {
     enabled: true,
-    // P1：先不强制邮箱验证，邮件发送在后续接入 Resend
-    requireEmailVerification: false,
+    // 注册必须通过邮箱验证码：未验证邮箱不能登录（配合 emailOTP sendVerificationOnSignUp）
+    requireEmailVerification: true,
   },
 
   socialProviders,

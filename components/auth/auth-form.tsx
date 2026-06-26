@@ -79,6 +79,8 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
   const [method, setMethod] = useState<"password" | "otp">("password")
   const [otpSent, setOtpSent] = useState(false)
   const [otp, setOtp] = useState("")
+  // 密码注册的第二步：等待输入邮箱验证码
+  const [pendingVerify, setPendingVerify] = useState(false)
   const router = useRouter()
 
   function goAfterAuth() {
@@ -92,18 +94,50 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
     setLoading(true)
     try {
       if (mode === "register") {
+        // 创建未验证账号并发出验证码 → 进入第二步输码
         const { error } = await authClient.signUp.email({ name, email, password })
         if (error) throw error
-      } else {
-        const { error } = await authClient.signIn.email({ email, password })
-        if (error) throw error
+        setPendingVerify(true)
+        setLoading(false)
+        return
       }
+      const { error } = await authClient.signIn.email({ email, password })
+      if (error) throw error
       goAfterAuth()
     } catch (err) {
       const e2 = err as { code?: string; message?: string }
       setError(toCN(e2.code, e2.message))
       setLoading(false)
     }
+  }
+
+  // 注册第二步：校验邮箱验证码 → 完成注册并登录
+  async function verifyRegister(e: React.FormEvent) {
+    e.preventDefault()
+    setError(null)
+    setLoading(true)
+    const { error } = await authClient.emailOtp.verifyEmail({ email, otp })
+    if (error) {
+      setError(toCN(error.code, error.message))
+      setLoading(false)
+      return
+    }
+    const { error: e2 } = await authClient.signIn.email({ email, password })
+    if (e2) {
+      setError(toCN(e2.code, e2.message))
+      setLoading(false)
+      return
+    }
+    goAfterAuth()
+  }
+
+  async function resendRegisterCode() {
+    setError(null)
+    const { error } = await authClient.emailOtp.sendVerificationOtp({
+      email,
+      type: "email-verification",
+    })
+    if (error) setError(toCN(error.code, error.message))
   }
 
   // 发送验证码（sign-in 类型；该邮箱不存在会在验证时自动创建账号）
@@ -145,6 +179,7 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
     setError(null)
     setOtpSent(false)
     setOtp("")
+    setPendingVerify(false)
   }
 
   async function social(provider: "google" | "github") {
@@ -174,6 +209,8 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
             onClick={() => {
               setMode(m)
               setError(null)
+              setPendingVerify(false)
+              setOtp("")
             }}
             className={`relative pb-2 transition-colors ${mode === m ? "text-ink" : "text-muted-foreground hover:text-ink"}`}
           >
@@ -207,7 +244,63 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
           </p>
 
           {method === "password" ? (
-            <form onSubmit={handleSubmit} className="mt-8 flex flex-col gap-6">
+            mode === "register" && pendingVerify ? (
+              <form
+                onSubmit={verifyRegister}
+                className="mt-8 flex flex-col gap-6"
+              >
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  验证码已发往 <span className="text-ink">{email}</span>。
+                  开发环境请在运行 dev 的终端查看。
+                </p>
+                <Field
+                  label="验证码"
+                  placeholder="邮箱收到的 6 位数字"
+                  autoComplete="one-time-code"
+                  value={otp}
+                  onChange={setOtp}
+                  minLength={6}
+                />
+                {error && (
+                  <p className="-mt-2 text-sm text-vermilion">{error}</p>
+                )}
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="group mt-2 inline-flex items-center justify-center gap-2 bg-ink px-6 py-3.5 text-sm tracking-wide text-paper transition-colors hover:bg-vermilion disabled:opacity-70"
+                >
+                  {loading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <>
+                      完成注册
+                      <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                    </>
+                  )}
+                </button>
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingVerify(false)
+                      setOtp("")
+                      setError(null)
+                    }}
+                    className="hover:text-ink"
+                  >
+                    改邮箱 / 密码
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resendRegisterCode}
+                    className="hover:text-ink"
+                  >
+                    重发验证码
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleSubmit} className="mt-8 flex flex-col gap-6">
               {mode === "register" && (
                 <Field
                   label="昵称"
@@ -246,12 +339,13 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
                   <>
-                    {mode === "register" ? "创建并开始策划" : "进入工作台"}
+                    {mode === "register" ? "发送验证码" : "进入工作台"}
                     <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
                   </>
                 )}
               </button>
-            </form>
+              </form>
+            )
           ) : (
             /* 邮箱验证码（免密）：发码 → 输码 → 登录/注册 */
             <form onSubmit={verifyCode} className="mt-8 flex flex-col gap-6">
