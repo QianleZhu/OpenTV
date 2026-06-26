@@ -30,6 +30,32 @@ if (process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET) {
   }
 }
 
+// 从注册时填写的英文名生成唯一 handle。
+// 规则：小写 → 空格转 _ → 去除非字母数字下划线 → 若冲突追加数字后缀。
+async function allocateHandle(name: string, email: string, userId: string): Promise<string> {
+  const fromName = name
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, "_")
+    .replace(/[^a-z0-9_]/g, "")
+    .replace(/^_+|_+$/g, "")
+    .replace(/_+/g, "_")
+
+  const emailPrefix = (email.split("@")[0] || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, "")
+
+  const base = fromName || emailPrefix || `user_${userId.slice(0, 6)}`
+
+  // 找一个数据库里没有的 handle
+  let candidate = base
+  let suffix = 1
+  while (await prisma.user.findFirst({ where: { handle: candidate } })) {
+    candidate = `${base}_${suffix++}`
+  }
+  return candidate
+}
+
 export const auth = betterAuth({
   database: prismaAdapter(prisma, { provider: "postgresql" }),
 
@@ -78,15 +104,20 @@ export const auth = betterAuth({
     user: {
       create: {
         after: async (user) => {
-          const base =
+          // ── 1. 生成 handle（注册名必须为英文，空格转 _）──────────────────
+          const handle = await allocateHandle(user.name, user.email, user.id)
+          await prisma.user.update({ where: { id: user.id }, data: { handle } })
+
+          // ── 2. 自动建个人组织 ────────────────────────────────────────────
+          const emailPrefix =
             (user.email.split("@")[0] || "user")
               .toLowerCase()
               .replace(/[^a-z0-9]/g, "") || "user"
-          const slug = `${base}-${user.id.slice(0, 6)}`
+          const orgSlug = `${emailPrefix}-${user.id.slice(0, 6)}`
           await prisma.organization.create({
             data: {
-              name: `${user.name || base} 的空间`,
-              slug,
+              name: `${user.name || emailPrefix} 的空间`,
+              slug: orgSlug,
               type: "personal",
               members: { create: { userId: user.id, role: "owner" } },
             },

@@ -39,7 +39,7 @@ export default function AccountPage() {
   }, [user])
 
   async function save() {
-    await authClient.updateUser({ name, handle, bio } as Parameters<typeof authClient.updateUser>[0])
+    await authClient.updateUser({ name, bio } as Parameters<typeof authClient.updateUser>[0])
     setSaved(true)
     router.refresh()
     setTimeout(() => setSaved(false), 2000)
@@ -83,7 +83,13 @@ export default function AccountPage() {
 
         <div className="mt-6 grid gap-5 sm:grid-cols-2">
           <Field label="昵称" value={name} onChange={setName} />
-          <Field label="用户名" value={handle} onChange={setHandle} />
+          <div>
+            <span className="mb-2 block text-xs tracking-[0.15em] text-muted-foreground">用户名</span>
+            <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+              @{handle || "—"}
+            </p>
+            <p className="mt-1.5 text-xs text-muted-foreground">用户名暂不支持修改，公开主页功能上线后开放。</p>
+          </div>
         </div>
         <div className="mt-5">
           <label className="block">
