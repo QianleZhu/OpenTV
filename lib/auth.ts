@@ -4,6 +4,7 @@ import { organization, emailOTP } from "better-auth/plugins"
 import { nextCookies } from "better-auth/next-js"
 import { prisma } from "./db"
 import { sendOtpEmail } from "./email"
+import { redisSecondaryStorage } from "./redis"
 
 function otpLabel(type: string) {
   return type === "sign-in"
@@ -32,8 +33,10 @@ if (process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET) {
 export const auth = betterAuth({
   database: prismaAdapter(prisma, { provider: "postgresql" }),
 
+  // Redis 作为二级存储：限流计数、会话缓存都走 Redis，多实例安全
+  secondaryStorage: redisSecondaryStorage,
+
   // 服务端限流（真正的防爆破，强制开启，不只靠前端倒计时）
-  // 注：默认内存存储，单实例够用；多实例部署改用数据库存储。
   rateLimit: {
     enabled: true,
     window: 60,

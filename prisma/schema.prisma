@@ -12,15 +12,33 @@ datasource db {
 
 // ─────────────── better-auth 核心 ───────────────
 
+/// 平台用户账号。
+/// 每个注册用户一行，是整个系统的权限主体。
+/// 同一邮箱通过不同登录方式（邮件/Google/GitHub）绑定后仍指向同一 User。
 model User {
-  id            String   @id @default(cuid())
-  name          String
-  email         String   @unique
-  emailVerified Boolean  @default(false)
-  image         String?
-  handle        String?  @unique
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 显示名称（注册时填写，可后续修改）
+  name String
+
+  /// 登录邮箱，全局唯一。也是 OTP 验证码的发送目标
+  email String @unique
+
+  /// 邮箱是否已通过 OTP 验证。false 时无法登录（requireEmailVerification 限制）
+  emailVerified Boolean @default(false)
+
+  /// 头像 URL（来自社交登录或用户自行上传）
+  image String?
+
+  /// 用户唯一短标识（@handle），用于 @ 提及和公开个人页，可选
+  handle String? @unique
+
+  /// 账号创建时间
+  createdAt DateTime @default(now())
+
+  /// 账号信息最后更新时间
+  updatedAt DateTime @updatedAt
 
   sessions           Session[]
   accounts           Account[]
@@ -33,64 +51,147 @@ model User {
   @@map("user")
 }
 
+/// 登录会话。
+/// 每次成功登录生成一行，token 写入客户端 Cookie。
+/// 用户登出或 token 过期后失效；同一用户可并行持有多个会话（多设备）。
 model Session {
-  id                   String   @id @default(cuid())
-  expiresAt            DateTime
-  token                String   @unique
-  ipAddress            String?
-  userAgent            String?
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 会话过期时间。过期后需重新登录
+  expiresAt DateTime
+
+  /// 会话令牌，写入 Cookie，请求时带给服务端验证。全局唯一
+  token String @unique
+
+  /// 登录时的客户端 IP（用于安全审计）
+  ipAddress String?
+
+  /// 登录时的浏览器 User-Agent（用于设备识别和异常检测）
+  userAgent String?
+
+  /// 当前切换到的组织 ID。用户在多组织间切换工作区时更新
   activeOrganizationId String?
-  userId               String
-  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+
+  /// 所属用户 ID
+  userId String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// 会话创建时间
+  createdAt DateTime @default(now())
+
+  /// 会话最后更新时间
+  updatedAt DateTime @updatedAt
 
   @@map("session")
 }
 
-// 多登录互绑核心：一个 user 可有多行 account，都指向同一 userId
+/// 登录方式（provider 绑定）。
+/// 一个 User 可有多行 Account，对应多种登录方式。
+/// 多登录互绑：同一已验证邮箱的不同 provider 自动合并到同一 userId。
 model Account {
-  id                    String    @id @default(cuid())
-  accountId             String
-  providerId            String // credential | google | github | wechat
-  userId                String
-  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  accessToken           String?
-  refreshToken          String?
-  idToken               String?
-  accessTokenExpiresAt  DateTime?
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// provider 侧的用户 ID（如 Google sub、GitHub id、或本地 email）
+  accountId String
+
+  /// 登录方式标识：credential（邮件密码）| google | github | wechat
+  providerId String
+
+  /// 关联的平台用户 ID
+  userId String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// OAuth 访问令牌（用于代表用户调用第三方 API）
+  accessToken String?
+
+  /// OAuth 刷新令牌（用于无感续签 accessToken）
+  refreshToken String?
+
+  /// OIDC ID Token（包含用户身份声明）
+  idToken String?
+
+  /// accessToken 过期时间
+  accessTokenExpiresAt DateTime?
+
+  /// refreshToken 过期时间
   refreshTokenExpiresAt DateTime?
-  scope                 String?
-  password              String? // 仅 credential
-  createdAt             DateTime  @default(now())
-  updatedAt             DateTime  @updatedAt
+
+  /// OAuth 授权范围，如 "openid email profile"
+  scope String?
+
+  /// 密码哈希（bcrypt）。仅 credential 登录方式使用，社交登录为 null
+  password String?
+
+  /// 账号绑定时间
+  createdAt DateTime @default(now())
+
+  /// 账号信息最后更新时间
+  updatedAt DateTime @updatedAt
 
   @@unique([providerId, accountId])
   @@map("account")
 }
 
+/// 一次性验证凭证（better-auth 内部使用）。
+/// 覆盖三类场景：邮箱 OTP 验证码、邮箱验证链接、密码重置令牌。
+/// 每次发送/使用后生成新行；过期或用完后由 better-auth 自动清理。
 model Verification {
-  id         String   @id @default(cuid())
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 验证目标标识，通常为用户邮箱地址
   identifier String
-  value      String
-  expiresAt  DateTime
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+
+  /// 验证码或令牌值（已哈希存储）
+  value String
+
+  /// 凭证过期时间（OTP 默认 10 分钟）
+  expiresAt DateTime
+
+  /// 凭证创建时间
+  createdAt DateTime @default(now())
+
+  /// 凭证最后更新时间
+  updatedAt DateTime @updatedAt
 
   @@map("verification")
 }
 
 // ─────────────── 组织 / 工作区（计费 + 审计挂这层）───────────────
 
+/// 组织（工作区）。
+/// 计费和审计的主体。用户注册时自动创建一个 type=personal 的个人空间。
+/// 后续可创建 type=team 的团队组织，并邀请其他成员加入。
 model Organization {
-  id        String   @id @default(cuid())
-  name      String
-  slug      String?  @unique
-  logo      String?
-  metadata  String?
-  type      String   @default("personal") // personal | team
-  plan      String   @default("free")
-  credits   Int      @default(0)
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 组织显示名称（如"张三的空间"、"Acme 团队"）
+  name String
+
+  /// URL 友好标识，全局唯一（如 zhangsan-abc123）。用于工作区 URL
+  slug String? @unique
+
+  /// 组织 Logo 图片 URL
+  logo String?
+
+  /// 扩展元数据（JSON 字符串，存储自定义属性）
+  metadata String?
+
+  /// 组织类型：personal（个人空间，注册自动创建）| team（团队，手动创建）
+  type String @default("personal")
+
+  /// 订阅套餐：free | pro | team | enterprise
+  plan String @default("free")
+
+  /// AI 消耗积分余额（充值后增加，调用 AI 时扣减）
+  credits Int @default(0)
+
+  /// 组织创建时间
   createdAt DateTime @default(now())
 
   members     Member[]
@@ -101,46 +202,98 @@ model Organization {
   @@map("organization")
 }
 
+/// 组织成员关系。
+/// 记录哪些用户属于某组织，以及其角色权限。
+/// owner 只能有一个（转让时替换）；admin/member 可多个。
 model Member {
-  id             String       @id @default(cuid())
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属组织 ID
   organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  userId         String
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role           String       @default("member") // owner | admin | member
-  createdAt      DateTime     @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  /// 成员用户 ID
+  userId String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// 组织内角色：owner（所有者，唯一）| admin（管理员）| member（普通成员）
+  role String @default("member")
+
+  /// 成员加入时间
+  createdAt DateTime @default(now())
 
   @@unique([organizationId, userId])
   @@map("member")
 }
 
+/// 组织邀请记录。
+/// 向外部邮箱发出邀请时生成，被邀请人注册/登录后接受邀请即成为 Member。
+/// 过期或已接受后状态更新；不自动删除，保留审计记录。
 model Invitation {
-  id             String       @id @default(cuid())
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 邀请所属组织 ID
   organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  email          String
-  role           String?
-  status         String       @default("pending") // pending | accepted | expired
-  expiresAt      DateTime
-  inviterId      String
-  inviter        User         @relation(fields: [inviterId], references: [id], onDelete: Cascade)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  /// 被邀请人邮箱（可能尚未注册平台）
+  email String
+
+  /// 接受邀请后的目标角色（默认 member）
+  role String?
+
+  /// 邀请状态：pending（待接受）| accepted（已接受）| expired（已过期）
+  status String @default("pending")
+
+  /// 邀请过期时间
+  expiresAt DateTime
+
+  /// 发出邀请的用户 ID
+  inviterId String
+
+  inviter User @relation(fields: [inviterId], references: [id], onDelete: Cascade)
 
   @@map("invitation")
 }
 
 // ─────────────── 项目 / 内容线 ───────────────
 
+/// 内容项目（一个 topic/series）。
+/// 产品两层结构的容器：chat（规划层）和 workflow（生产层）都挂在 Project 下。
+/// 一个组织可拥有多个项目，对应不同内容方向。
 model Project {
-  id             String       @id @default(cuid())
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属组织 ID（计费归属）
   organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  name           String
-  slug           String
-  status         String       @default("draft") // active | draft | paused
-  styleTags      String[]
-  createdById    String
-  createdBy      User         @relation(fields: [createdById], references: [id])
-  createdAt      DateTime     @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  /// 项目名称（如"科技圈每日快讯"）
+  name String
+
+  /// URL 友好标识，同一组织内唯一
+  slug String
+
+  /// 项目状态：active（运行中）| draft（草稿）| paused（已暂停）
+  status String @default("draft")
+
+  /// 内容风格标签数组（如 ["科技", "简洁", "竖屏"]），用于引导 AI 生产风格
+  styleTags String[]
+
+  /// 项目创建人 ID
+  createdById String
+
+  createdBy User @relation(fields: [createdById], references: [id])
+
+  /// 项目创建时间
+  createdAt DateTime @default(now())
 
   members ProjectMember[]
 
@@ -148,30 +301,63 @@ model Project {
   @@map("project")
 }
 
+/// 项目成员关系。
+/// 细粒度控制哪些用户可以访问/编辑某个项目，独立于组织角色。
+/// 组织 owner/admin 默认有全部项目权限，无需在此表单独添加。
 model ProjectMember {
-  id        String   @id @default(cuid())
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属项目 ID
   projectId String
-  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role      String   @default("viewer") // owner | admin | editor | viewer
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  /// 成员用户 ID
+  userId String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// 项目内角色：owner（项目负责人）| admin（管理员）| editor（可编辑）| viewer（只读）
+  role String @default("viewer")
+
+  /// 加入项目时间
   createdAt DateTime @default(now())
 
   @@unique([projectId, userId])
   @@map("project_member")
 }
 
+/// 操作审计日志（追加写入，永不修改删除）。
+/// 记录组织内的关键操作（成员变更、项目操作、计费事件等），用于安全审计和问题溯源。
 model AuditLog {
-  id             String       @id @default(cuid())
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属组织 ID（审计按组织隔离）
   organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  actorId        String
-  actor          User         @relation(fields: [actorId], references: [id])
-  action         String
-  targetType     String?
-  targetId       String?
-  metadata       Json?
-  createdAt      DateTime     @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  /// 操作人用户 ID
+  actorId String
+
+  actor User @relation(fields: [actorId], references: [id])
+
+  /// 操作类型，格式建议 "<resource>.<verb>"，如 project.create | member.invite | billing.upgrade
+  action String
+
+  /// 被操作对象的类型（如 Project、Member、Invitation），可选
+  targetType String?
+
+  /// 被操作对象的 ID，可选
+  targetId String?
+
+  /// 操作详情，存储变更前后值或额外上下文（JSON）
+  metadata Json?
+
+  /// 操作发生时间（写入后不可更改）
+  createdAt DateTime @default(now())
 
   @@map("audit_log")
 }
