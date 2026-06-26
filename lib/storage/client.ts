@@ -1,9 +1,14 @@
 import { S3Client } from "@aws-sdk/client-s3"
 
 // 阿里云 OSS S3 兼容端点格式：https://oss-<region>.aliyuncs.com
-// 若设置了 OSS_ENDPOINT 则直接用（方便切换内网端点或其他 S3 兼容服务）
+// OSS_ENDPOINT 可以带或不带 https:// 协议头，这里统一处理
 function getEndpoint() {
-  if (process.env.OSS_ENDPOINT) return process.env.OSS_ENDPOINT
+  const raw = process.env.OSS_ENDPOINT
+  if (raw) {
+    return raw.startsWith("http://") || raw.startsWith("https://")
+      ? raw
+      : `https://${raw}`
+  }
   const region = process.env.OSS_REGION
   if (!region) throw new Error("[storage] 缺少 OSS_REGION 或 OSS_ENDPOINT 环境变量")
   return `https://${region}.aliyuncs.com`
