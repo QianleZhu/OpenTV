@@ -75,7 +75,16 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
   const [name, setName] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
+  // 邮箱验证码（OTP）免密登录/注册
+  const [method, setMethod] = useState<"password" | "otp">("password")
+  const [otpSent, setOtpSent] = useState(false)
+  const [otp, setOtp] = useState("")
   const router = useRouter()
+
+  function goAfterAuth() {
+    router.push(redirectTarget())
+    router.refresh()
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -89,13 +98,53 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
         const { error } = await authClient.signIn.email({ email, password })
         if (error) throw error
       }
-      router.push(redirectTarget())
-      router.refresh()
+      goAfterAuth()
     } catch (err) {
       const e2 = err as { code?: string; message?: string }
       setError(toCN(e2.code, e2.message))
       setLoading(false)
     }
+  }
+
+  // 发送验证码（sign-in 类型；该邮箱不存在会在验证时自动创建账号）
+  async function sendCode() {
+    if (!email) {
+      setError("请先填写邮箱")
+      return
+    }
+    setError(null)
+    setLoading(true)
+    const { error } = await authClient.emailOtp.sendVerificationOtp({
+      email,
+      type: "sign-in",
+    })
+    setLoading(false)
+    if (error) {
+      setError(toCN(error.code, error.message))
+      return
+    }
+    setOtpSent(true)
+  }
+
+  // 校验验证码 → 登录/注册
+  async function verifyCode(e: React.FormEvent) {
+    e.preventDefault()
+    setError(null)
+    setLoading(true)
+    const { error } = await authClient.signIn.emailOtp({ email, otp })
+    if (error) {
+      setError(toCN(error.code, error.message))
+      setLoading(false)
+      return
+    }
+    goAfterAuth()
+  }
+
+  function switchMethod(on: boolean) {
+    setMethod(on ? "otp" : "password")
+    setError(null)
+    setOtpSent(false)
+    setOtp("")
   }
 
   async function social(provider: "google" | "github") {
@@ -157,53 +206,140 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
               : "回来继续，让 Agent 和工作流接着把活干完。"}
           </p>
 
-          <form onSubmit={handleSubmit} className="mt-8 flex flex-col gap-6">
-            {mode === "register" && (
+          {method === "password" ? (
+            <form onSubmit={handleSubmit} className="mt-8 flex flex-col gap-6">
+              {mode === "register" && (
+                <Field
+                  label="昵称"
+                  placeholder="怎么称呼你"
+                  value={name}
+                  onChange={setName}
+                  autoComplete="name"
+                />
+              )}
               <Field
-                label="昵称"
-                placeholder="怎么称呼你"
-                value={name}
-                onChange={setName}
-                autoComplete="name"
+                label="邮箱"
+                type="email"
+                placeholder="you@studio.com"
+                autoComplete="email"
+                value={email}
+                onChange={setEmail}
               />
-            )}
-            <Field
-              label="邮箱"
-              type="email"
-              placeholder="you@studio.com"
-              autoComplete="email"
-              value={email}
-              onChange={setEmail}
-            />
-            <Field
-              label="密码"
-              type="password"
-              placeholder="至少 8 位"
-              autoComplete={mode === "register" ? "new-password" : "current-password"}
-              value={password}
-              onChange={setPassword}
-              minLength={8}
-            />
+              <Field
+                label="密码"
+                type="password"
+                placeholder="至少 8 位"
+                autoComplete={mode === "register" ? "new-password" : "current-password"}
+                value={password}
+                onChange={setPassword}
+                minLength={8}
+              />
 
-            {error && (
-              <p className="-mt-2 text-sm text-vermilion">{error}</p>
-            )}
+              {error && <p className="-mt-2 text-sm text-vermilion">{error}</p>}
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="group mt-2 inline-flex items-center justify-center gap-2 bg-ink px-6 py-3.5 text-sm tracking-wide text-paper transition-colors hover:bg-vermilion disabled:opacity-70"
-            >
-              {loading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+              <button
+                type="submit"
+                disabled={loading}
+                className="group mt-2 inline-flex items-center justify-center gap-2 bg-ink px-6 py-3.5 text-sm tracking-wide text-paper transition-colors hover:bg-vermilion disabled:opacity-70"
+              >
+                {loading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <>
+                    {mode === "register" ? "创建并开始策划" : "进入工作台"}
+                    <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                  </>
+                )}
+              </button>
+            </form>
+          ) : (
+            /* 邮箱验证码（免密）：发码 → 输码 → 登录/注册 */
+            <form onSubmit={verifyCode} className="mt-8 flex flex-col gap-6">
+              <Field
+                label="邮箱"
+                type="email"
+                placeholder="you@studio.com"
+                autoComplete="email"
+                value={email}
+                onChange={setEmail}
+              />
+              {otpSent && (
+                <Field
+                  label="验证码"
+                  placeholder="邮箱收到的 6 位数字"
+                  autoComplete="one-time-code"
+                  value={otp}
+                  onChange={setOtp}
+                  minLength={6}
+                />
+              )}
+
+              {error && <p className="-mt-2 text-sm text-vermilion">{error}</p>}
+
+              {!otpSent ? (
+                <button
+                  type="button"
+                  onClick={sendCode}
+                  disabled={loading}
+                  className="group mt-2 inline-flex items-center justify-center gap-2 bg-ink px-6 py-3.5 text-sm tracking-wide text-paper transition-colors hover:bg-vermilion disabled:opacity-70"
+                >
+                  {loading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    "发送验证码"
+                  )}
+                </button>
               ) : (
                 <>
-                  {mode === "register" ? "创建并开始策划" : "进入工作台"}
-                  <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="group mt-2 inline-flex items-center justify-center gap-2 bg-ink px-6 py-3.5 text-sm tracking-wide text-paper transition-colors hover:bg-vermilion disabled:opacity-70"
+                  >
+                    {loading ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <>
+                        验证码登录
+                        <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                      </>
+                    )}
+                  </button>
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOtpSent(false)
+                        setOtp("")
+                        setError(null)
+                      }}
+                      className="hover:text-ink"
+                    >
+                      换个邮箱
+                    </button>
+                    <button
+                      type="button"
+                      onClick={sendCode}
+                      className="hover:text-ink"
+                    >
+                      重发验证码
+                    </button>
+                  </div>
                 </>
               )}
-            </button>
-          </form>
+            </form>
+          )}
+
+          {/* 密码 / 验证码 切换 */}
+          <button
+            type="button"
+            onClick={() => switchMethod(method === "password")}
+            className="mt-4 text-xs text-muted-foreground transition-colors hover:text-ink"
+          >
+            {method === "password"
+              ? "用邮箱验证码登录 / 注册 →"
+              : "← 改用密码"}
+          </button>
 
           <div className="mt-6 flex items-center gap-4 text-xs text-muted-foreground">
             <span className="h-px flex-1 bg-border" />

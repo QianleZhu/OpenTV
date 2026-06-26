@@ -118,6 +118,13 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* Tailwind v4 不再给 button 默认 pointer，这里全局补回（可点元素悬停变手型） */
+  button:not(:disabled),
+  [role='button']:not(:disabled),
+  label:has(input[type='checkbox']),
+  a[href] {
+    cursor: pointer;
+  }
   body {
     @apply bg-background text-foreground;
     font-feature-settings: 'liga' 1, 'calt' 1;

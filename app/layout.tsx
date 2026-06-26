@@ -38,6 +38,7 @@ export default function RootLayout({
   return (
     <html
       lang="zh"
+      data-scroll-behavior="smooth"
       suppressHydrationWarning
       className="bg-background"
     >
