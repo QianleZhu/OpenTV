@@ -30,7 +30,10 @@ export function ProjectRail({ id, name }: { id: string; name: string }) {
   const base = `/projects/${id}`
 
   return (
-    <aside className="sticky top-0 hidden h-screen w-[76px] shrink-0 flex-col items-center border-r border-border bg-sidebar py-4 lg:flex">
+    <aside
+      aria-label={`${name} 项目导航`}
+      className="sticky top-0 hidden h-screen w-[76px] shrink-0 flex-col items-center border-r border-border bg-sidebar py-4 lg:flex"
+    >
       <Link
         href="/workspace"
         className="group flex h-10 w-10 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-accent hover:text-ink"

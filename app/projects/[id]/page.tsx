@@ -5,7 +5,6 @@ import {
   Workflow,
   BookOpen,
   Plug,
-  FolderOpen,
   ArrowUpRight,
   Sparkles,
 } from "lucide-react"

@@ -12,7 +12,6 @@ import {
   Send,
   Loader2,
   CheckCircle2,
-  Clock,
   Plus,
   Minus,
   Maximize2,
@@ -52,6 +51,7 @@ export function WorkflowCanvas() {
     | null
   >(null)
   const moved = useRef(false)
+  const kRef = useRef(view.k)
 
   const onPointerMove = useCallback((e: PointerEvent) => {
     const d = drag.current
@@ -63,7 +63,11 @@ export function WorkflowCanvas() {
       setNodes((ns) =>
         ns.map((n) =>
           n.id === d.id
-            ? { ...n, x: d.ox + (e.clientX - d.sx) / viewK(), y: d.oy + (e.clientY - d.sy) / viewK() }
+            ? {
+                ...n,
+                x: d.ox + (e.clientX - d.sx) / kRef.current,
+                y: d.oy + (e.clientY - d.sy) / kRef.current,
+              }
             : n,
         ),
       )
@@ -71,11 +75,9 @@ export function WorkflowCanvas() {
   }, [])
 
   // keep latest k without re-binding listeners
-  const kRef = useRef(view.k)
   useEffect(() => {
     kRef.current = view.k
   }, [view.k])
-  const viewK = () => kRef.current
 
   const onPointerUp = useCallback(() => {
     drag.current = null

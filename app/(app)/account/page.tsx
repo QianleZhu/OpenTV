@@ -36,6 +36,8 @@ export default function AccountPage() {
   useEffect(() => {
     if (user) {
       const u = user as { handle?: string; bio?: string } & typeof user
+      // Session hydration initializes a local, editable profile draft.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setName(u.name || "")
       setHandle(u.handle || "")
       setBio(u.bio || "")

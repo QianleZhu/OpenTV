@@ -1,10 +1,9 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { motion, AnimatePresence } from "motion/react"
 import { gsap } from "gsap"
 import { ScrollTrigger } from "gsap/ScrollTrigger"
-import { Sparkles, Brain, Send, ArrowRight, Link2, RotateCcw } from "lucide-react"
+import { Sparkles, Brain, ArrowRight, Link2, RotateCcw } from "lucide-react"
 import { USER_PROMPT, THINKING_STEPS, INSPIRATIONS } from "./demo-data"
 
 export function AgentPlanning() {

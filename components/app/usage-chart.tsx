@@ -7,11 +7,32 @@ function fmt(n: number) {
   return n.toLocaleString()
 }
 
-function CustomTooltip({ active, payload, label }: any) {
+type UsageTooltipRow = {
+  color?: string
+  dataKey?: string | number
+  value?: number | string
+}
+
+function isUsageTooltipRow(row: UsageTooltipRow): row is UsageTooltipRow & {
+  dataKey: string
+  value: number
+} {
+  return typeof row.dataKey === "string" && typeof row.value === "number" && row.value > 0
+}
+
+function CustomTooltip({
+  active,
+  payload,
+  label,
+}: {
+  active?: boolean
+  payload?: readonly UsageTooltipRow[]
+  label?: string | number
+}) {
   if (!active || !payload?.length) return null
   const rows = payload
-    .filter((p: any) => p.value > 0)
-    .sort((a: any, b: any) => b.value - a.value)
+    .filter(isUsageTooltipRow)
+    .toSorted((a, b) => b.value - a.value)
     .slice(0, 8)
   return (
     <div className="min-w-52 rounded-xl border border-border bg-card p-3 shadow-lg">
@@ -19,7 +40,7 @@ function CustomTooltip({ active, payload, label }: any) {
         2026-{label}
       </p>
       <div className="mt-2 space-y-1.5">
-        {rows.map((r: any) => {
+        {rows.map((r) => {
           const model = MODELS.find((m) => m.key === r.dataKey)
           return (
             <div key={r.dataKey} className="flex items-center gap-2 text-xs">

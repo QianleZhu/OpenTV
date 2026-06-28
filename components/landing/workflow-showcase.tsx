@@ -40,10 +40,6 @@ const icons: Record<NodeIcon, React.ComponentType<{ className?: string }>> = {
 const ORDER = ["trigger", "script", "image", "voice", "edit", "final"] as const
 const byId = (id: string) => WF_NODES.find((n) => n.id === id)!
 
-function center(n: CanvasNode) {
-  return { cx: n.x + NODE_W / 2, cy: n.y + NODE_H / 2 }
-}
-
 // 两节点间的水平贝塞尔曲线
 function edgePath(a: CanvasNode, b: CanvasNode) {
   const from = { x: a.x + NODE_W, y: a.y + NODE_H / 2 }
