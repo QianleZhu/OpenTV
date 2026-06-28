@@ -1,0 +1,52 @@
+import { z } from "zod"
+
+const LOCAL_ORIGIN = "https://local.inspira.invalid"
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/
+
+export const displayNameSchema = z
+  .string()
+  .trim()
+  .min(1, "昵称不能为空")
+  .max(50, "昵称不能超过 50 个字符")
+
+export const bioSchema = z
+  .string()
+  .trim()
+  .max(300, "简介不能超过 300 个字符")
+
+export function safeRedirectTarget(
+  value: string | null | undefined,
+  fallback = "/workspace",
+) {
+  if (
+    !value ||
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    value.includes("\\") ||
+    CONTROL_CHARACTERS.test(value)
+  ) {
+    return fallback
+  }
+
+  try {
+    const target = new URL(value, LOCAL_ORIGIN)
+    if (target.origin !== LOCAL_ORIGIN) return fallback
+    return `${target.pathname}${target.search}${target.hash}`
+  } catch {
+    return fallback
+  }
+}
+
+export function isUrlWithinPrefix(value: string, prefix: string) {
+  try {
+    const target = new URL(value)
+    const root = new URL(prefix)
+    return (
+      target.protocol === root.protocol &&
+      target.host === root.host &&
+      target.pathname.startsWith(root.pathname)
+    )
+  } catch {
+    return false
+  }
+}

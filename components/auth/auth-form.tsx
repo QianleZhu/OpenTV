@@ -14,6 +14,7 @@ function GithubMark({ className = "" }: { className?: string }) {
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { authClient } from "@/lib/auth-client"
+import { safeRedirectTarget } from "@/lib/auth-security"
 
 type Mode = "login" | "register"
 
@@ -65,7 +66,9 @@ function Field({
 
 function redirectTarget() {
   if (typeof window === "undefined") return "/workspace"
-  return new URLSearchParams(window.location.search).get("redirect") || "/workspace"
+  return safeRedirectTarget(
+    new URLSearchParams(window.location.search).get("redirect"),
+  )
 }
 
 export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
