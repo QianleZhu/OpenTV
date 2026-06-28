@@ -17,8 +17,8 @@ const ease = [0.22, 1, 0.36, 1] as const
 
 const floats = [
   { src: "/results/liubei.png", alt: "三国·第一人称「刘备」成片画面", className: "right-0 top-4 w-44 sm:w-56", depth: 26, rotate: 5, delay: 0.3 },
-  { src: "/projects/ai-grad.png", alt: "毕业生玩转 AI 成片画面", className: "left-2 bottom-8 w-36 sm:w-44", depth: 16, rotate: -7, delay: 0.45 },
-  { src: "/projects/cyber-commute.png", alt: "赛博通勤成片画面", className: "right-24 bottom-0 w-40 sm:w-48", depth: 40, rotate: 8, delay: 0.6 },
+  { src: "/project-covers/ai-grad.png", alt: "毕业生玩转 AI 成片画面", className: "left-2 bottom-8 w-36 sm:w-44", depth: 16, rotate: -7, delay: 0.45 },
+  { src: "/project-covers/cyber-commute.png", alt: "赛博通勤成片画面", className: "right-24 bottom-0 w-40 sm:w-48", depth: 40, rotate: 8, delay: 0.6 },
 ]
 type Float = (typeof floats)[number]
 

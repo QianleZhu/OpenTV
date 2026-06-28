@@ -1,11 +1,11 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import Image from "next/image"
 import { useRouter } from "next/navigation"
 import { Camera, Link2, LogOut } from "lucide-react"
 import { authClient, useSession, signOut } from "@/lib/auth-client"
 import { PasswordBlock } from "@/components/auth/password-block"
+import { UserAvatar } from "@/components/auth/user-avatar"
 import { useToast } from "@/components/ui/toast"
 
 function formatDate(d?: string | Date | null) {
@@ -107,8 +107,8 @@ export default function AccountPage() {
       <Section title="基本信息" desc="这些信息会展示在你的创作里。">
         <div className="flex items-center gap-5">
           <label className={`group relative cursor-pointer ${uploading ? "pointer-events-none" : ""}`}>
-            <Image
-              src={avatarSrc || "/placeholder-user.jpg"}
+            <UserAvatar
+              src={avatarSrc}
               alt={name || "用户"}
               width={80}
               height={80}

@@ -1,7 +1,6 @@
 "use client"
 
 import Link from "next/link"
-import Image from "next/image"
 import { usePathname } from "next/navigation"
 import { motion } from "motion/react"
 import {
@@ -16,6 +15,7 @@ import {
 } from "lucide-react"
 import { CREDIT_ACCOUNT } from "@/lib/app-data"
 import { useSession } from "@/lib/auth-client"
+import { UserAvatar } from "@/components/auth/user-avatar"
 
 const nav = [
   { href: "/workspace", label: "工作台", icon: LayoutGrid, hint: "你的所有创作" },
@@ -96,8 +96,8 @@ export function AppSidebar() {
         href="/account"
         className="flex items-center gap-3 border-t border-border px-4 py-3.5 transition-colors hover:bg-accent/50"
       >
-        <Image
-          src={user?.image || "/placeholder-user.jpg"}
+        <UserAvatar
+          src={user?.image}
           alt={user?.name || "用户"}
           width={36}
           height={36}

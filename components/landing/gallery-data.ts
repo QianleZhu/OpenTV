@@ -27,7 +27,7 @@ export const PROJECTS: Project[] = [
   {
     id: "google",
     name: "Google 工程师的一生",
-    img: "/projects/google-engineer.png",
+    img: "/project-covers/google-engineer.png",
     genre: "科技 · 人物纪实",
     style: ["纪实旁白", "时间线", "冷静克制"],
     summary: "从校招到 Staff,一个工程师的二十年,讲技术也讲选择。",
@@ -38,7 +38,7 @@ export const PROJECTS: Project[] = [
   {
     id: "aigrad",
     name: "大学毕业生玩转 AI",
-    img: "/projects/ai-grad.png",
+    img: "/project-covers/ai-grad.png",
     genre: "教程 · 个人成长",
     style: ["口语化", "拆解步骤", "真实踩坑"],
     summary: "毕业生用 AI 接活、做副业,真实记录每一次踩坑和翻盘。",
@@ -49,7 +49,7 @@ export const PROJECTS: Project[] = [
   {
     id: "song",
     name: "宋朝美食日记",
-    img: "/projects/song-food.png",
+    img: "/project-covers/song-food.png",
     genre: "美食 · 历史复刻",
     style: ["古风文案", "市井烟火", "下饭节奏"],
     summary: "复刻宋人一日三餐,把市井烟火气讲成一部下饭连续剧。",
@@ -60,7 +60,7 @@ export const PROJECTS: Project[] = [
   {
     id: "deepsea",
     name: "深海未解之谜",
-    img: "/projects/deep-sea.png",
+    img: "/project-covers/deep-sea.png",
     genre: "科普 · 悬疑纪录",
     style: ["悬念解说", "层层揭谜", "停不下来"],
     summary: "每集一个深海谜团,用悬疑节奏把冷知识讲到让人停不下来。",
@@ -71,7 +71,7 @@ export const PROJECTS: Project[] = [
   {
     id: "cyber",
     name: "赛博朋克通勤实录",
-    img: "/projects/cyber-commute.png",
+    img: "/project-covers/cyber-commute.png",
     genre: "科幻 · 世界观短片",
     style: ["冷峻独白", "世界观连贯", "风格统一"],
     summary: "一个普通打工人在赛博城市的日常,世界观连贯、风格统一。",

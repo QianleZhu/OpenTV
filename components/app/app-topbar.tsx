@@ -1,10 +1,10 @@
 "use client"
 
 import Link from "next/link"
-import Image from "next/image"
 import { usePathname } from "next/navigation"
 import { Bell, Search, Plus } from "lucide-react"
 import { useSession } from "@/lib/auth-client"
+import { UserAvatar } from "@/components/auth/user-avatar"
 
 const titles: Record<string, string> = {
   "/workspace": "工作台",
@@ -54,8 +54,8 @@ export function AppTopbar() {
       </button>
 
       <Link href="/account" className="lg:hidden">
-        <Image
-          src={user?.image || "/placeholder-user.jpg"}
+        <UserAvatar
+          src={user?.image}
           alt={user?.name || "用户"}
           width={36}
           height={36}

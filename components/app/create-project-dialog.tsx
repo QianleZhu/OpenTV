@@ -6,11 +6,11 @@ import { X, Sparkles, ArrowRight } from "lucide-react"
 import type { Project } from "@/lib/app-data"
 
 const COVERS = [
-  "/projects/google-engineer.png",
-  "/projects/ai-grad.png",
-  "/projects/deep-sea.png",
-  "/projects/song-food.png",
-  "/projects/cyber-commute.png",
+  "/project-covers/google-engineer.png",
+  "/project-covers/ai-grad.png",
+  "/project-covers/deep-sea.png",
+  "/project-covers/song-food.png",
+  "/project-covers/cyber-commute.png",
   "/results/taoyuan.png",
 ]
 
