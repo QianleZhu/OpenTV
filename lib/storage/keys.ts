@@ -9,8 +9,8 @@
 //   tmp/                                 临时文件（预签名上传落点，定期清理）
 
 export const storageKeys = {
-  avatar: (userId: string, ext: string) =>
-    `avatars/${userId}/avatar.${ext}`,
+  avatar: (userId: string, version: string) =>
+    `avatars/${userId}/${version}.webp`,
 
   projectAsset: (projectId: string, filename: string) =>
     `projects/${projectId}/assets/${filename}`,

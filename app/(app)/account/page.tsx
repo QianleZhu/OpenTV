@@ -22,7 +22,7 @@ function formatDate(d?: string | Date | null) {
 
 export default function AccountPage() {
   const router = useRouter()
-  const { data: session } = useSession()
+  const { data: session, refetch: refetchSession } = useSession()
   const user = session?.user
   const [name, setName] = useState("")
   const [handle, setHandle] = useState("")
@@ -65,28 +65,22 @@ export default function AccountPage() {
     try {
       const res = await fetch("/api/upload/avatar", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contentType: file.type, size: file.size }),
+        body: (() => {
+          const formData = new FormData()
+          formData.set("avatar", file)
+          return formData
+        })(),
       })
       if (!res.ok) {
-        const { error } = await res.json()
-        toast(error || "获取上传地址失败", "error")
+        const result = (await res.json().catch(() => null)) as {
+          error?: string
+        } | null
+        toast(result?.error || "头像上传失败，请重试", "error")
         return
       }
-      const { uploadUrl, imageUrl } = await res.json()
-
-      const put = await fetch(uploadUrl, {
-        method: "PUT",
-        headers: { "Content-Type": file.type },
-        body: file,
-      })
-      if (!put.ok) {
-        toast("头像上传失败，请重试", "error")
-        return
-      }
-
-      await authClient.updateUser({ image: imageUrl } as Parameters<typeof authClient.updateUser>[0])
+      const { imageUrl } = (await res.json()) as { imageUrl: string }
       setAvatarSrc(imageUrl)
+      await refetchSession({ query: { disableCookieCache: true } })
       toast("头像已更新", "success")
       router.refresh()
     } catch {
@@ -141,7 +135,7 @@ export default function AccountPage() {
           <div>
             <p className="text-sm font-medium text-ink">更换头像</p>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              {uploading ? "上传中…" : "点击头像上传 · JPG / PNG · 建议 400×400 以上"}
+              {uploading ? "上传中…" : "点击头像上传 · JPG / PNG / WebP · 最大 5 MB"}
             </p>
           </div>
         </div>
