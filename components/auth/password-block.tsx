@@ -77,15 +77,20 @@ export function PasswordBlock({ email }: { email: string }) {
   async function sendOtp() {
     if (!email || busy || cooldown > 0) return
     setBusy(true)
-    const result = await authClient.emailOtp.requestPasswordReset({ email })
-    setBusy(false)
-    if (result.error) {
-      toast(messageFromError(result.error, "验证码发送失败，请重试"), "error")
-      return
+    try {
+      const result = await authClient.emailOtp.requestPasswordReset({ email })
+      if (result.error) {
+        toast(messageFromError(result.error, "验证码发送失败，请重试"), "error")
+        return
+      }
+      setMode("otp")
+      setCooldown(60)
+      toast("验证码已发送到登录邮箱", "success")
+    } catch {
+      toast("网络错误，验证码发送失败", "error")
+    } finally {
+      setBusy(false)
     }
-    setMode("otp")
-    setCooldown(60)
-    toast("验证码已发送到登录邮箱", "success")
   }
 
   async function startEditing() {
@@ -112,19 +117,24 @@ export function PasswordBlock({ email }: { email: string }) {
     }
 
     setBusy(true)
-    const result = await authClient.changePassword({
-      currentPassword,
-      newPassword: parsed.data.password,
-      revokeOtherSessions: true,
-    })
-    setBusy(false)
-    if (result.error) {
-      toast(messageFromError(result.error, "当前密码不正确或更新失败"), "error")
-      return
+    try {
+      const result = await authClient.changePassword({
+        currentPassword,
+        newPassword: parsed.data.password,
+        revokeOtherSessions: true,
+      })
+      if (result.error) {
+        toast(messageFromError(result.error, "当前密码不正确或更新失败"), "error")
+        return
+      }
+      clearDraft()
+      setMode("idle")
+      toast("密码已更新，其他设备已退出登录", "success")
+    } catch {
+      toast("网络错误，密码更新失败", "error")
+    } finally {
+      setBusy(false)
     }
-    clearDraft()
-    setMode("idle")
-    toast("密码已更新，其他设备已退出登录", "success")
   }
 
   async function setPasswordWithOtp(event: FormEvent) {
@@ -143,18 +153,23 @@ export function PasswordBlock({ email }: { email: string }) {
     }
 
     setBusy(true)
-    const result = await authClient.emailOtp.resetPassword({
-      email,
-      otp,
-      password: parsed.data.password,
-    })
-    setBusy(false)
-    if (result.error) {
-      toast(messageFromError(result.error, "验证码无效或已过期"), "error")
-      return
+    try {
+      const result = await authClient.emailOtp.resetPassword({
+        email,
+        otp,
+        password: parsed.data.password,
+      })
+      if (result.error) {
+        toast(messageFromError(result.error, "验证码无效或已过期"), "error")
+        return
+      }
+      toast("密码已设置，请重新登录", "success")
+      router.push("/login")
+    } catch {
+      toast("网络错误，密码设置失败", "error")
+    } finally {
+      setBusy(false)
     }
-    toast("密码已设置，请重新登录", "success")
-    router.push("/login")
   }
 
   if (hasPassword === null) {

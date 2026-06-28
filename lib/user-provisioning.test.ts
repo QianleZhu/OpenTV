@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import {
   buildHandleCandidates,
   provisionPersonalUser,
+  provisionPersonalUserWithRollback,
   type ProvisioningDatabase,
   type ProvisioningTransaction,
 } from "./user-provisioning"
@@ -44,7 +45,9 @@ describe("provisionPersonalUser", () => {
       .fn()
       .mockRejectedValueOnce({ code: "P2002", meta: { target: ["handle"] } })
       .mockImplementation(async (run: (value: ProvisioningTransaction) => Promise<unknown>) => run(tx))
-    const database = { $transaction: transaction } as ProvisioningDatabase
+    const database = {
+      $transaction: transaction,
+    } as unknown as ProvisioningDatabase
 
     const handle = await provisionPersonalUser(
       { id: "cm1234567890abcdef", name: "Alice", email: "alice@example.com" },
@@ -81,5 +84,22 @@ describe("provisionPersonalUser", () => {
       ),
     ).rejects.toBe(failure)
     expect(database.$transaction).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("provisionPersonalUserWithRollback", () => {
+  it("removes the newly created user when personal setup fails", async () => {
+    const failure = new Error("database unavailable")
+    const deleteUser = vi.fn().mockResolvedValue({})
+    const database = {
+      user: { delete: deleteUser },
+      $transaction: vi.fn().mockRejectedValue(failure),
+    } as unknown as ProvisioningDatabase
+    const user = { id: "u1", name: "Alice", email: "alice@example.com" }
+
+    await expect(
+      provisionPersonalUserWithRollback(user, database),
+    ).rejects.toBe(failure)
+    expect(deleteUser).toHaveBeenCalledWith({ where: { id: "u1" } })
   })
 })

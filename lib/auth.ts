@@ -15,7 +15,7 @@ import { sendOtpEmail } from "./email"
 import { redisSecondaryStorage } from "./redis"
 import { publicUrl } from "./storage/url"
 import {
-  provisionPersonalUser,
+  provisionPersonalUserWithRollback,
   type ProvisioningDatabase,
 } from "./user-provisioning"
 
@@ -76,6 +76,7 @@ export const auth = betterAuth({
       "/email-otp/verify-email": { window: 60, max: 5 }, // 邮箱验证尝试
       "/sign-up/email": { window: 300, max: 5 }, // 5 分钟内最多注册 5 次
       "/sign-in/email": { window: 300, max: 10 }, // 5 分钟内最多密码登录 10 次
+      "/change-password": { window: 300, max: 5 }, // 已登录用户修改密码尝试
     },
   },
 
@@ -115,7 +116,7 @@ export const auth = betterAuth({
           data: { ...user, name: normalizedName(user.name) },
         }),
         after: async (user) => {
-          await provisionPersonalUser(
+          await provisionPersonalUserWithRollback(
             user,
             prisma as unknown as ProvisioningDatabase,
           )

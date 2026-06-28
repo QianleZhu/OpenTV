@@ -98,6 +98,27 @@ describe("PasswordBlock", () => {
     expect(changePassword).not.toHaveBeenCalled()
   })
 
+  it("recovers when the password request throws a network error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ hasPassword: true }), { status: 200 }),
+      ),
+    )
+    changePassword.mockRejectedValueOnce(new Error("network unavailable"))
+    const user = userEvent.setup()
+    renderPasswordBlock()
+
+    await user.click(await screen.findByRole("button", { name: "修改密码" }))
+    await user.type(screen.getByLabelText("当前密码"), "old-password")
+    await user.type(screen.getByLabelText("新密码"), "new-password")
+    await user.type(screen.getByLabelText("确认新密码"), "new-password")
+    await user.click(screen.getByRole("button", { name: "更新密码" }))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("网络错误")
+    expect(screen.getByRole("button", { name: "更新密码" })).toBeEnabled()
+  })
+
   it("sets a password through email OTP for a social-only account", async () => {
     vi.stubGlobal(
       "fetch",

@@ -19,6 +19,9 @@ export type ProvisioningTransaction = {
 }
 
 export type ProvisioningDatabase = {
+  user: {
+    delete(args: unknown): Promise<unknown>
+  }
   $transaction<T>(
     run: (transaction: ProvisioningTransaction) => Promise<T>,
   ): Promise<T>
@@ -119,4 +122,23 @@ export async function provisionPersonalUser(
   }
 
   throw new Error(`无法为用户 ${user.id} 分配唯一用户名`)
+}
+
+export async function provisionPersonalUserWithRollback(
+  user: NewUserIdentity,
+  database: ProvisioningDatabase,
+) {
+  try {
+    return await provisionPersonalUser(user, database)
+  } catch (provisioningError) {
+    try {
+      await database.user.delete({ where: { id: user.id } })
+    } catch (rollbackError) {
+      throw new AggregateError(
+        [provisioningError, rollbackError],
+        `用户 ${user.id} 初始化失败且无法回滚`,
+      )
+    }
+    throw provisioningError
+  }
 }
