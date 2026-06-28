@@ -2,6 +2,7 @@ import type { ReactNode } from "react"
 import { ProjectRail } from "@/components/project/project-rail"
 import { ProjectMobileTabs } from "@/components/project/project-mobile-tabs"
 import { getProject } from "@/lib/project-data"
+import { requireSession } from "@/lib/require-session"
 
 export default async function ProjectLayout({
   children,
@@ -10,6 +11,7 @@ export default async function ProjectLayout({
   children: ReactNode
   params: Promise<{ id: string }>
 }) {
+  await requireSession()
   const { id } = await params
   const project = getProject(id)
 

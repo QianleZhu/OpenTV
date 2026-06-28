@@ -3,8 +3,11 @@ import { AppSidebar } from "@/components/app/app-sidebar"
 import { AppTopbar } from "@/components/app/app-topbar"
 import { AppMobileNav } from "@/components/app/app-mobile-nav"
 import { ToastProvider } from "@/components/ui/toast"
+import { requireSession } from "@/lib/require-session"
 
-export default function AppLayout({ children }: { children: ReactNode }) {
+export default async function AppLayout({ children }: { children: ReactNode }) {
+  await requireSession()
+
   return (
     <ToastProvider>
       <div className="flex min-h-screen bg-background">
