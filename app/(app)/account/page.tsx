@@ -3,8 +3,9 @@
 import { useEffect, useState } from "react"
 import Image from "next/image"
 import { useRouter } from "next/navigation"
-import { Camera, Link2, ShieldCheck, LogOut } from "lucide-react"
+import { Camera, Link2, LogOut } from "lucide-react"
 import { authClient, useSession, signOut } from "@/lib/auth-client"
+import { PasswordBlock } from "@/components/auth/password-block"
 import { useToast } from "@/components/ui/toast"
 
 function formatDate(d?: string | Date | null) {
@@ -195,7 +196,7 @@ export default function AccountPage() {
 
       {/* security */}
       <Section title="安全" desc="密码与账户保护。">
-        <PasswordBlock />
+        <PasswordBlock email={user?.email || ""} />
       </Section>
 
       {/* connected accounts */}
@@ -297,64 +298,5 @@ function Row({
         )}
       </div>
     </div>
-  )
-}
-
-function PasswordBlock() {
-  const [editing, setEditing] = useState(false)
-  if (!editing) {
-    return (
-      <div className="flex items-center justify-between rounded-xl border border-border bg-background px-4 py-3.5">
-        <div className="flex items-center gap-3">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-muted text-ink">
-            <ShieldCheck className="h-4 w-4" />
-          </span>
-          <div>
-            <p className="text-sm font-medium text-ink">登录密码</p>
-            <p className="text-xs text-muted-foreground">上次修改于 30 天前</p>
-          </div>
-        </div>
-        <button
-          onClick={() => setEditing(true)}
-          className="rounded-full border border-border px-4 py-1.5 text-sm text-ink transition-colors hover:border-vermilion/40"
-        >
-          修改密码
-        </button>
-      </div>
-    )
-  }
-  return (
-    <div className="grid gap-4">
-      <PwField label="当前密码" />
-      <PwField label="新密码" />
-      <PwField label="确认新密码" />
-      <div className="flex gap-3">
-        <button
-          onClick={() => setEditing(false)}
-          className="rounded-full bg-ink px-5 py-2.5 text-sm font-medium text-paper transition-opacity hover:opacity-90"
-        >
-          更新密码
-        </button>
-        <button
-          onClick={() => setEditing(false)}
-          className="px-4 py-2.5 text-sm text-muted-foreground hover:text-ink"
-        >
-          取消
-        </button>
-      </div>
-    </div>
-  )
-}
-
-function PwField({ label }: { label: string }) {
-  return (
-    <label className="block">
-      <span className="mb-2 block text-xs tracking-[0.15em] text-muted-foreground">{label}</span>
-      <input
-        type="password"
-        placeholder="••••••••"
-        className="w-full max-w-sm rounded-lg border border-border bg-background px-3 py-2 text-sm text-ink outline-none transition-colors focus:border-vermilion"
-      />
-    </label>
   )
 }
