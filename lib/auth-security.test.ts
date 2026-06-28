@@ -49,6 +49,8 @@ describe("isUrlWithinPrefix", () => {
     "https://evil.test/avatars/u1/avatar.webp",
     "https://cdn.test/avatars/u10/avatar.webp",
     "https://cdn.test/avatars/u1/../u2/avatar.webp",
+    "https://cdn.test/avatars/u1/%2e%2e%2fu2/avatar.webp",
+    "https://cdn.test/avatars/u1/%5cu2/avatar.webp",
   ])("rejects an unmanaged object URL: %s", (value) => {
     expect(isUrlWithinPrefix(value, prefix)).toBe(false)
   })

@@ -42,6 +42,7 @@ export function isUrlWithinPrefix(value: string, prefix: string) {
   try {
     const target = new URL(value)
     const root = new URL(prefix)
+    if (/%(?:2f|5c|2e|25)/i.test(target.pathname)) return false
     return (
       target.protocol === root.protocol &&
       target.host === root.host &&
