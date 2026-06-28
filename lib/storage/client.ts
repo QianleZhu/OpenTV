@@ -1,5 +1,7 @@
 import { S3Client } from "@aws-sdk/client-s3"
 
+export { OSS_BUCKET, publicUrl } from "./url"
+
 // 阿里云 OSS S3 兼容端点格式：https://oss-<region>.aliyuncs.com
 // OSS_ENDPOINT 可以带或不带 https:// 协议头，这里统一处理
 function getEndpoint() {
@@ -29,18 +31,3 @@ export const s3 = globalForS3.s3 ?? new S3Client({
 })
 
 if (process.env.NODE_ENV !== "production") globalForS3.s3 = s3
-
-export const OSS_BUCKET = () => {
-  const b = process.env.OSS_BUCKET
-  if (!b) throw new Error("[storage] 缺少 OSS_BUCKET 环境变量")
-  return b
-}
-
-// 拼接文件公开访问 URL（走 CDN 或默认 OSS 外网域名）
-export function publicUrl(key: string) {
-  const cdn = process.env.OSS_CDN_URL
-  if (cdn) return `${cdn.replace(/\/$/, "")}/${key}`
-  const region = process.env.OSS_REGION ?? "oss-cn-hangzhou"
-  const bucket = OSS_BUCKET()
-  return `https://${bucket}.${region}.aliyuncs.com/${key}`
-}

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { z } from "zod"
 
 const LOCAL_ORIGIN = "https://local.inspira.invalid"
@@ -49,4 +50,20 @@ export function isUrlWithinPrefix(value: string, prefix: string) {
   } catch {
     return false
   }
+}
+
+const EMAIL_OTP_SEND_PATHS = new Set([
+  "/email-otp/send-verification-otp",
+  "/email-otp/request-password-reset",
+])
+
+export function isEmailOtpSendPath(path: string) {
+  return EMAIL_OTP_SEND_PATHS.has(path)
+}
+
+export function emailRateLimitKey(email: string) {
+  const digest = createHash("sha256")
+    .update(email.trim().toLowerCase())
+    .digest("hex")
+  return `otp-email:${digest}`
 }

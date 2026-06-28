@@ -1,10 +1,23 @@
 import { betterAuth } from "better-auth"
 import { prismaAdapter } from "better-auth/adapters/prisma"
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api"
 import { organization, emailOTP } from "better-auth/plugins"
 import { nextCookies } from "better-auth/next-js"
+import {
+  bioSchema,
+  displayNameSchema,
+  emailRateLimitKey,
+  isEmailOtpSendPath,
+  isUrlWithinPrefix,
+} from "./auth-security"
 import { prisma } from "./db"
 import { sendOtpEmail } from "./email"
 import { redisSecondaryStorage } from "./redis"
+import { publicUrl } from "./storage/url"
+import {
+  provisionPersonalUser,
+  type ProvisioningDatabase,
+} from "./user-provisioning"
 
 function otpLabel(type: string) {
   return type === "sign-in"
@@ -30,30 +43,20 @@ if (process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET) {
   }
 }
 
-// 从注册时填写的英文名生成唯一 handle。
-// 规则：小写 → 空格转 _ → 去除非字母数字下划线 → 若冲突追加数字后缀。
-async function allocateHandle(name: string, email: string, userId: string): Promise<string> {
-  const fromName = name
-    .toLowerCase()
-    .trim()
-    .replace(/\s+/g, "_")
-    .replace(/[^a-z0-9_]/g, "")
-    .replace(/^_+|_+$/g, "")
-    .replace(/_+/g, "_")
+function invalidProfileField(message: string) {
+  return APIError.fromStatus("BAD_REQUEST", { message })
+}
 
-  const emailPrefix = (email.split("@")[0] || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9_]/g, "")
+function normalizedName(value: unknown) {
+  const result = displayNameSchema.safeParse(value)
+  if (!result.success) throw invalidProfileField(result.error.issues[0]?.message ?? "昵称格式不正确")
+  return result.data
+}
 
-  const base = fromName || emailPrefix || `user_${userId.slice(0, 6)}`
-
-  // 找一个数据库里没有的 handle
-  let candidate = base
-  let suffix = 1
-  while (await prisma.user.findFirst({ where: { handle: candidate } })) {
-    candidate = `${base}_${suffix++}`
-  }
-  return candidate
+function normalizedBio(value: unknown) {
+  const result = bioSchema.safeParse(value)
+  if (!result.success) throw invalidProfileField(result.error.issues[0]?.message ?? "简介格式不正确")
+  return result.data
 }
 
 export const auth = betterAuth({
@@ -80,6 +83,7 @@ export const auth = betterAuth({
     enabled: true,
     // 注册必须通过邮箱验证码：未验证邮箱不能登录（配合 emailOTP sendVerificationOnSignUp）
     requireEmailVerification: true,
+    revokeSessionsOnPasswordReset: true,
   },
 
   socialProviders,
@@ -94,37 +98,88 @@ export const auth = betterAuth({
 
   user: {
     additionalFields: {
-      handle: { type: "string", required: false },
-      bio: { type: "string", required: false },
+      handle: { type: "string", required: false, input: false },
+      bio: {
+        type: "string",
+        required: false,
+        validator: { input: bioSchema },
+      },
     },
   },
 
-  // 注册即自动建「个人组织」（type=personal），本人为 owner —— 个人计费/审计挂这层
+  // 注册即自动建个人组织；事务和 upsert 保证重试时不会留下半成品。
   databaseHooks: {
     user: {
       create: {
+        before: async (user) => ({
+          data: { ...user, name: normalizedName(user.name) },
+        }),
         after: async (user) => {
-          // ── 1. 生成 handle（注册名必须为英文，空格转 _）──────────────────
-          const handle = await allocateHandle(user.name, user.email, user.id)
-          await prisma.user.update({ where: { id: user.id }, data: { handle } })
-
-          // ── 2. 自动建个人组织 ────────────────────────────────────────────
-          const emailPrefix =
-            (user.email.split("@")[0] || "user")
-              .toLowerCase()
-              .replace(/[^a-z0-9]/g, "") || "user"
-          const orgSlug = `${emailPrefix}-${user.id.slice(0, 6)}`
-          await prisma.organization.create({
-            data: {
-              name: `${user.name || emailPrefix} 的空间`,
-              slug: orgSlug,
-              type: "personal",
-              members: { create: { userId: user.id, role: "owner" } },
-            },
-          })
+          await provisionPersonalUser(
+            user,
+            prisma as unknown as ProvisioningDatabase,
+          )
         },
       },
+      update: {
+        before: async (user) => ({
+          data: {
+            ...user,
+            ...(user.name !== undefined && { name: normalizedName(user.name) }),
+            ...(user.bio !== undefined && { bio: normalizedBio(user.bio) }),
+          },
+        }),
+      },
     },
+  },
+
+  hooks: {
+    before: createAuthMiddleware(async (context) => {
+      if (isEmailOtpSendPath(context.path)) {
+        const email =
+          context.body && typeof context.body === "object" && "email" in context.body
+            ? context.body.email
+            : undefined
+        if (typeof email === "string") {
+          const count = await redisSecondaryStorage.increment(
+            emailRateLimitKey(email),
+            60,
+          )
+          if (count > 1) {
+            throw APIError.fromStatus("TOO_MANY_REQUESTS", {
+              message: "验证码发送过于频繁，请 60 秒后再试",
+            })
+          }
+        }
+      }
+
+      if (context.path !== "/update-user") return
+      if (!context.body || typeof context.body !== "object") {
+        throw invalidProfileField("资料格式不正确")
+      }
+
+      const body = context.body as Record<string, unknown>
+      const allowedFields = new Set(["name", "image", "bio"])
+      if (Object.keys(body).some((field) => !allowedFields.has(field))) {
+        throw invalidProfileField("包含不允许修改的资料字段")
+      }
+      if (body.name !== undefined) body.name = normalizedName(body.name)
+      if (body.bio !== undefined) body.bio = normalizedBio(body.bio)
+
+      if (body.image !== undefined && body.image !== null) {
+        const session = await getSessionFromCtx(context)
+        if (!session?.user) {
+          throw APIError.fromStatus("UNAUTHORIZED", { message: "请先登录" })
+        }
+        const avatarPrefix = publicUrl(`avatars/${session.user.id}/`)
+        if (
+          typeof body.image !== "string" ||
+          !isUrlWithinPrefix(body.image, avatarPrefix)
+        ) {
+          throw invalidProfileField("头像地址不属于当前用户")
+        }
+      }
+    }),
   },
 
   plugins: [

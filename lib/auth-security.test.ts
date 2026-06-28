@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest"
 import {
   bioSchema,
   displayNameSchema,
+  emailRateLimitKey,
+  isEmailOtpSendPath,
   isUrlWithinPrefix,
   safeRedirectTarget,
 } from "./auth-security"
@@ -49,5 +51,27 @@ describe("isUrlWithinPrefix", () => {
     "https://cdn.test/avatars/u1/../u2/avatar.webp",
   ])("rejects an unmanaged object URL: %s", (value) => {
     expect(isUrlWithinPrefix(value, prefix)).toBe(false)
+  })
+})
+
+describe("email OTP rate-limit keys", () => {
+  it.each([
+    "/email-otp/send-verification-otp",
+    "/email-otp/request-password-reset",
+  ])("recognizes an OTP delivery route: %s", (path) => {
+    expect(isEmailOtpSendPath(path)).toBe(true)
+  })
+
+  it("does not classify verification as email delivery", () => {
+    expect(isEmailOtpSendPath("/email-otp/verify-email")).toBe(false)
+  })
+
+  it("normalizes and hashes email addresses", () => {
+    const first = emailRateLimitKey("  Alice@Example.com ")
+    const second = emailRateLimitKey("alice@example.com")
+
+    expect(first).toBe(second)
+    expect(first).toMatch(/^otp-email:[a-f0-9]{64}$/)
+    expect(first).not.toContain("alice@example.com")
   })
 })

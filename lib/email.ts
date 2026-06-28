@@ -1,8 +1,28 @@
 import { Resend } from "resend"
 
+type EmailEnvironment = {
+  NODE_ENV?: string
+  RESEND_API_KEY?: string
+}
+
+export function emailDeliveryMode(
+  environment: EmailEnvironment = process.env,
+): "resend" | "console" {
+  if (environment.RESEND_API_KEY) return "resend"
+  if (environment.NODE_ENV === "production") {
+    throw new Error("生产环境缺少 RESEND_API_KEY，无法发送验证码邮件")
+  }
+  return "console"
+}
+
+export function otpSubject(label: string) {
+  return `Inspira ${label}验证码`
+}
+
 // 调用时才读环境变量并构造客户端，避免模块加载早于 .env 生效
 function getResend() {
-  return process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null
+  if (emailDeliveryMode() === "console") return null
+  return new Resend(process.env.RESEND_API_KEY)
 }
 const FROM = () => process.env.EMAIL_FROM || "Inspira <onboarding@resend.dev>"
 
@@ -39,7 +59,7 @@ export async function sendOtpEmail(email: string, otp: string, label: string) {
   const { error } = await resend.emails.send({
     from: FROM(),
     to: email,
-    subject: `Inspira ${label}验证码：${otp}`,
+    subject: otpSubject(label),
     html: otpHtml(otp, label),
   })
   if (error) {
