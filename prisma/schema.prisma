@@ -90,6 +90,7 @@ model Session {
   /// 会话最后更新时间
   updatedAt DateTime @updatedAt
 
+  @@index([userId])
   @@map("session")
 }
 
@@ -139,6 +140,7 @@ model Account {
   updatedAt DateTime @updatedAt
 
   @@unique([providerId, accountId])
+  @@index([userId])
   @@map("account")
 }
 
@@ -164,6 +166,7 @@ model Verification {
   /// 凭证最后更新时间
   updatedAt DateTime @updatedAt
 
+  @@index([identifier])
   @@map("verification")
 }
 
@@ -244,6 +247,7 @@ model Member {
   deletedAt DateTime?
 
   @@unique([organizationId, userId])
+  @@index([userId])
   @@map("member")
 }
 
@@ -285,6 +289,8 @@ model Invitation {
   /// 软删除时间戳（撤销邀请时设置，非 null 表示已撤销）
   deletedAt DateTime?
 
+  @@index([organizationId, status])
+  @@index([inviterId])
   @@map("invitation")
 }
 
@@ -331,6 +337,8 @@ model Project {
   members ProjectMember[]
 
   @@unique([organizationId, slug])
+  @@index([organizationId, deletedAt])
+  @@index([createdById])
   @@map("project")
 }
 
@@ -364,6 +372,7 @@ model ProjectMember {
   deletedAt DateTime?
 
   @@unique([projectId, userId])
+  @@index([userId])
   @@map("project_member")
 }
 
@@ -398,5 +407,7 @@ model AuditLog {
   /// 操作发生时间（写入后不可更改）
   createdAt DateTime @default(now())
 
+  @@index([organizationId, createdAt])
+  @@index([actorId])
   @@map("audit_log")
 }

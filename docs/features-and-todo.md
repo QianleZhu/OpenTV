@@ -2,17 +2,17 @@
 
 > 本文记录**当前代码里实际有什么**,以及**接下来要做什么**。
 > 产品「为什么这样设计」见 [../doc/product.md](../doc/product.md);本文只谈现状与待办。
-> 最后更新:2026-06-24
+> 最后更新:2026-06-28
 
 ---
 
 ## 现状一句话
 
-当前项目是一个**高保真前端原型(high-fidelity prototype)**:
+当前项目是一个**逐步后端化的高保真产品原型**:
 
 - ✅ 所有**页面、布局、交互、流程**都已经搭出来,能点、能看、能走通整条产品动线。
-- ⚠️ 所有**数据都是写死的 mock**(集中在 `lib/*.ts`)。**没有数据库、没有后端 API、没有真实 AI、没有真实鉴权。**
-- 🎯 所以它的价值是:把「产品长什么样、有哪些页面、信息如何流转」定下来。真实的后端、Agent、工作流引擎都还没接。
+- ✅ 登录/注册、服务端会话、个人资料、密码安全、邮件 OTP、Redis 限流和 OSS 头像已接入真实后端。
+- ⚠️ 项目、市场、计费和工作流内容仍主要读取 `lib/*-data.ts` 的 mock；真实 AI 与工作流引擎尚未接入。
 
 ---
 
@@ -27,6 +27,7 @@
 | 3D | three.js + @react-three/fiber + drei(落地页灵感画廊) |
 | 图标 | lucide-react |
 | 图表 | recharts(用量统计) |
+| 数据与认证 | PostgreSQL + Prisma、Better Auth、Redis、Resend、阿里云 OSS |
 | 包管理 | **npm**(只用 npm,不要混用 pnpm) |
 
 启动方式见根目录 `CLAUDE.md` 或:`npm install` → `npm run dev` → http://localhost:3000
@@ -37,7 +38,7 @@
 
 ```
 /                          落地页(对外宣传)
-/login  /register          登录 / 注册(仅 UI)
+/login  /register          真实登录 / 注册 / 邮箱 OTP
 
 (app) —— 登录后的应用外壳(共享侧边栏)
   /workspace               工作台:所有「内容线 / 项目」总览
@@ -67,8 +68,9 @@ projects/[id] —— 单个项目工作区(共享项目导航)
 - Hero、3D 灵感画廊(拖拽翻看角色卡)、流程介绍、作品展示、CTA。
 - ⚠️ **设计方向尚未定稿**——这块还在反复试,见下方 TODO「落地页」。
 
-### 2. 登录 / 注册 — ⚪
-- `/login` `/register` 有表单 UI,**无真实鉴权**,点击不产生会话。
+### 2. 登录 / 注册 — 🟢
+- Better Auth 邮箱密码、邮箱 OTP、Google/GitHub 可选登录，服务端会话与受保护路由已接通。
+- Redis 同时执行 IP 与邮箱级限流；注册后自动创建个人组织和 owner 成员。
 
 ### 3. 工作台 `/workspace` — 🟢
 - 列出所有「内容线」(三国、Google 工程师、毕业生玩转 AI、深海未解之谜…),含状态(active/draft/paused)、集数、草稿数、风格标签。
@@ -93,8 +95,8 @@ projects/[id] —— 单个项目工作区(共享项目导航)
 - GitHub 式 **star / fork**,带 **fork 血缘**(forkedFrom)。
 - 数据:`lib/market-data.ts`。对应理念「灵感是资产,可复用」。
 
-### 6. 积分与账单 `/billing` `/account` `/settings` — 🟢
-- 用量统计图表(按天 / 按模型,recharts)、充值套餐、交易流水、个人资料、设置。
+### 6. 积分与账单 `/billing` `/account` `/settings` — 🟡
+- 个人资料、头像和密码安全为真实后端流程；用量统计、充值套餐、交易流水与设置仍为 mock。
 - 数据:`lib/app-data.ts`(`CREDIT_ACCOUNT`、`RECHARGE_PACKAGES`、`MODELS`、`DAILY_USAGE`、`TRANSACTIONS`)。
 
 ---
@@ -105,8 +107,8 @@ projects/[id] —— 单个项目工作区(共享项目导航)
 > 与 product.md「后续要构建的模块」对应。
 
 ### P0 · 基础设施(从 mock 走向真实)
-- [ ] 接入数据库 + 后端 API,替换 `lib/*.ts` 的写死数据
-- [ ] 真实鉴权与会话(登录/注册/权限),打通 `/login` `/register`
+- [ ] 将项目、市场和计费数据迁移到现有 PostgreSQL/API 基座
+- [x] 真实鉴权与会话，打通登录、注册、个人资料和密码安全
 - [ ] 前端数据层:请求/缓存/状态管理(替换直接 import mock)
 - [ ] **灵感库 schema 落库**(两层唯一契约,product.md 建议最先定):集号、顺序、主题/角度、代入角色、与前后集关联(钩子/呼应/独立)、消费状态
 
