@@ -1,5 +1,6 @@
 import Image from "next/image"
 import Link from "next/link"
+import { notFound } from "next/navigation"
 import {
   MessagesSquare,
   Workflow,
@@ -8,7 +9,9 @@ import {
   ArrowUpRight,
   Sparkles,
 } from "lucide-react"
-import { getProject, ASSETS, KB_DOCS, MCP_SERVERS } from "@/lib/project-data"
+import { prisma } from "@/lib/db"
+import { formatRelativeTime, toProjectStatus } from "@/lib/projects"
+import { KB_DOCS, MCP_SERVERS } from "@/lib/project-data"
 import { PublishButton } from "@/components/project/publish-button"
 
 const STATUS_LABEL: Record<string, string> = {
@@ -23,7 +26,39 @@ export default async function ProjectOverview({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params
-  const p = getProject(id)
+
+  // 项目身份与统计走真实数据(访问权已在 layout 校验);
+  // 知识库/MCP 入口的计数仍为演示 mock,与对应子页面保持一致。
+  const [project, episodeCount, draftCount, assets] = await Promise.all([
+    prisma.project.findFirst({
+      where: { id, deletedAt: null },
+      select: {
+        name: true,
+        topic: true,
+        cover: true,
+        status: true,
+        styleTags: true,
+        updatedAt: true,
+      },
+    }),
+    prisma.workflowRun.count({ where: { projectId: id, status: "succeeded" } }),
+    prisma.inspiration.count({
+      where: {
+        projectId: id,
+        status: { in: ["draft", "ready"] },
+        deletedAt: null,
+      },
+    }),
+    prisma.asset.findMany({
+      where: { projectId: id, deletedAt: null },
+      orderBy: { createdAt: "desc" },
+      take: 6,
+      select: { id: true, kind: true, url: true },
+    }),
+  ])
+  if (!project) notFound()
+
+  const status = toProjectStatus(project.status)
   const base = `/projects/${id}`
   const connected = MCP_SERVERS.filter((m) => m.status === "connected").length
 
@@ -39,31 +74,33 @@ export default async function ProjectOverview({
       {/* header */}
       <div className="flex flex-col gap-5 sm:flex-row sm:items-end">
         <div className="relative aspect-[9/12] w-28 shrink-0 overflow-hidden rounded-2xl border border-border sm:w-32">
-          <Image src={p.cover || "/placeholder.svg"} alt={p.name} fill className="object-cover" />
+          <Image src={project.cover || "/placeholder.svg"} alt={project.name} fill className="object-cover" />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-0.5 text-[11px] text-muted-foreground">
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  p.status === "active" ? "bg-vermilion" : "bg-muted-foreground"
+                  status === "active" ? "bg-vermilion" : "bg-muted-foreground"
                 }`}
               />
-              {STATUS_LABEL[p.status]}
+              {STATUS_LABEL[status]}
             </span>
-            {p.vibe.map((v) => (
-              <span key={v} className="rounded-full bg-accent px-2.5 py-0.5 text-[11px] text-foreground/70">
-                {v}
+            {project.styleTags.map((tag) => (
+              <span key={tag} className="rounded-full bg-accent px-2.5 py-0.5 text-[11px] text-foreground/70">
+                {tag}
               </span>
             ))}
           </div>
           <h1 className="mt-3 font-heading text-3xl font-medium tracking-tight text-ink text-balance sm:text-4xl">
-            {p.name}
+            {project.name}
           </h1>
-          <p className="mt-2 max-w-xl text-pretty text-foreground/70">{p.topic}</p>
+          <p className="mt-2 max-w-xl text-pretty text-foreground/70">
+            {project.topic || "还没写简介,先和 Agent 聊聊看。"}
+          </p>
         </div>
         <div className="flex shrink-0 items-center gap-2.5">
-          <PublishButton projectName={p.name} />
+          <PublishButton projectName={project.name} />
           <Link
             href={`${base}/chat`}
             className="inline-flex items-center gap-2 rounded-full bg-ink px-5 py-2.5 text-sm font-medium text-paper transition-transform hover:scale-[1.02]"
@@ -74,13 +111,13 @@ export default async function ProjectOverview({
         </div>
       </div>
 
-      {/* stats */}
+      {/* stats —— 全部从真实表统计 */}
       <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
-          { label: "已成片", value: p.episodes, unit: "集" },
-          { label: "草稿灵感", value: p.drafts, unit: "条" },
-          { label: "资产", value: ASSETS.length, unit: "项" },
-          { label: "最近更新", value: p.updatedAt, unit: "" },
+          { label: "已成片", value: episodeCount, unit: "集" },
+          { label: "草稿灵感", value: draftCount, unit: "条" },
+          { label: "资产", value: assets.length, unit: "项" },
+          { label: "最近更新", value: formatRelativeTime(project.updatedAt), unit: "" },
         ].map((s) => (
           <div key={s.label} className="rounded-2xl border border-border bg-card p-4">
             <p className="text-xs text-muted-foreground">{s.label}</p>
@@ -115,7 +152,7 @@ export default async function ProjectOverview({
         })}
       </div>
 
-      {/* recent assets */}
+      {/* recent assets —— 真实资产,空态引导去创作 */}
       <div className="mt-10">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="font-heading text-lg font-medium text-ink">最近产出</h2>
@@ -123,28 +160,37 @@ export default async function ProjectOverview({
             查看资产库
           </Link>
         </div>
-        <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
-          {ASSETS.filter((a) => a.cover)
-            .slice(0, 6)
-            .map((a) => (
+        {assets.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-border bg-card/50 px-6 py-10 text-center">
+            <p className="text-sm text-muted-foreground">
+              还没有产出——去「Agent 对话」聊出第一个灵感,或在「工作流」里跑一次制作。
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
+            {assets.map((asset) => (
               <Link
-                key={a.id}
+                key={asset.id}
                 href={`${base}/assets`}
                 className="group relative aspect-[9/16] overflow-hidden rounded-xl border border-border bg-ink"
               >
-                <Image
-                  src={a.cover || "/placeholder.svg"}
-                  alt={a.title}
-                  fill
-                  sizes="160px"
-                  className="object-cover opacity-90 transition-all duration-300 group-hover:scale-105 group-hover:opacity-100"
-                />
-                <span className="absolute left-1.5 top-1.5 rounded bg-ink/60 px-1.5 py-0.5 text-[9px] text-paper backdrop-blur">
-                  {a.ep}
-                </span>
+                {asset.url ? (
+                  <Image
+                    src={asset.url}
+                    alt={asset.kind}
+                    fill
+                    sizes="160px"
+                    className="object-cover opacity-90 transition-all duration-300 group-hover:scale-105 group-hover:opacity-100"
+                  />
+                ) : (
+                  <span className="absolute inset-0 flex items-center justify-center text-xs text-paper/60">
+                    {asset.kind}
+                  </span>
+                )}
               </Link>
             ))}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   )

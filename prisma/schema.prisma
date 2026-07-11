@@ -319,6 +319,12 @@ model Project {
   /// URL 友好标识，同一组织内唯一
   slug String
 
+  /// 一句话题材方向（如"以历史人物的第一视角，重讲那些耳熟能详的瞬间。"）
+  topic String?
+
+  /// 封面图路径（预置封面池中的一张）
+  cover String?
+
   /// 项目状态：active（运行中）| draft（草稿）| paused（已暂停）
   status String @default("draft")
 

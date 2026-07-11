@@ -3,8 +3,8 @@
 import Link from "next/link"
 import Image from "next/image"
 import { motion } from "motion/react"
-import { Film, FileText, MoreHorizontal } from "lucide-react"
-import type { Project, ProjectStatus } from "@/lib/app-data"
+import { MoreHorizontal } from "lucide-react"
+import type { ProjectStatus, ProjectSummary } from "@/lib/projects"
 
 const statusMeta: Record<ProjectStatus, { label: string; className: string }> = {
   active: { label: "进行中", className: "border-vermilion/40 bg-vermilion/10 text-vermilion" },
@@ -12,7 +12,7 @@ const statusMeta: Record<ProjectStatus, { label: string; className: string }> = 
   paused: { label: "已暂停", className: "border-border bg-muted text-muted-foreground" },
 }
 
-export function ProjectCard({ project }: { project: Project }) {
+export function ProjectCard({ project }: { project: ProjectSummary }) {
   const st = statusMeta[project.status]
   return (
     <motion.div whileHover={{ y: -6 }} transition={{ type: "spring", stiffness: 300, damping: 24 }}>
@@ -39,27 +39,23 @@ export function ProjectCard({ project }: { project: Project }) {
           >
             <MoreHorizontal className="h-4 w-4" />
           </button>
-          <div className="absolute inset-x-0 bottom-0 flex flex-wrap gap-1.5 p-3">
-            {project.vibe.map((v) => (
-              <span key={v} className="rounded-full bg-paper/15 px-2 py-0.5 text-[10px] text-paper backdrop-blur">
-                {v}
-              </span>
-            ))}
-          </div>
+          {project.styleTags.length > 0 && (
+            <div className="absolute inset-x-0 bottom-0 flex flex-wrap gap-1.5 p-3">
+              {project.styleTags.map((tag) => (
+                <span key={tag} className="rounded-full bg-paper/15 px-2 py-0.5 text-[10px] text-paper backdrop-blur">
+                  {tag}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="p-4">
           <h3 className="font-heading text-lg font-medium text-ink">{project.name}</h3>
-          <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-muted-foreground">{project.topic}</p>
-          <div className="mt-3 flex items-center gap-4 text-xs text-muted-foreground">
-            <span className="flex items-center gap-1.5">
-              <Film className="h-3.5 w-3.5" />
-              {project.episodes} 集成片
-            </span>
-            <span className="flex items-center gap-1.5">
-              <FileText className="h-3.5 w-3.5" />
-              {project.drafts} 条灵感
-            </span>
+          <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
+            {project.topic || "还没写简介,先和 Agent 聊聊看。"}
+          </p>
+          <div className="mt-3 flex items-center text-xs text-muted-foreground">
             <span className="ml-auto">{project.updatedAt}</span>
           </div>
         </div>

@@ -1,18 +1,9 @@
 "use client"
 
 import { useState } from "react"
+import { useRouter } from "next/navigation"
 import { AnimatePresence, motion } from "motion/react"
-import { X, Sparkles, ArrowRight } from "lucide-react"
-import type { Project } from "@/lib/app-data"
-
-const COVERS = [
-  "/project-covers/google-engineer.png",
-  "/project-covers/ai-grad.png",
-  "/project-covers/deep-sea.png",
-  "/project-covers/song-food.png",
-  "/project-covers/cyber-commute.png",
-  "/results/taoyuan.png",
-]
+import { X, Sparkles, ArrowRight, Loader2 } from "lucide-react"
 
 const SUGGESTIONS = [
   "一个美食博主的复仇",
@@ -24,31 +15,43 @@ const SUGGESTIONS = [
 export function CreateProjectDialog({
   open,
   onClose,
-  onCreate,
 }: {
   open: boolean
   onClose: () => void
-  onCreate: (p: Project) => void
 }) {
+  const router = useRouter()
   const [name, setName] = useState("")
   const [topic, setTopic] = useState("")
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
-  function submit() {
-    if (!name.trim()) return
-    onCreate({
-      id: `p-${Date.now()}`,
-      name: name.trim(),
-      topic: topic.trim() || "还没写简介,先和 Agent 聊聊看。",
-      cover: COVERS[Math.floor(Math.random() * COVERS.length)],
-      status: "draft",
-      episodes: 0,
-      drafts: 0,
-      updatedAt: "刚刚",
-      vibe: ["新建"],
-    })
-    setName("")
-    setTopic("")
-    onClose()
+  async function submit() {
+    if (!name.trim() || pending) return
+    setPending(true)
+    setError(null)
+    try {
+      const response = await fetch("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: name.trim(),
+          topic: topic.trim() || undefined,
+        }),
+      })
+      const payload = (await response.json()) as { id?: string; error?: string }
+      if (!response.ok || !payload.id) {
+        setError(payload.error ?? "创建失败,请稍后重试")
+        return
+      }
+      setName("")
+      setTopic("")
+      onClose()
+      router.push(`/projects/${payload.id}`)
+    } catch {
+      setError("网络异常,请稍后重试")
+    } finally {
+      setPending(false)
+    }
   }
 
   return (
@@ -116,6 +119,12 @@ export function CreateProjectDialog({
                   ))}
                 </div>
               </div>
+
+              {error && (
+                <p className="mt-4 text-sm text-vermilion" role="alert">
+                  {error}
+                </p>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-3 border-t border-border px-6 py-4">
@@ -124,11 +133,20 @@ export function CreateProjectDialog({
               </button>
               <button
                 onClick={submit}
-                disabled={!name.trim()}
+                disabled={!name.trim() || pending}
                 className="inline-flex items-center gap-1.5 rounded-full bg-ink px-5 py-2.5 text-sm font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
               >
-                创建并进入
-                <ArrowRight className="h-4 w-4" />
+                {pending ? (
+                  <>
+                    创建中
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  </>
+                ) : (
+                  <>
+                    创建并进入
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
               </button>
             </div>
           </motion.div>
