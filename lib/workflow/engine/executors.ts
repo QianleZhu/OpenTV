@@ -54,8 +54,8 @@ const STUB_EXECUTORS: Record<string, NodeExecutor> = {
     return {
       image: {
         url: "/project-covers/deep-sea.png",
-        size: config.size ?? "720x1280",
-        quality: config.quality ?? "standard",
+        size: config.size ?? "9:16",
+        quality: config.quality ?? "medium",
         stub: true,
       },
     }

@@ -7,11 +7,13 @@
 import { AnimatePresence, motion } from "motion/react"
 import { Trash2, X } from "lucide-react"
 import {
+  effectiveOptions,
   getNodeType,
   type ConfigField,
 } from "@/lib/workflow/node-catalog"
 import { CATEGORY_LABEL, type EditorNode } from "./workflow-node"
 import type { StepState } from "./use-run-events"
+import { Select } from "@/components/ui/select"
 
 const STEP_STATUS_LABEL: Record<string, { text: string; cls: string }> = {
   pending: { text: "等待执行", cls: "text-muted-foreground" },
@@ -21,10 +23,15 @@ const STEP_STATUS_LABEL: Record<string, { text: string; cls: string }> = {
   skipped: { text: "已跳过", cls: "text-muted-foreground" },
 }
 
-function isImageLike(value: unknown): value is { url: string } {
+const IMAGE_PORTS = new Set(["image", "cover"])
+
+/// 图片预览判定:URL 带图片扩展名,或端口本身就是图片端口(真实生成的 URL 常无扩展名)
+function isImageLike(port: string, value: unknown): value is { url: string } {
   if (!value || typeof value !== "object") return false
   const url = (value as { url?: unknown }).url
-  return typeof url === "string" && /\.(png|jpe?g|webp|gif)$/i.test(url)
+  if (typeof url !== "string") return false
+  if (/\.(png|jpe?g|webp|gif)(\?|$)/i.test(url)) return true
+  return IMAGE_PORTS.has(port) && /^(https?:\/\/|\/)/.test(url)
 }
 
 /// 运行结果:该节点本次运行的状态、产物(图片带预览)与错误
@@ -53,7 +60,7 @@ function StepResult({ step }: { step: StepState }) {
           {Object.entries(output).map(([port, value]) => (
             <div key={port}>
               <p className="mb-1.5 text-[10px] text-muted-foreground">{port}</p>
-              {isImageLike(value) ? (
+              {isImageLike(port, value) ? (
                 <img
                   src={value.url}
                   alt={port}
@@ -75,10 +82,12 @@ function StepResult({ step }: { step: StepState }) {
 function FieldControl({
   field,
   value,
+  config,
   onChange,
 }: {
   field: ConfigField
   value: unknown
+  config: Record<string, unknown>
   onChange: (value: unknown) => void
 }) {
   const base =
@@ -137,21 +146,11 @@ function FieldControl({
       )
     case "select":
       return (
-        <div className="flex flex-wrap gap-1.5">
-          {(field.options ?? []).map((option) => (
-            <button
-              key={option.value}
-              onClick={() => onChange(option.value)}
-              className={`rounded-full border px-3 py-1.5 text-xs transition-colors ${
-                value === option.value
-                  ? "border-ink bg-ink text-paper"
-                  : "border-border bg-card text-muted-foreground hover:text-ink"
-              }`}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
+        <Select
+          value={typeof value === "string" ? value : undefined}
+          options={effectiveOptions(field, config)}
+          onChange={onChange}
+        />
       )
     case "text":
     case "assetRef":
@@ -239,7 +238,25 @@ export function NodeConfigDrawer({
                       <FieldControl
                         field={field}
                         value={value}
-                        onChange={(v) => onConfigChange(node.id, field.name, v)}
+                        config={node.data.config ?? {}}
+                        onChange={(v) => {
+                          onConfigChange(node.id, field.name, v)
+                          // 联动重置:父字段变化时,依赖它的字段若当前值不在新档位里,
+                          // 重置为新档位的第一项(约定为默认值)
+                          for (const dependent of fields) {
+                            if (dependent.dependsOn !== field.name) continue
+                            const options =
+                              dependent.optionsByValue?.[String(v)] ?? []
+                            const current = node.data.config?.[dependent.name]
+                            if (!options.some((o) => o.value === current)) {
+                              onConfigChange(
+                                node.id,
+                                dependent.name,
+                                options[0]?.value,
+                              )
+                            }
+                          }
+                        }}
                       />
                     </label>
                   )

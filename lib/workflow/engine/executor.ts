@@ -4,7 +4,8 @@
 
 import { workflowGraphSchema, type WorkflowGraph } from "../graph"
 import { emitRunEvent } from "./events"
-import { executeNodeStub, type ExecutionContext } from "./executors"
+import { executeNode } from "./execute-node"
+import type { ExecutionContext } from "./executors"
 
 export type RunRow = {
   id: string
@@ -38,9 +39,9 @@ export type ExecuteFn = (
 ) => Promise<Record<string, unknown>>
 
 export type EngineOptions = {
-  /// 换掉执行器(测试/未来的真 adapter)
+  /// 换掉执行器(测试注入);默认走 executeNode(真 AI 优先、桩回落)
   execute?: ExecuteFn
-  /// 每个节点执行前的延时;默认 800-2200ms 模拟真实耗时,测试传 0
+  /// 每个节点执行前的额外延时(测试用);桩的模拟耗时在 execute-node 内部
   stepDelayMs?: number
 }
 
@@ -56,7 +57,7 @@ export async function executeRun(
   options: EngineOptions = {},
 ) {
   const execute: ExecuteFn =
-    options.execute ?? ((type, context) => executeNodeStub(type, context))
+    options.execute ?? ((type, context) => executeNode(type, context))
 
   const run = await database.workflowRun.findUnique({ where: { id: runId } })
   if (!run || run.status === "canceled") return
@@ -154,7 +155,7 @@ export async function executeRun(
         })
         emitRunEvent(runId, { type: "step", nodeId, status: "running" })
 
-        const delay = options.stepDelayMs ?? 800 + Math.random() * 1400
+        const delay = options.stepDelayMs ?? 0
         if (delay > 0) await sleep(delay)
 
         try {
