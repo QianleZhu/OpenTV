@@ -47,11 +47,31 @@ export type ConfigField = {
   default?: string | number | boolean
   /// kind=select 的可选项
   options?: ConfigFieldOption[]
+  /// 联动字段:可选项随另一个 config 字段的值切换(如 quality 档位随生图模型变)
+  dependsOn?: string
+  /// dependsOn 字段值 → 该值下的可选项;约定每组第一项是切换时的默认值
+  optionsByValue?: Record<string, ConfigFieldOption[]>
   /// kind=number 的范围与步长
   min?: number
   max?: number
   step?: number
   placeholder?: string
+}
+
+/// 解析 select 字段在当前 config 下的有效可选项(联动字段按 dependsOn 的值切换)
+export function effectiveOptions(
+  field: ConfigField,
+  config?: Record<string, unknown>,
+): ConfigFieldOption[] {
+  if (field.dependsOn && field.optionsByValue) {
+    const parentValue = String(config?.[field.dependsOn] ?? "")
+    const options = field.optionsByValue[parentValue]
+    if (options) return options
+    // 未知父值(如目录后来加的模型):退回第一组,保证表单不至于空白
+    const first = Object.values(field.optionsByValue)[0]
+    return first ?? field.options ?? []
+  }
+  return field.options ?? []
 }
 
 /// 三大类节点：结构（图的起点/终点）、功能（固定库）、扩展（逃生口）
@@ -145,6 +165,23 @@ export const NODE_CATALOG: NodeTypeDef[] = [
           { value: "commentary", label: "解说" },
         ],
       },
+      {
+        // 各 key 可用的模型不同(Evolink 按分组开通),用自由文本填精确模型 ID
+        name: "model",
+        label: "语言模型",
+        kind: "text",
+        placeholder: "留空用默认(gpt-5.1-chat)",
+      },
+      {
+        // 默认 1 = 各模型通用安全值;部分新模型(如 gpt-5.1-chat)只接受 1
+        name: "temperature",
+        label: "温度",
+        kind: "number",
+        default: 1,
+        min: 0,
+        max: 2,
+        step: 0.1,
+      },
     ],
   },
   {
@@ -156,25 +193,53 @@ export const NODE_CATALOG: NodeTypeDef[] = [
     outputs: [{ name: "image", type: "image" }],
     configFields: [
       {
-        name: "size",
-        label: "尺寸",
+        name: "model",
+        label: "生图模型",
         kind: "select",
-        default: "720x1280",
+        default: "gpt-image-2",
         options: [
-          { value: "720x1280", label: "9:16 · 720×1280" },
-          { value: "1280x720", label: "16:9 · 1280×720" },
-          { value: "1024x1024", label: "1:1 · 1024×1024" },
+          { value: "gpt-image-2", label: "GPT Image 2" },
+          { value: "gemini-3.1-flash-image-preview", label: "Nano Banana 2(Gemini)" },
+          { value: "doubao-seedream-4.5", label: "即梦 Seedream 4.5" },
         ],
       },
       {
+        // 三个模型都支持比例格式(像素格式仅部分模型支持),统一用比例
+        name: "size",
+        label: "画幅",
+        kind: "select",
+        default: "9:16",
+        options: [
+          { value: "9:16", label: "9:16 竖屏" },
+          { value: "16:9", label: "16:9 横屏" },
+          { value: "1:1", label: "1:1 方形" },
+        ],
+      },
+      {
+        // 质量档位随模型不同(GPT: low/medium/high;Gemini/Seedream: 分辨率级);
+        // 约定每组第一项为切换模型时的默认值
         name: "quality",
         label: "质量",
         kind: "select",
-        default: "standard",
-        options: [
-          { value: "standard", label: "标准" },
-          { value: "hd", label: "高清" },
-        ],
+        default: "medium",
+        dependsOn: "model",
+        optionsByValue: {
+          "gpt-image-2": [
+            { value: "medium", label: "标准" },
+            { value: "high", label: "高清" },
+            { value: "low", label: "快速" },
+          ],
+          "gemini-3.1-flash-image-preview": [
+            { value: "2K", label: "2K(默认)" },
+            { value: "1K", label: "1K" },
+            { value: "4K", label: "4K" },
+            { value: "0.5K", label: "0.5K" },
+          ],
+          "doubao-seedream-4.5": [
+            { value: "2K", label: "2K" },
+            { value: "4K", label: "4K" },
+          ],
+        },
       },
     ],
   },

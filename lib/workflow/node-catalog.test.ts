@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   buildInitialConfig,
   canConnect,
+  effectiveOptions,
   getNodeType,
   isPortType,
   NODE_CATALOG,
@@ -111,14 +112,19 @@ describe("buildInitialConfig", () => {
 })
 
 describe("configFields", () => {
-  it("every field carries a label and valid kind", () => {
+  it("every field carries a label, a valid kind, and options when select", () => {
     const kinds = ["text", "textarea", "number", "boolean", "select", "assetRef"]
     for (const node of NODE_CATALOG) {
       for (const field of node.configFields ?? []) {
         expect(field.label.length).toBeGreaterThan(0)
         expect(kinds).toContain(field.kind)
         if (field.kind === "select") {
-          expect(field.options?.length).toBeGreaterThan(0)
+          const hasStatic = (field.options?.length ?? 0) > 0
+          const hasDependent =
+            field.dependsOn !== undefined &&
+            Object.values(field.optionsByValue ?? {}).every((o) => o.length > 0) &&
+            Object.keys(field.optionsByValue ?? {}).length > 0
+          expect(hasStatic || hasDependent).toBe(true)
         }
       }
     }
@@ -127,6 +133,65 @@ describe("configFields", () => {
   it("generate_image exposes size configuration", () => {
     const fields = getNodeType("generate_image")?.configFields ?? []
     expect(fields.some((f) => f.name === "size")).toBe(true)
+  })
+
+  it("generate_image exposes model selection with gpt-image-2 default", () => {
+    const field = getNodeType("generate_image")?.configFields?.find(
+      (f) => f.name === "model",
+    )
+    expect(field?.kind).toBe("select")
+    expect(field?.default).toBe("gpt-image-2")
+    expect(field?.options?.map((o) => o.value)).toContain(
+      "gemini-3.1-flash-image-preview",
+    )
+  })
+
+  it("script exposes model and temperature configuration", () => {
+    const fields = getNodeType("script")?.configFields ?? []
+    const model = fields.find((f) => f.name === "model")
+    const temperature = fields.find((f) => f.name === "temperature")
+    expect(model?.kind).toBe("text")
+    expect(temperature?.kind).toBe("number")
+    expect(temperature?.default).toBe(1)
+  })
+
+  it("generate_image quality options switch with the selected model", () => {
+    const field = getNodeType("generate_image")?.configFields?.find(
+      (f) => f.name === "quality",
+    )
+    expect(field?.dependsOn).toBe("model")
+    const gpt = field?.optionsByValue?.["gpt-image-2"]?.map((o) => o.value)
+    const gemini = field?.optionsByValue?.["gemini-3.1-flash-image-preview"]?.map(
+      (o) => o.value,
+    )
+    const seedream = field?.optionsByValue?.["doubao-seedream-4.5"]?.map(
+      (o) => o.value,
+    )
+    expect(gpt).toEqual(["medium", "high", "low"])
+    expect(gemini).toEqual(["2K", "1K", "4K", "0.5K"])
+    expect(seedream).toEqual(["2K", "4K"])
+  })
+})
+
+describe("effectiveOptions", () => {
+  const quality = () =>
+    getNodeType("generate_image")!.configFields!.find((f) => f.name === "quality")!
+
+  it("resolves options from the depended-on config value", () => {
+    const options = effectiveOptions(quality(), { model: "doubao-seedream-4.5" })
+    expect(options.map((o) => o.value)).toEqual(["2K", "4K"])
+  })
+
+  it("falls back to the first mapping when the parent value is unknown", () => {
+    const options = effectiveOptions(quality(), { model: "some-new-model" })
+    expect(options.length).toBeGreaterThan(0)
+  })
+
+  it("returns static options for non-dependent fields", () => {
+    const model = getNodeType("generate_image")!.configFields!.find(
+      (f) => f.name === "model",
+    )!
+    expect(effectiveOptions(model, {}).length).toBe(3)
   })
 })
 
