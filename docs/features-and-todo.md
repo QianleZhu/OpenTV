@@ -192,12 +192,15 @@ projects/[id] —— 单个项目工作区(共享项目导航)
 
 ### P1 · 制作层(工作流范式)
 - [ ] 工作流引擎(product.md 建议 LangGraph):按端口类型校验的有向图推进
-- [ ] **节点目录(Node Catalog)实现**:结构节点 + 功能节点(固定库)+ 扩展节点(Interface / Agent)
-- [ ] 端口类型系统:`text/image/audio/video/structured`,连线时校验上下游类型匹配
+- [x] **节点目录(Node Catalog)实现**:结构 + 功能 + 扩展(Interface/Agent)三类 11 节点,含描述与配置字段规格
+- [x] 端口类型系统:`text/image/audio/video/structured`,连线实时校验类型匹配 + 扇入=1(扇出无限)
+- [x] **工作流画布真实化**(ComfyUI 式):React Flow 编辑器、类型化端口连线、节点选择器(分类+搜索)、
+      节点配置抽屉(提示词/温度/尺寸等)、自动保存(PUT + validateGraph 兜底)、撤销/重做;
+      单默认工作流 get-or-create,graph 落 `workflow_definition` 表
 - [ ] 各功能节点真实实现:文案 → 配图 → 配音 → 运镜剪辑 → 成片
 - [ ] 中间产物落盘、断点续跑、单节点重跑
 - [ ] 模型 / TTS / 图片生成的可替换 **adapter 层**
-- [ ] 制作页:从灵感库选集、调整顺序、触发制作、观测进度(画布已有 UI,需接真实执行)
+- [ ] 制作页:从灵感库选集、调整顺序、触发制作、观测进度(画布已真实化,待接执行引擎)
 
 ### P2 · 周边
 - [ ] 市场真实化:发布 / star / fork / 血缘
