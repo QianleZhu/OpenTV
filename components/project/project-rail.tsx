@@ -1,5 +1,6 @@
 "use client"
 
+import { useState } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { motion } from "motion/react"
@@ -13,6 +14,8 @@ import {
   ArrowLeft,
   Sparkles,
   Users,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react"
 
 const tabs = [
@@ -28,23 +31,39 @@ const tabs = [
 export function ProjectRail({ id, name }: { id: string; name: string }) {
   const pathname = usePathname()
   const base = `/projects/${id}`
+  // 默认展开,可手动收起(会话内保持,刷新恢复默认)
+  const [expanded, setExpanded] = useState(true)
+
+  function toggle() {
+    setExpanded((prev) => !prev)
+  }
 
   return (
     <aside
       aria-label={`${name} 项目导航`}
-      className="sticky top-0 hidden h-screen w-[76px] shrink-0 flex-col items-center border-r border-border bg-sidebar py-4 lg:flex"
+      className={`sticky top-0 hidden h-screen shrink-0 flex-col border-r border-border bg-sidebar py-4 transition-[width] duration-200 lg:flex ${
+        expanded ? "w-56 px-3" : "w-[76px] items-center"
+      }`}
     >
-      <Link
-        href="/workspace"
-        className="group flex h-10 w-10 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
-        title="返回工作台"
-      >
-        <ArrowLeft className="h-[18px] w-[18px]" />
-      </Link>
+      {/* header: 返回 + 项目名 */}
+      <div className={`flex items-center gap-2 ${expanded ? "px-1" : "flex-col"}`}>
+        <Link
+          href="/workspace"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
+          title="返回工作台"
+        >
+          <ArrowLeft className="h-[18px] w-[18px]" />
+        </Link>
+        {expanded && (
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink" title={name}>
+            {name}
+          </span>
+        )}
+      </div>
 
-      <div className="my-3 h-px w-8 bg-border" />
+      <div className={`my-3 h-px bg-border ${expanded ? "w-full" : "w-8"}`} />
 
-      <nav className="flex flex-1 flex-col items-center gap-1.5">
+      <nav className={`flex flex-1 flex-col gap-1.5 ${expanded ? "" : "items-center"}`}>
         {tabs.map((t) => {
           const href = t.seg ? `${base}/${t.seg}` : base
           const active = t.seg
@@ -55,10 +74,10 @@ export function ProjectRail({ id, name }: { id: string; name: string }) {
             <Link
               key={t.label}
               href={href}
-              title={t.label}
-              className={`group relative flex h-11 w-11 items-center justify-center rounded-xl transition-colors ${
-                active ? "text-paper" : "text-muted-foreground hover:bg-accent hover:text-ink"
-              }`}
+              title={expanded ? undefined : t.label}
+              className={`group relative flex items-center rounded-xl transition-colors ${
+                expanded ? "h-10 gap-3 px-3" : "h-11 w-11 justify-center"
+              } ${active ? "text-paper" : "text-muted-foreground hover:bg-accent hover:text-ink"}`}
             >
               {active && (
                 <motion.span
@@ -67,22 +86,42 @@ export function ProjectRail({ id, name }: { id: string; name: string }) {
                   transition={{ type: "spring", stiffness: 400, damping: 32 }}
                 />
               )}
-              <Icon className="relative z-10 h-[18px] w-[18px]" />
-              <span className="pointer-events-none absolute left-full z-30 ml-2 whitespace-nowrap rounded-md bg-ink px-2 py-1 text-xs text-paper opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
-                {t.label}
-              </span>
+              <Icon className="relative z-10 h-[18px] w-[18px] shrink-0" />
+              {expanded ? (
+                <span className="relative z-10 truncate text-sm">{t.label}</span>
+              ) : (
+                <span className="pointer-events-none absolute left-full z-30 ml-2 whitespace-nowrap rounded-md bg-ink px-2 py-1 text-xs text-paper opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
+                  {t.label}
+                </span>
+              )}
             </Link>
           )
         })}
       </nav>
 
-      <Link
-        href="/workspace"
-        className="flex h-10 w-10 items-center justify-center rounded-xl bg-vermilion/10 text-vermilion"
-        title="Inspira"
-      >
-        <Sparkles className="h-[18px] w-[18px]" />
-      </Link>
+      {/* footer: 收起/展开 + 品牌 */}
+      <div className={`flex items-center gap-1.5 ${expanded ? "px-1" : "flex-col"}`}>
+        <button
+          onClick={toggle}
+          title={expanded ? "收起菜单" : "展开菜单"}
+          aria-label={expanded ? "收起菜单" : "展开菜单"}
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
+        >
+          {expanded ? (
+            <PanelLeftClose className="h-[18px] w-[18px]" />
+          ) : (
+            <PanelLeftOpen className="h-[18px] w-[18px]" />
+          )}
+        </button>
+        {expanded && <span className="flex-1" />}
+        <Link
+          href="/workspace"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-vermilion/10 text-vermilion"
+          title="Inspira"
+        >
+          <Sparkles className="h-[18px] w-[18px]" />
+        </Link>
+      </div>
     </aside>
   )
 }
