@@ -54,6 +54,11 @@ model User {
   projectMemberships ProjectMember[]
   auditLogs          AuditLog[]
 
+  createdInspirations        Inspiration[]
+  createdWorkflowDefinitions WorkflowDefinition[]
+  createdWorkflowRuns        WorkflowRun[]
+  createdAssets              Asset[]
+
   @@map("user")
 }
 
@@ -334,7 +339,11 @@ model Project {
   /// 软删除时间戳。非 null 表示项目已归档删除，查询时需过滤 deletedAt IS NULL
   deletedAt DateTime?
 
-  members ProjectMember[]
+  members             ProjectMember[]
+  inspirations        Inspiration[]
+  workflowDefinitions WorkflowDefinition[]
+  workflowRuns        WorkflowRun[]
+  assets              Asset[]
 
   @@unique([organizationId, slug])
   @@index([organizationId, deletedAt])
@@ -410,4 +419,300 @@ model AuditLog {
   @@index([organizationId, createdAt])
   @@index([actorId])
   @@map("audit_log")
+}
+
+// ─────────────── 内容引擎（灵感卡 / 工作流 / 资产）───────────────
+
+/// 灵感卡 / 可复用输入包。
+/// 内容的最小单元，也是喂给一次运行的输入。一次性内容可直接用 WorkflowRun.inputParams 内联，
+/// 不必建卡；连续内容（系列短剧）用 Inspiration 并靠 hookIn/hookOut 串成系列。
+model Inspiration {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属项目 ID
+  projectId String
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  /// 集号，可空（弱连续内容如单条短视频为 null）
+  episodeNumber Int?
+
+  /// 同项目内排序序号
+  orderIndex Int?
+
+  /// 标题或主题句
+  title String
+
+  /// 主题（如"曹操赤壁决策"）
+  theme String?
+
+  /// 切入角度（如"从谋士视角"）
+  angle String?
+
+  /// 涉及角色列表（JSON 数组）
+  characters Json?
+
+  /// 承接上集的呼应（强连续内容使用，弱连续为 null）
+  hookIn String?
+
+  /// 留给下集的钩子（强连续内容使用，弱连续为 null）
+  hookOut String?
+
+  /// Agent 或用户的额外说明
+  notes String?
+
+  /// 状态：draft（草稿）| ready（就绪可生产）| archived（归档）
+  status String @default("draft")
+
+  /// 来源：agent_chat（对话产出）| user_manual（手动创建）| batch_plan（批量规划）
+  source String @default("agent_chat")
+
+  /// 软引用产出它的对话消息 ID（聊天表见独立 spec，此处不建外键）
+  chatMessageId String?
+
+  /// 创建人用户 ID
+  createdById String
+
+  createdBy User @relation(fields: [createdById], references: [id])
+
+  /// 创建时间
+  createdAt DateTime @default(now())
+
+  /// 最后更新时间
+  updatedAt DateTime @updatedAt
+
+  /// 软删除时间戳，非 null 表示已删除，查询需过滤 deletedAt IS NULL
+  deletedAt DateTime?
+
+  runs   WorkflowRun[]
+  assets Asset[]
+
+  @@index([projectId, episodeNumber])
+  @@index([projectId, status])
+  @@index([createdById])
+  @@map("inspiration")
+}
+
+/// 工作流定义。
+/// 一张可复用的图（节点 + 连线，序列化为 JSON）。聊天会话与画布都绑定并 mutate 它，
+/// graph 是单一事实源。端口类型校验在应用层对着节点目录注册表做，不靠数据库外键。
+model WorkflowDefinition {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属项目 ID
+  projectId String
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  /// 定义名称（如"漫剧风格"）
+  name String
+
+  /// 描述
+  description String?
+
+  /// 状态：draft（草稿）| active（启用）| archived（归档）
+  status String @default("draft")
+
+  /// 版本号，编辑递增便于回溯
+  version Int @default(1)
+
+  /// 图（节点 + 连线），ReactFlow/ComfyUI 风格序列化
+  graph Json
+
+  /// 创建人用户 ID
+  createdById String
+
+  createdBy User @relation(fields: [createdById], references: [id])
+
+  /// 创建时间
+  createdAt DateTime @default(now())
+
+  /// 最后更新时间
+  updatedAt DateTime @updatedAt
+
+  /// 软删除时间戳
+  deletedAt DateTime?
+
+  runs WorkflowRun[]
+
+  @@index([projectId, status])
+  @@index([createdById])
+  @@map("workflow_definition")
+}
+
+/// 工作流执行。
+/// 一次「灵感卡 × 工作流」的生产，由用户手动触发（createdById 永远是 user，非 Agent 能力）。
+model WorkflowRun {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 工作流定义 ID
+  workflowDefinitionId String
+
+  workflowDefinition WorkflowDefinition @relation(fields: [workflowDefinitionId], references: [id], onDelete: Cascade)
+
+  /// 绑定的灵感卡 ID，可空（支持纯参数触发）
+  inspirationId String?
+
+  inspiration Inspiration? @relation(fields: [inspirationId], references: [id])
+
+  /// 所属项目 ID（冗余，便于按项目查）
+  projectId String
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  /// 状态：queued | running | paused | succeeded | failed | canceled
+  status String @default("queued")
+
+  /// 硬输入参数（JSON）；可内联字面值，也可引用资产库 Asset id
+  inputParams Json
+
+  /// 执行时锁定的图快照，定义后续变更不影响历史运行
+  graphSnapshot Json
+
+  /// 进度（步数或百分比）
+  progress Int @default(0)
+
+  /// 失败原因
+  error String?
+
+  /// 开始执行时间
+  startedAt DateTime?
+
+  /// 结束时间
+  finishedAt DateTime?
+
+  /// 触发运行的用户 ID
+  createdById String
+
+  createdBy User @relation(fields: [createdById], references: [id])
+
+  /// 创建时间
+  createdAt DateTime @default(now())
+
+  /// 最后更新时间
+  updatedAt DateTime @updatedAt
+
+  steps          RunStep[]
+  promotedAssets Asset[]
+
+  @@index([workflowDefinitionId])
+  @@index([projectId, status])
+  @@index([inspirationId])
+  @@index([createdById])
+  @@map("workflow_run")
+}
+
+/// 节点执行状态 + 中间产物。
+/// 每个节点一行，是断点续跑、单节点重跑、过程可观测的物理基础。
+/// 中间产物默认只活在 output 字段，不进资产库，除非用户手动提升为 Asset。
+model RunStep {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属运行 ID
+  runId String
+
+  run WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  /// 对应 graphSnapshot 中的节点 id
+  nodeId String
+
+  /// 节点类型（冗余）
+  nodeType String
+
+  /// 状态：pending | running | succeeded | failed | skipped
+  status String @default("pending")
+
+  /// 该节点入参（来自上游输出）
+  input Json?
+
+  /// 中间产物（含 storageKey / 文本 / 引用），运行作用域、自动可见
+  output Json?
+
+  /// 失败原因
+  error String?
+
+  /// 开始时间
+  startedAt DateTime?
+
+  /// 结束时间
+  finishedAt DateTime?
+
+  /// 创建时间
+  createdAt DateTime @default(now())
+
+  /// 最后更新时间
+  updatedAt DateTime @updatedAt
+
+  @@unique([runId, nodeId])
+  @@index([runId])
+  @@map("run_step")
+}
+
+/// 资产库。
+/// 只装两种东西：用户上传的素材 + 被手动提升的运行产物。可被任意工作流消费
+/// （如资产输入节点引用库中素材），是跨集物料连续性的载体。
+model Asset {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属项目 ID（冗余，便于按项目查）
+  projectId String
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  /// 类型：script | image | audio | video
+  kind String
+
+  /// 来源：upload（用户上传）| promoted（从运行提升）
+  source String
+
+  /// 关联灵感卡 ID，便于按集查产物
+  inspirationId String?
+
+  inspiration Inspiration? @relation(fields: [inspirationId], references: [id])
+
+  /// 提升来源运行 ID（source=promoted 时）
+  promotedFromRunId String?
+
+  promotedFromRun WorkflowRun? @relation(fields: [promotedFromRunId], references: [id])
+
+  /// 提升来源节点 ID（source=promoted 时）
+  promotedFromNodeId String?
+
+  /// OSS 对象 key
+  storageKey String
+
+  /// 公共或签名 URL
+  url String?
+
+  /// MIME 类型
+  mimeType String?
+
+  /// 文件字节数
+  sizeBytes Int?
+
+  /// 元数据（时长/分辨率等）
+  meta Json?
+
+  /// 创建人用户 ID
+  createdById String
+
+  createdBy User @relation(fields: [createdById], references: [id])
+
+  /// 创建时间
+  createdAt DateTime @default(now())
+
+  /// 最后更新时间
+  updatedAt DateTime @updatedAt
+
+  /// 软删除时间戳
+  deletedAt DateTime?
+
+  @@index([projectId, kind])
+  @@index([inspirationId])
+  @@map("asset")
 }
