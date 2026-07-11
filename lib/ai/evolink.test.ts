@@ -1,0 +1,160 @@
+import { describe, expect, it, vi } from "vitest"
+import { createEvolinkClient, type EvolinkFetch } from "./evolink"
+
+function jsonResponse(body: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  }
+}
+
+function client(fetchImpl: EvolinkFetch) {
+  return createEvolinkClient({
+    apiKey: "sk-test",
+    baseUrl: "https://api.test",
+    chatBaseUrl: "https://direct.test",
+    chatModel: "gpt-5.1",
+    fetchImpl,
+    pollIntervalMs: 0,
+  })
+}
+
+describe("chatComplete", () => {
+  it("posts OpenAI-format messages and returns assistant text", async () => {
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe("https://direct.test/v1/chat/completions") // 文本走 chat 基址
+      expect(init?.headers).toMatchObject({
+        Authorization: "Bearer sk-test",
+      })
+      const body = JSON.parse(String(init?.body))
+      expect(body.model).toBe("gpt-5.1")
+      expect(body.messages[0].role).toBe("system")
+      return jsonResponse({
+        choices: [{ message: { role: "assistant", content: "写好的文案" } }],
+      })
+    })
+
+    const text = await client(fetchImpl).chatComplete({
+      messages: [
+        { role: "system", content: "你是文案写手" },
+        { role: "user", content: "写一段" },
+      ],
+    })
+    expect(text).toBe("写好的文案")
+  })
+
+  it("throws with the provider error message on failure", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse(
+        { error: { code: "insufficient_quota", message: "Insufficient quota." } },
+        402,
+      ),
+    )
+    await expect(
+      client(fetchImpl).chatComplete({ messages: [{ role: "user", content: "x" }] }),
+    ).rejects.toThrow("Insufficient quota.")
+  })
+})
+
+describe("createImageTask", () => {
+  it("submits generation params and returns the task id", async () => {
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe("https://api.test/v1/images/generations")
+      const body = JSON.parse(String(init?.body))
+      expect(body).toMatchObject({
+        model: "gpt-image-2",
+        prompt: "一只在下棋的猫",
+        size: "720x1280",
+        quality: "high",
+      })
+      return jsonResponse({ id: "task-1", status: "pending" })
+    })
+
+    const taskId = await client(fetchImpl).createImageTask({
+      prompt: "一只在下棋的猫",
+      size: "720x1280",
+      quality: "high",
+    })
+    expect(taskId).toBe("task-1")
+  })
+})
+
+describe("pollTask", () => {
+  it("polls until completed and returns results", async () => {
+    const states = [
+      { id: "t1", status: "pending", progress: 0 },
+      { id: "t1", status: "processing", progress: 50 },
+      { id: "t1", status: "completed", progress: 100, results: ["https://cdn/img.png"] },
+    ]
+    let call = 0
+    const fetchImpl = vi.fn(async (url: string) => {
+      expect(url).toBe("https://api.test/v1/tasks/t1")
+      return jsonResponse(states[Math.min(call++, states.length - 1)])
+    })
+
+    const results = await client(fetchImpl).pollTask("t1", { timeoutMs: 5000 })
+    expect(results).toEqual(["https://cdn/img.png"])
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+  })
+
+  it("throws the task error message when the task fails", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        id: "t1",
+        status: "failed",
+        error: { message: "Blocked by safety filters." },
+      }),
+    )
+    await expect(client(fetchImpl).pollTask("t1", { timeoutMs: 5000 })).rejects.toThrow(
+      "Blocked by safety filters.",
+    )
+  })
+
+  it("throws when polling exceeds the timeout", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ id: "t1", status: "processing", progress: 10 }),
+    )
+    await expect(client(fetchImpl).pollTask("t1", { timeoutMs: 1 })).rejects.toThrow(
+      "超时",
+    )
+  })
+})
+
+describe("createEvolinkClient", () => {
+  it("requires an api key", () => {
+    expect(() =>
+      createEvolinkClient({ apiKey: "", fetchImpl: vi.fn() as unknown as EvolinkFetch }),
+    ).toThrow("EVOLINK_API_KEY")
+  })
+
+  it("falls back to defaults when baseUrl/chatModel are empty strings (.env placeholders)", async () => {
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      // chat 默认走 direct 直连
+      expect(url).toBe("https://direct.evolink.ai/v1/chat/completions")
+      expect(JSON.parse(String(init?.body)).model).toBe("gpt-5.1-chat")
+      return jsonResponse({
+        choices: [{ message: { role: "assistant", content: "ok" } }],
+      })
+    })
+    const c = createEvolinkClient({
+      apiKey: "sk-test",
+      baseUrl: "",
+      chatBaseUrl: "",
+      chatModel: "",
+      fetchImpl,
+    })
+    await c.chatComplete({ messages: [{ role: "user", content: "x" }] })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps image/task endpoints on the api base url by default", async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      expect(url).toBe("https://api.evolink.ai/v1/images/generations")
+      return jsonResponse({ id: "task-1", status: "pending" })
+    })
+    const c = createEvolinkClient({ apiKey: "sk-test", fetchImpl })
+    await c.createImageTask({ prompt: "x" })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+})

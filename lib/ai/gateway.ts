@@ -1,0 +1,28 @@
+// AI 能力网关接口:真执行器只依赖这份接口,不依赖任何具体供应商。
+// Evolink 客户端是它的第一个实现(evolink.ts 里用 `satisfies AiGateway` 编译期锁定);
+// 将来换供应商 = 写一个新对象实现这份接口,执行器与引擎零改动。
+
+export type ChatMessage = {
+  role: "system" | "user" | "assistant"
+  content: string
+}
+
+export type AiGateway = {
+  /// 同步文本生成
+  chatComplete(params: {
+    messages: ChatMessage[]
+    model?: string
+    temperature?: number
+  }): Promise<string>
+
+  /// 提交生图任务,返回 taskId(quality 档位随模型不同,由节点配置提供合法值)
+  createImageTask(params: {
+    prompt: string
+    model?: string
+    size?: string
+    quality?: string
+  }): Promise<string>
+
+  /// 轮询任务直到完成,返回结果 URL 列表
+  pollTask(taskId: string, options?: { timeoutMs?: number }): Promise<string[]>
+}

@@ -1,0 +1,178 @@
+// Evolink 中转站客户端(D1):OpenAI 兼容,一个客户端覆盖文本/图像/视频/TTS。
+// 两种调用模式:chat 同步返回;图像/视频/TTS 走「提交任务 → 轮询」。
+// fetch 可注入,便于单测;生产用 createEvolinkClientFromEnv() 从环境变量组装。
+
+import type { AiGateway, ChatMessage } from "./gateway"
+
+export type EvolinkFetch = (
+  url: string,
+  init?: RequestInit,
+) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>
+
+export type { ChatMessage }
+
+export type EvolinkClientConfig = {
+  apiKey: string
+  /// 图像/视频/任务管理的基址(默认 https://api.evolink.ai)
+  baseUrl?: string
+  /// 文本模型的基址(官方推荐 direct 直连,默认 https://direct.evolink.ai)
+  chatBaseUrl?: string
+  chatModel?: string
+  fetchImpl?: EvolinkFetch
+  pollIntervalMs?: number
+}
+
+export type TaskState = {
+  id: string
+  status: "pending" | "processing" | "completed" | "failed"
+  progress?: number
+  results?: string[]
+  error?: { message?: string }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+function providerErrorMessage(body: unknown, status: number): string {
+  const error = (body as { error?: { message?: string } } | null)?.error
+  return error?.message ?? `Evolink 请求失败(HTTP ${status})`
+}
+
+export function createEvolinkClient(config: EvolinkClientConfig) {
+  if (!config.apiKey) {
+    throw new Error("缺少 EVOLINK_API_KEY,无法调用真实 AI 服务")
+  }
+  // 用 || 而非 ??:.env.example 的占位是空字符串,必须一并回落默认值
+  const baseUrl = (config.baseUrl || "https://api.evolink.ai").replace(/\/$/, "")
+  const chatBaseUrl = (config.chatBaseUrl || "https://direct.evolink.ai").replace(/\/$/, "")
+  const chatModel = config.chatModel || "gpt-5.1-chat"
+  const fetchImpl: EvolinkFetch = config.fetchImpl ?? fetch
+  const pollIntervalMs = config.pollIntervalMs ?? 3000
+
+  async function request(
+    path: string,
+    init?: RequestInit,
+    base: string = baseUrl,
+  ): Promise<unknown> {
+    const response = await fetchImpl(`${base}${path}`, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        "Content-Type": "application/json",
+        ...(init?.headers as Record<string, string> | undefined),
+      },
+    })
+    const body = await response.json().catch(() => null)
+    if (!response.ok) {
+      throw new Error(providerErrorMessage(body, response.status))
+    }
+    return body
+  }
+
+  return {
+    /// 同步文本生成(OpenAI chat completions 格式)
+    async chatComplete(params: {
+      messages: ChatMessage[]
+      model?: string
+      temperature?: number
+    }): Promise<string> {
+      const body = (await request(
+        "/v1/chat/completions",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            model: params.model ?? chatModel,
+            messages: params.messages,
+            ...(params.temperature !== undefined
+              ? { temperature: params.temperature }
+              : {}),
+          }),
+        },
+        chatBaseUrl, // 文本模型走 direct 直连(官方推荐)
+      )) as { choices?: { message?: { content?: string } }[] }
+
+      const content = body.choices?.[0]?.message?.content
+      if (typeof content !== "string" || content.length === 0) {
+        throw new Error("Evolink 返回了空的文本内容")
+      }
+      return content
+    },
+
+    /// 提交生图任务(model 可选:gpt-image-2 / nano banana / seedream 等),返回 taskId
+    async createImageTask(params: {
+      prompt: string
+      model?: string
+      size?: string
+      quality?: string
+    }): Promise<string> {
+      const body = (await request("/v1/images/generations", {
+        method: "POST",
+        body: JSON.stringify({
+          model: params.model ?? "gpt-image-2",
+          prompt: params.prompt,
+          ...(params.size ? { size: params.size } : {}),
+          ...(params.quality ? { quality: params.quality } : {}),
+        }),
+      })) as { id?: string }
+
+      if (!body.id) throw new Error("Evolink 未返回任务 ID")
+      return body.id
+    },
+
+    /// 查询任务状态
+    async getTask(taskId: string): Promise<TaskState> {
+      return (await request(`/v1/tasks/${taskId}`)) as TaskState
+    },
+
+    /// 轮询直到 completed(返回 results)/ failed(抛错)/ 超时(抛错)
+    async pollTask(
+      taskId: string,
+      options: { timeoutMs?: number } = {},
+    ): Promise<string[]> {
+      const timeoutMs = options.timeoutMs ?? 180_000
+      const startedAt = Date.now()
+
+      for (;;) {
+        const task = await this.getTask(taskId)
+        if (task.status === "completed") {
+          if (!task.results || task.results.length === 0) {
+            throw new Error("任务完成但未返回结果")
+          }
+          return task.results
+        }
+        if (task.status === "failed") {
+          throw new Error(task.error?.message ?? "生成任务失败")
+        }
+        if (Date.now() - startedAt >= timeoutMs) {
+          throw new Error(`生成任务超时(${Math.round(timeoutMs / 1000)}s)`)
+        }
+        await sleep(pollIntervalMs)
+      }
+    },
+  }
+}
+
+export type EvolinkClient = ReturnType<typeof createEvolinkClient>
+
+/// 编译期锁定:EvolinkClient 必须实现 AiGateway 能力接口,方法签名漂移时这里会报错
+type AssertImplements<T extends AiGateway> = T
+export type _EvolinkImplementsGateway = AssertImplements<EvolinkClient>
+
+/// 是否配置了真实 AI(执行器选择器用它决定真/桩)
+export function isEvolinkConfigured(): boolean {
+  return Boolean(process.env.EVOLINK_API_KEY)
+}
+
+let cached: EvolinkClient | null = null
+
+/// 生产入口:从环境变量组装(进程内单例)
+export function getEvolinkClient(): EvolinkClient {
+  if (!cached) {
+    cached = createEvolinkClient({
+      apiKey: process.env.EVOLINK_API_KEY ?? "",
+      baseUrl: process.env.EVOLINK_BASE_URL,
+      chatBaseUrl: process.env.EVOLINK_CHAT_BASE_URL,
+      chatModel: process.env.EVOLINK_CHAT_MODEL,
+    })
+  }
+  return cached
+}
