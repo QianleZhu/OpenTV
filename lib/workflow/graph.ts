@@ -82,6 +82,24 @@ function checkEdge(
     : `连线 ${edge.id} 类型不匹配：${outType} → ${inType}`
 }
 
+/// 扇入规则：一个输入端口最多一条入边(输出端口可扇出任意多条,无需限制)
+function checkFanIn(edges: GraphEdge[]): string[] {
+  const seen = new Map<string, GraphEdge>()
+  const errors: string[] = []
+  for (const edge of edges) {
+    const inputKey = `${edge.target}:${edge.targetPort}`
+    const occupied = seen.get(inputKey)
+    if (occupied) {
+      errors.push(
+        `节点 ${edge.target} 的输入端口 "${edge.targetPort}" 已被连线 ${occupied.id} 占用,连线 ${edge.id} 不允许(一个输入只能连一个输出)`,
+      )
+    } else {
+      seen.set(inputKey, edge)
+    }
+  }
+  return errors
+}
+
 /// 语义校验：逐节点、逐边应用上述规则，汇总全部违规而非遇错即停
 export function validateGraph(graph: WorkflowGraph): GraphValidationResult {
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]))
@@ -89,6 +107,7 @@ export function validateGraph(graph: WorkflowGraph): GraphValidationResult {
   const errors = [
     ...graph.nodes.map(checkNode),
     ...graph.edges.map((edge) => checkEdge(edge, nodeById)),
+    ...checkFanIn(graph.edges),
   ].filter((error): error is string => error !== null)
 
   return errors.length === 0 ? { ok: true } : { ok: false, errors }

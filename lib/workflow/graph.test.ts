@@ -125,6 +125,43 @@ describe("validateGraph", () => {
     }
   })
 
+  it("allows one output to fan out to multiple inputs", () => {
+    const result = validateGraph(
+      graph({
+        nodes: [
+          { id: "n1", type: "script" },
+          { id: "n2", type: "generate_image" },
+          { id: "n3", type: "tts" },
+        ],
+        edges: [
+          { id: "e1", source: "n1", sourcePort: "text", target: "n2", targetPort: "prompt" },
+          { id: "e2", source: "n1", sourcePort: "text", target: "n3", targetPort: "text" },
+        ],
+      }),
+    )
+    expect(result).toEqual({ ok: true })
+  })
+
+  it("rejects two edges into the same input port (fan-in)", () => {
+    const result = validateGraph(
+      graph({
+        nodes: [
+          { id: "n1", type: "script" },
+          { id: "n2", type: "script" },
+          { id: "n3", type: "generate_image" },
+        ],
+        edges: [
+          { id: "e1", source: "n1", sourcePort: "text", target: "n3", targetPort: "prompt" },
+          { id: "e2", source: "n2", sourcePort: "text", target: "n3", targetPort: "prompt" },
+        ],
+      }),
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.errors.some((e) => e.includes("prompt"))).toBe(true)
+    }
+  })
+
   it("resolves a config-driven port type for the asset input node", () => {
     const result = validateGraph(
       graph({
