@@ -22,6 +22,7 @@
     "@react-three/drei": "^10.7.7",
     "@react-three/fiber": "^9.6.1",
     "@vercel/analytics": "1.6.1",
+    "@xyflow/react": "^12.11.2",
     "better-auth": "^1.6.21",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

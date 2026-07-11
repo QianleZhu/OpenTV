@@ -181,3 +181,24 @@
     }
   }
 }
+
+/* ─── React Flow 工作流画布覆写 ─── */
+.react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--vermilion) !important;
+  stroke-width: 2.5 !important;
+}
+.react-flow__edge:hover .react-flow__edge-path {
+  stroke-width: 2.5;
+}
+.react-flow__handle {
+  cursor: crosshair;
+}
+.react-flow__controls button {
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+}
+.react-flow__controls button:hover {
+  background: var(--accent);
+  color: var(--ink);
+}
