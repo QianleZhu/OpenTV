@@ -6,13 +6,14 @@
 
 import { createContext, memo, useContext } from "react"
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react"
-import { Settings2 } from "lucide-react"
+import { Check, Loader2, Settings2, X } from "lucide-react"
 import {
   getNodeType,
   resolvePortType,
   type NodeCategory,
   type PortType,
 } from "@/lib/workflow/node-catalog"
+import type { StepState } from "./use-run-events"
 
 export const PORT_COLOR: Record<PortType, string> = {
   structured: "oklch(0.65 0.06 85)",
@@ -47,6 +48,49 @@ export type EditorNode = Node<CatalogNodeData>
 /// 正在拖出的连线的源端口类型;null = 没在拖线
 export const PendingConnectionContext = createContext<PortType | null>(null)
 
+/// 当前(最新一次)运行的逐节点状态,nodeId → StepState;没有运行时为空表
+export const RunStateContext = createContext<Record<string, StepState>>({})
+
+/// 运行状态 → 节点视觉(环/徽标/透明度)
+const RUN_VISUAL: Record<string, { ring: string; dim?: boolean }> = {
+  running: {
+    ring: "border-vermilion shadow-[0_0_0_4px_color-mix(in_oklch,var(--color-vermilion)_22%,transparent)] animate-pulse",
+  },
+  succeeded: { ring: "border-[oklch(0.58_0.13_155)]" },
+  failed: {
+    ring: "border-[oklch(0.55_0.2_25)] shadow-[0_0_0_3px_color-mix(in_oklch,oklch(0.55_0.2_25)_20%,transparent)]",
+  },
+  skipped: { ring: "border-border", dim: true },
+}
+
+function RunBadge({ status }: { status: string }) {
+  if (status === "running") {
+    return (
+      <span className="flex h-4 w-4 items-center justify-center rounded-full bg-vermilion text-paper">
+        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+      </span>
+    )
+  }
+  if (status === "succeeded") {
+    return (
+      <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[oklch(0.58_0.13_155)] text-paper">
+        <Check className="h-2.5 w-2.5" />
+      </span>
+    )
+  }
+  if (status === "failed") {
+    return (
+      <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[oklch(0.55_0.2_25)] text-paper">
+        <X className="h-2.5 w-2.5" />
+      </span>
+    )
+  }
+  if (status === "skipped") {
+    return <span className="text-[9px] text-muted-foreground">跳过</span>
+  }
+  return null
+}
+
 function portDotStyle(type: PortType, emphasis: "normal" | "match" | "dim") {
   return {
     background: PORT_COLOR[type],
@@ -63,30 +107,38 @@ function portDotStyle(type: PortType, emphasis: "normal" | "match" | "dim") {
 }
 
 export const CatalogNode = memo(function CatalogNode({
+  id,
   data,
   selected,
 }: NodeProps<EditorNode>) {
   const pending = useContext(PendingConnectionContext)
+  const runState = useContext(RunStateContext)[id]
   const def = getNodeType(data.nodeType)
   if (!def) return null
   const rows = Math.max(def.inputs.length, def.outputs.length)
   const hasConfig = (def.configFields?.length ?? 0) > 0
+  const runVisual = runState ? RUN_VISUAL[runState.status] : undefined
 
   return (
     <div
       className={`w-56 rounded-xl border bg-card shadow-sm transition-all ${
-        selected
-          ? "border-vermilion shadow-[0_0_0_3px_color-mix(in_oklch,var(--color-vermilion)_18%,transparent)]"
-          : "border-border hover:border-foreground/25"
-      }`}
+        runVisual
+          ? runVisual.ring
+          : selected
+            ? "border-vermilion shadow-[0_0_0_3px_color-mix(in_oklch,var(--color-vermilion)_18%,transparent)]"
+            : "border-border hover:border-foreground/25"
+      } ${runVisual?.dim ? "opacity-45" : ""}`}
     >
       <div className="flex items-center justify-between rounded-t-xl border-b border-border bg-accent/60 px-3 py-2">
         <span className="flex items-center gap-1.5 text-sm font-medium text-ink">
           {def.label}
           {hasConfig && <Settings2 className="h-3 w-3 text-muted-foreground" />}
         </span>
-        <span className="text-[10px] text-muted-foreground">
-          {CATEGORY_LABEL[def.category]}
+        <span className="flex items-center gap-1.5">
+          {runState && <RunBadge status={runState.status} />}
+          <span className="text-[10px] text-muted-foreground">
+            {CATEGORY_LABEL[def.category]}
+          </span>
         </span>
       </div>
       <div className="relative py-2">

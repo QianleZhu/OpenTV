@@ -3,6 +3,7 @@
 // 节点配置抽屉:点击节点从右侧滑出,按目录里的 configFields 声明渲染表单。
 // 值写进节点 data.config,由编辑器的自动保存统一落库。
 
+/* eslint-disable @next/next/no-img-element -- 运行产物预览的 URL 来自桩/未来的 OSS,域名不固定 */
 import { AnimatePresence, motion } from "motion/react"
 import { Trash2, X } from "lucide-react"
 import {
@@ -10,6 +11,66 @@ import {
   type ConfigField,
 } from "@/lib/workflow/node-catalog"
 import { CATEGORY_LABEL, type EditorNode } from "./workflow-node"
+import type { StepState } from "./use-run-events"
+
+const STEP_STATUS_LABEL: Record<string, { text: string; cls: string }> = {
+  pending: { text: "等待执行", cls: "text-muted-foreground" },
+  running: { text: "执行中…", cls: "text-vermilion" },
+  succeeded: { text: "已完成", cls: "text-[oklch(0.5_0.13_155)]" },
+  failed: { text: "失败", cls: "text-[oklch(0.55_0.2_25)]" },
+  skipped: { text: "已跳过", cls: "text-muted-foreground" },
+}
+
+function isImageLike(value: unknown): value is { url: string } {
+  if (!value || typeof value !== "object") return false
+  const url = (value as { url?: unknown }).url
+  return typeof url === "string" && /\.(png|jpe?g|webp|gif)$/i.test(url)
+}
+
+/// 运行结果:该节点本次运行的状态、产物(图片带预览)与错误
+function StepResult({ step }: { step: StepState }) {
+  const meta = STEP_STATUS_LABEL[step.status] ?? STEP_STATUS_LABEL.pending
+  const output =
+    step.output && typeof step.output === "object"
+      ? (step.output as Record<string, unknown>)
+      : null
+
+  return (
+    <div className="border-t border-border px-5 py-4">
+      <div className="mb-3 flex items-center justify-between">
+        <h4 className="text-xs tracking-[0.1em] text-muted-foreground">运行结果</h4>
+        <span className={`text-xs font-medium ${meta.cls}`}>{meta.text}</span>
+      </div>
+
+      {step.error && (
+        <p className="mb-3 rounded-lg border border-vermilion/25 bg-vermilion/8 px-3 py-2 text-xs leading-relaxed text-vermilion">
+          {step.error}
+        </p>
+      )}
+
+      {output && (
+        <div className="flex flex-col gap-3">
+          {Object.entries(output).map(([port, value]) => (
+            <div key={port}>
+              <p className="mb-1.5 text-[10px] text-muted-foreground">{port}</p>
+              {isImageLike(value) ? (
+                <img
+                  src={value.url}
+                  alt={port}
+                  className="max-h-40 w-full rounded-lg border border-border object-cover"
+                />
+              ) : (
+                <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-background px-3 py-2 text-[11px] leading-relaxed text-foreground/80">
+                  {typeof value === "string" ? value : JSON.stringify(value, null, 2)}
+                </pre>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
 
 function FieldControl({
   field,
@@ -108,11 +169,13 @@ function FieldControl({
 
 export function NodeConfigDrawer({
   node,
+  step,
   onClose,
   onConfigChange,
   onDelete,
 }: {
   node: EditorNode | null
+  step?: StepState | null
   onClose: () => void
   onConfigChange: (nodeId: string, name: string, value: unknown) => void
   onDelete: (nodeId: string) => void
@@ -184,6 +247,9 @@ export function NodeConfigDrawer({
               </div>
             )}
           </div>
+
+          {/* run result */}
+          {step && <StepResult step={step} />}
 
           {/* footer */}
           {node.data.nodeType !== "inspiration_input" && (

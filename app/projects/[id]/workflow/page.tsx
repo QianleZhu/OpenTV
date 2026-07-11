@@ -23,9 +23,24 @@ export default async function WorkflowPage({
   const parsed = workflowGraphSchema.safeParse(workflow.graph)
   const graph: WorkflowGraph = parsed.success ? parsed.data : buildDefaultGraph()
 
+  // 最新一次运行(含逐节点状态),刷新后恢复观测/着色
+  const latestRun = await prisma.workflowRun.findFirst({
+    where: { workflowDefinitionId: workflow.id },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      status: true,
+      progress: true,
+      error: true,
+      steps: {
+        select: { nodeId: true, status: true, output: true, error: true },
+      },
+    },
+  })
+
   return (
     <div className="relative min-h-0 flex-1">
-      <WorkflowEditor projectId={id} initialGraph={graph} />
+      <WorkflowEditor projectId={id} initialGraph={graph} initialRun={latestRun} />
     </div>
   )
 }

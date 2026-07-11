@@ -37,12 +37,29 @@ import type { WorkflowGraph } from "@/lib/workflow/graph"
 import {
   CatalogNode,
   PendingConnectionContext,
+  RunStateContext,
   PORT_COLOR,
   type EditorNode,
 } from "./workflow-node"
 import { NodePickerDialog } from "./node-picker-dialog"
 import { NodeConfigDrawer } from "./node-config-drawer"
 import { useGraphHistory } from "./use-graph-history"
+import { RunControls } from "./run-controls"
+import {
+  isRunActive,
+  useRunEvents,
+  type RunObservation,
+  type StepState,
+} from "./use-run-events"
+
+/// 页面服务端带出的最新一次运行(用于刷新后恢复观测)
+export type InitialRun = {
+  id: string
+  status: string
+  progress: number
+  error: string | null
+  steps: { nodeId: string; status: string; output: unknown; error: string | null }[]
+}
 
 const nodeTypes = { catalog: CatalogNode }
 
@@ -118,9 +135,11 @@ function SaveIndicator({ state }: { state: SaveState }) {
 function Editor({
   projectId,
   initialGraph,
+  initialRun,
 }: {
   projectId: string
   initialGraph: WorkflowGraph
+  initialRun?: InitialRun | null
 }) {
   const initial = useMemo(() => toFlow(initialGraph), [initialGraph])
   const [nodes, setNodes, onNodesChange] = useNodesState(initial.nodes)
@@ -136,6 +155,87 @@ function Editor({
   const selectedNode = useMemo(
     () => (nodes as EditorNode[]).find((n) => n.id === selectedId) ?? null,
     [nodes, selectedId],
+  )
+
+  /* ---------- 运行观测与动作 ---------- */
+  const [runId, setRunId] = useState<string | null>(initialRun?.id ?? null)
+  const [runBusy, setRunBusy] = useState(false)
+  const [runActionError, setRunActionError] = useState<string | null>(null)
+
+  const initialObservation = useMemo<RunObservation | undefined>(() => {
+    if (!initialRun) return undefined
+    const steps: Record<string, StepState> = {}
+    for (const step of initialRun.steps) {
+      steps[step.nodeId] = {
+        status: step.status,
+        output: step.output,
+        error: step.error,
+      }
+    }
+    return {
+      run: {
+        status: initialRun.status,
+        progress: initialRun.progress,
+        error: initialRun.error,
+      },
+      steps,
+    }
+    // 仅用于挂载时初始化
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const { run, steps } = useRunEvents(runId, initialObservation)
+  const running = isRunActive(run?.status)
+  /// 供回调读取最新运行状态(不把 running 加进一堆 deps)
+  const runRef = useRef<string | undefined>(run?.status)
+  useEffect(() => {
+    runRef.current = run?.status
+  }, [run?.status])
+
+  const startRun = useCallback(
+    async (topic: string) => {
+      setRunBusy(true)
+      setRunActionError(null)
+      try {
+        const response = await fetch(`/api/projects/${projectId}/workflow/run`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ topic }),
+        })
+        const payload = (await response.json()) as { runId?: string; error?: string }
+        if (!response.ok || !payload.runId) {
+          setRunActionError(payload.error ?? "运行启动失败")
+          return
+        }
+        setSelectedId(null)
+        setRunId(payload.runId)
+      } catch {
+        setRunActionError("网络异常,请重试")
+      } finally {
+        setRunBusy(false)
+      }
+    },
+    [projectId],
+  )
+
+  const runAction = useCallback(
+    async (action: "cancel" | "resume") => {
+      if (!runId) return
+      setRunBusy(true)
+      setRunActionError(null)
+      try {
+        const response = await fetch(`/api/runs/${runId}/${action}`, { method: "POST" })
+        if (!response.ok) {
+          const payload = (await response.json()) as { error?: string }
+          setRunActionError(payload.error ?? "操作失败")
+        }
+      } catch {
+        setRunActionError("网络异常,请重试")
+      } finally {
+        setRunBusy(false)
+      }
+    },
+    [runId],
   )
 
   /* ---------- 撤销 / 重做 ---------- */
@@ -276,6 +376,7 @@ function Editor({
 
   const addNode = useCallback(
     (type: string) => {
+      if (isRunActive(runRef.current)) return
       snapshot()
       const rect = containerRef.current?.getBoundingClientRect()
       const center = rect
@@ -301,6 +402,7 @@ function Editor({
 
   const onConfigChange = useCallback(
     (nodeId: string, name: string, value: unknown) => {
+      if (isRunActive(runRef.current)) return
       // 同一字段连续输入合并为一步历史(每次击键不单独占一步)
       snapshotCoalesced(`config:${nodeId}:${name}`, 1000)
       setNodes((nds) =>
@@ -322,6 +424,7 @@ function Editor({
 
   const deleteNode = useCallback(
     (nodeId: string) => {
+      if (isRunActive(runRef.current)) return
       snapshot()
       setNodes((nds) => nds.filter((n) => n.id !== nodeId))
       setEdges((eds) => eds.filter((e) => e.source !== nodeId && e.target !== nodeId))
@@ -357,50 +460,69 @@ function Editor({
   return (
     <div ref={containerRef} className="absolute inset-0">
       <PendingConnectionContext.Provider value={pendingType}>
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          onNodesChange={handleNodesChange}
-          onEdgesChange={handleEdgesChange}
-          onConnect={onConnect}
-          onConnectStart={onConnectStart}
-          onConnectEnd={onConnectEnd}
-          onNodeDragStart={() => snapshot()}
-          isValidConnection={isValidConnection}
-          onNodeClick={(_e, node) => setSelectedId(node.id)}
-          onPaneClick={() => setSelectedId(null)}
-          connectionRadius={42}
-          connectionLineStyle={{
-            stroke: pendingType ? PORT_COLOR[pendingType] : "var(--color-vermilion)",
-            strokeWidth: 2,
-            strokeDasharray: "6 4",
-          }}
-          deleteKeyCode={["Backspace", "Delete"]}
-          fitView
-          proOptions={{ hideAttribution: true }}
-          className="bg-background"
-        >
-          <Background variant={BackgroundVariant.Dots} gap={22} size={1.5} color="var(--border)" />
-          <Controls showInteractive={false} className="rounded-lg border border-border bg-card shadow-sm" />
-          <MiniMap
-            className="rounded-lg border border-border"
-            maskColor="color-mix(in oklch, var(--background) 70%, transparent)"
-            nodeColor="var(--accent)"
-          />
-          <Panel position="top-left">
-            <button
-              onClick={() => setPickerOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2 text-sm font-medium text-paper shadow-sm transition-opacity hover:opacity-90"
-            >
-              <Plus className="h-4 w-4" />
-              添加节点
-            </button>
-          </Panel>
-          <Panel position="top-right">
-            <SaveIndicator state={saveState} />
-          </Panel>
-        </ReactFlow>
+        <RunStateContext.Provider value={steps}>
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            onNodesChange={handleNodesChange}
+            onEdgesChange={handleEdgesChange}
+            onConnect={onConnect}
+            onConnectStart={onConnectStart}
+            onConnectEnd={onConnectEnd}
+            onNodeDragStart={() => snapshot()}
+            isValidConnection={isValidConnection}
+            onNodeClick={(_e, node) => setSelectedId(node.id)}
+            onPaneClick={() => setSelectedId(null)}
+            connectionRadius={42}
+            connectionLineStyle={{
+              stroke: pendingType ? PORT_COLOR[pendingType] : "var(--color-vermilion)",
+              strokeWidth: 2,
+              strokeDasharray: "6 4",
+            }}
+            nodesDraggable={!running}
+            nodesConnectable={!running}
+            deleteKeyCode={running ? null : ["Backspace", "Delete"]}
+            fitView
+            proOptions={{ hideAttribution: true }}
+            className="bg-background"
+          >
+            <Background variant={BackgroundVariant.Dots} gap={22} size={1.5} color="var(--border)" />
+            <Controls showInteractive={false} className="rounded-lg border border-border bg-card shadow-sm" />
+            <MiniMap
+              className="rounded-lg border border-border"
+              maskColor="color-mix(in oklch, var(--background) 70%, transparent)"
+              nodeColor="var(--accent)"
+            />
+            <Panel position="top-left">
+              <div className="flex items-center gap-2">
+                <RunControls
+                  run={run}
+                  busy={runBusy}
+                  onRun={startRun}
+                  onCancel={() => runAction("cancel")}
+                  onResume={() => runAction("resume")}
+                />
+                <button
+                  onClick={() => setPickerOpen(true)}
+                  disabled={running}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2 text-sm font-medium text-paper shadow-sm transition-opacity hover:opacity-90 disabled:opacity-40"
+                >
+                  <Plus className="h-4 w-4" />
+                  添加节点
+                </button>
+                {runActionError && (
+                  <span className="rounded-full border border-vermilion/30 bg-vermilion/10 px-3 py-1.5 text-xs text-vermilion">
+                    {runActionError}
+                  </span>
+                )}
+              </div>
+            </Panel>
+            <Panel position="top-right">
+              <SaveIndicator state={saveState} />
+            </Panel>
+          </ReactFlow>
+        </RunStateContext.Provider>
       </PendingConnectionContext.Provider>
 
       <NodePickerDialog
@@ -410,6 +532,7 @@ function Editor({
       />
       <NodeConfigDrawer
         node={selectedNode}
+        step={selectedId ? steps[selectedId] ?? null : null}
         onClose={() => setSelectedId(null)}
         onConfigChange={onConfigChange}
         onDelete={deleteNode}
@@ -421,6 +544,7 @@ function Editor({
 export function WorkflowEditor(props: {
   projectId: string
   initialGraph: WorkflowGraph
+  initialRun?: InitialRun | null
 }) {
   return (
     <ReactFlowProvider>
