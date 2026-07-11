@@ -1,0 +1,95 @@
+// 工作流图的 JSON 结构与语义校验。
+// 画布（手动拖拽）与 Agent（对话搭建）写的是同一张图；两边都必须通过这里的校验。
+// 端口类型校验在应用层对着节点目录注册表做，不靠数据库外键。
+// 详见 docs/specs/2026-06-29-content-engine-design.md §2.3。
+
+import { z } from "zod"
+import {
+  canConnect,
+  getNodeType,
+  resolvePortType,
+  type NodeTypeDef,
+} from "./node-catalog"
+
+export const graphNodeSchema = z.object({
+  id: z.string().min(1),
+  type: z.string().min(1),
+  config: z.record(z.string(), z.unknown()).optional(),
+  position: z.object({ x: z.number(), y: z.number() }).optional(),
+})
+
+export const graphEdgeSchema = z.object({
+  id: z.string().min(1),
+  source: z.string().min(1),
+  sourcePort: z.string().min(1),
+  target: z.string().min(1),
+  targetPort: z.string().min(1),
+})
+
+export const workflowGraphSchema = z.object({
+  nodes: z.array(graphNodeSchema),
+  edges: z.array(graphEdgeSchema),
+})
+
+export type GraphNode = z.infer<typeof graphNodeSchema>
+export type GraphEdge = z.infer<typeof graphEdgeSchema>
+export type WorkflowGraph = z.infer<typeof workflowGraphSchema>
+
+export type GraphValidationResult =
+  | { ok: true }
+  | { ok: false; errors: string[] }
+
+/// 节点规则：节点类型必须存在于节点目录
+function checkNode(node: GraphNode): string | null {
+  return getNodeType(node.type)
+    ? null
+    : `节点 ${node.id} 使用了未知节点类型 "${node.type}"`
+}
+
+/// 在已声明的端口列表中找到边引用的端口
+function findPort(ports: NodeTypeDef["inputs"], name: string) {
+  return ports.find((port) => port.name === name)
+}
+
+/// 边规则：两端节点存在 → 两端端口已声明 → 端口类型匹配。
+/// 返回第一条违规信息；两端节点类型未知时返回 null（已由节点规则报过）。
+function checkEdge(
+  edge: GraphEdge,
+  nodeById: Map<string, GraphNode>,
+): string | null {
+  const sourceNode = nodeById.get(edge.source)
+  if (!sourceNode) return `连线 ${edge.id} 的源节点 "${edge.source}" 不存在`
+  const targetNode = nodeById.get(edge.target)
+  if (!targetNode) return `连线 ${edge.id} 的目标节点 "${edge.target}" 不存在`
+
+  const sourceDef = getNodeType(sourceNode.type)
+  const targetDef = getNodeType(targetNode.type)
+  if (!sourceDef || !targetDef) return null
+
+  const outPort = findPort(sourceDef.outputs, edge.sourcePort)
+  if (!outPort) {
+    return `连线 ${edge.id} 的源端口 "${edge.sourcePort}" 在节点 ${edge.source} 上不存在`
+  }
+  const inPort = findPort(targetDef.inputs, edge.targetPort)
+  if (!inPort) {
+    return `连线 ${edge.id} 的目标端口 "${edge.targetPort}" 在节点 ${edge.target} 上不存在`
+  }
+
+  const outType = resolvePortType(outPort, sourceNode.config)
+  const inType = resolvePortType(inPort, targetNode.config)
+  return canConnect(outType, inType)
+    ? null
+    : `连线 ${edge.id} 类型不匹配：${outType} → ${inType}`
+}
+
+/// 语义校验：逐节点、逐边应用上述规则，汇总全部违规而非遇错即停
+export function validateGraph(graph: WorkflowGraph): GraphValidationResult {
+  const nodeById = new Map(graph.nodes.map((node) => [node.id, node]))
+
+  const errors = [
+    ...graph.nodes.map(checkNode),
+    ...graph.edges.map((edge) => checkEdge(edge, nodeById)),
+  ].filter((error): error is string => error !== null)
+
+  return errors.length === 0 ? { ok: true } : { ok: false, errors }
+}
