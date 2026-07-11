@@ -12,7 +12,8 @@
 
 - ✅ 所有**页面、布局、交互、流程**都已经搭出来,能点、能看、能走通整条产品动线。
 - ✅ 登录/注册、服务端会话、个人资料、密码安全、邮件 OTP、Redis 限流和 OSS 头像已接入真实后端。
-- ⚠️ 项目、市场、计费和工作流内容仍主要读取 `lib/*-data.ts` 的 mock；真实 AI 与工作流引擎尚未接入。
+- ✅ **项目数据已真实化**:workspace 列表/新建、项目概览(身份+统计)走 PostgreSQL;内容引擎 5 张表已落库。
+- ⚠️ 项目子页面(chat/workflow/knowledge/assets 等)、市场、计费仍读取 `lib/*-data.ts` 的 mock;真实 AI 与工作流引擎尚未接入。
 
 ---
 
@@ -174,15 +175,12 @@ projects/[id] —— 单个项目工作区(共享项目导航)
 > 与 product.md「后续要构建的模块」对应。
 
 ### P0 · 基础设施(从 mock 走向真实)
-- [ ] 将项目、市场和计费数据迁移到现有 PostgreSQL/API 基座
+- [x] 项目数据迁移到 PostgreSQL(workspace 列表/新建/概览);市场和计费仍为 mock
 - [x] 真实鉴权与会话，打通登录、注册、个人资料和密码安全
 - [ ] 前端数据层:请求/缓存/状态管理(替换直接 import mock)
-- [ ] **核心数据 schema 落库**(见上「产品核心模型」),一次性把以下契约定清楚:
-  - `Inspiration`(灵感卡):集号(可空)、顺序、主题/角度、角色、`hookIn/hookOut`、来源、消费状态
-  - `NodeType`(节点目录):类别、输入/输出端口类型、配置规格 —— **Agent 与引擎共享的类型契约**
-  - `WorkflowDefinition` + `WorkflowNode` + `WorkflowEdge`:一张端口类型校验的图
-  - `WorkflowRun`(执行):绑定灵感卡 + 硬输入参数,记录进度/中间产物
-  - `Asset`(产物):脚本/图/音/视频,挂在 Run 下
+- [x] **核心数据 schema 落库**(见上「产品核心模型」及 docs/specs/2026-06-29-content-engine-design.md):
+  - `Inspiration`(灵感卡)、`WorkflowDefinition`(graph JSON)、`WorkflowRun`(快照+参数)、`RunStep`(逐节点状态)、`Asset`(资产库)五表已迁移
+  - 节点目录 + 端口类型:`lib/workflow/node-catalog.ts`(代码注册表);图校验:`lib/workflow/graph.ts`
 
 ### P1 · 策划层(Agent 范式)
 - [ ] 策划 Agent 真实接入(对话 → 产出灵感卡 → 落库),由「上下文包」驱动(知识库/Skills/节点目录/配置/记忆)
