@@ -63,12 +63,12 @@ export function AgentConfigDialog({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 16 }}
             transition={{ type: "spring", stiffness: 260, damping: 26 }}
-            className="relative flex h-[80vh] max-h-[680px] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
+            className="relative flex h-[80vh] max-h-[680px] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
           >
             {/* header */}
             <div className="flex items-center justify-between border-b border-border px-6 py-4">
               <div>
-                <h2 className="font-heading text-lg font-medium text-ink">Agent 配置</h2>
+                <h2 className="font-heading text-lg font-semibold tracking-tight text-ink">Agent 配置</h2>
                 <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
                   <Lock className="h-3 w-3" />
                   此配置为你独享,不影响同一内容线的其他成员

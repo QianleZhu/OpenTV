@@ -49,8 +49,8 @@ export default function TeamPage({ params }: { params: Promise<{ id: string }> }
       {/* header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs uppercase tracking-[0.25em] text-vermilion">团队协作</p>
-          <h1 className="mt-2 font-heading text-3xl font-medium text-ink">{project.name} · 团队</h1>
+          <p className="text-xs uppercase tracking-[0.25em] text-muted-foreground">团队协作</p>
+          <h1 className="mt-2 font-heading text-3xl font-semibold tracking-tight text-ink">{project.name} · 团队</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             多人共同运营这条内容线。资料、工具、素材团队共享,每个人的 Agent 独立产出、互不干扰。
           </p>
@@ -66,10 +66,10 @@ export default function TeamPage({ params }: { params: Promise<{ id: string }> }
 
       {/* shared vs private boundary */}
       <div className="mt-8 grid gap-4 md:grid-cols-2">
-        <div className="rounded-2xl border border-border bg-card p-5">
+        <div className="rounded-xl border border-border bg-card p-5 shadow-sm">
           <div className="flex items-center gap-2 text-ink">
-            <Users className="h-4 w-4 text-vermilion" />
-            <h2 className="font-heading text-base font-medium">团队共享</h2>
+            <Users className="h-4 w-4" />
+            <h2 className="font-heading text-base font-semibold tracking-tight">团队共享</h2>
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
             所有成员都能看到与使用,改动对全队生效。
@@ -81,10 +81,10 @@ export default function TeamPage({ params }: { params: Promise<{ id: string }> }
           </div>
         </div>
 
-        <div className="rounded-2xl border border-border bg-card p-5">
+        <div className="rounded-xl border border-border bg-card p-5 shadow-sm">
           <div className="flex items-center gap-2 text-ink">
-            <Lock className="h-4 w-4 text-vermilion" />
-            <h2 className="font-heading text-base font-medium">成员独享</h2>
+            <Lock className="h-4 w-4" />
+            <h2 className="font-heading text-base font-semibold tracking-tight">成员独享</h2>
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
             只属于该成员,别人看不到、改不了,确保每个人的产出可区分。
@@ -100,7 +100,7 @@ export default function TeamPage({ params }: { params: Promise<{ id: string }> }
       {/* members */}
       <div className="mt-10">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="font-heading text-lg font-medium text-ink">成员 · {MEMBERS.length}</h2>
+          <h2 className="font-heading text-lg font-semibold tracking-tight text-ink">成员 · {MEMBERS.length}</h2>
           <span className="text-xs text-muted-foreground">每位成员的 Agent 独立运行</span>
         </div>
         <div className="space-y-3">
@@ -109,7 +109,7 @@ export default function TeamPage({ params }: { params: Promise<{ id: string }> }
             return (
               <div
                 key={m.id}
-                className="flex flex-wrap items-center gap-4 rounded-2xl border border-border bg-card p-4"
+                className="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-card p-4 shadow-sm"
               >
                 {/* avatar + name */}
                 <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -155,7 +155,7 @@ export default function TeamPage({ params }: { params: Promise<{ id: string }> }
 
                 {/* role */}
                 <div className="flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5">
-                  <RoleIcon className={`h-3.5 w-3.5 ${m.role === "owner" ? "text-vermilion" : "text-muted-foreground"}`} />
+                  <RoleIcon className={`h-3.5 w-3.5 ${m.role === "owner" ? "text-ink" : "text-muted-foreground"}`} />
                   <span className="text-xs text-ink">{ROLE_LABEL[m.role]}</span>
                 </div>
               </div>
@@ -184,7 +184,7 @@ function SharedRow({
     <div className="flex items-center gap-3 rounded-xl border border-border bg-background/60 px-3 py-2.5">
       <span
         className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-          privateScope ? "bg-vermilion/10 text-vermilion" : "bg-accent text-ink"
+          privateScope ? "bg-muted text-muted-foreground" : "bg-accent text-ink"
         }`}
       >
         <Icon className="h-4 w-4" />
@@ -205,9 +205,9 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-ink/40 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl">
+      <div className="relative w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-2xl">
         <div className="flex items-center justify-between">
-          <h3 className="font-heading text-lg font-medium text-ink">邀请成员</h3>
+          <h3 className="font-heading text-lg font-semibold tracking-tight text-ink">邀请成员</h3>
           <button onClick={onClose} className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-ink" aria-label="关闭">
             <X className="h-5 w-5" />
           </button>

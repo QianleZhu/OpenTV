@@ -47,12 +47,12 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
         {/* header */}
         <div className="flex items-center justify-between border-b border-border px-4 py-4 sm:px-6">
           <div>
-            <h1 className="font-heading text-lg font-medium text-ink">Agent 对话 · {project.name}</h1>
+            <h1 className="font-heading text-lg font-semibold tracking-tight text-ink">Agent 对话 · {project.name}</h1>
             <p className="hidden text-xs text-muted-foreground sm:block">和策划 Agent 聊出下一集,选中即可送进工作流</p>
           </div>
           <button
             onClick={() => setShowConfig(true)}
-            className="inline-flex items-center gap-2 rounded-full border border-border px-3.5 py-1.5 text-sm text-muted-foreground transition-colors hover:border-vermilion/40 hover:text-vermilion"
+            className="inline-flex items-center gap-2 rounded-full border border-border px-3.5 py-1.5 text-sm text-muted-foreground transition-colors hover:border-foreground/20 hover:text-ink"
           >
             <SlidersHorizontal className="h-4 w-4" />
             Agent 配置
@@ -67,7 +67,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
             ))}
             {thinking && (
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Brain className="h-4 w-4 animate-pulse text-vermilion" />
+                <Brain className="h-4 w-4 animate-pulse text-muted-foreground" />
                 Agent 正在思考下一集…
               </div>
             )}
@@ -76,7 +76,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
 
         {/* composer */}
         <div className="border-t border-border px-4 py-4 sm:px-6">
-          <div className="mx-auto flex max-w-2xl items-end gap-2 rounded-2xl border border-border bg-card p-2.5 focus-within:border-vermilion/50">
+          <div className="mx-auto flex max-w-2xl items-end gap-2 rounded-xl border border-border bg-card p-2.5 shadow-sm focus-within:border-foreground/40">
             <textarea
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -120,7 +120,7 @@ function MessageBubble({ message, projectId }: { message: ChatMessage; projectId
 
   return (
     <div className="flex gap-3">
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-vermilion/10 text-vermilion">
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-foreground">
         <Sparkles className="h-4 w-4" />
       </span>
       <div className="min-w-0 flex-1">
@@ -132,7 +132,7 @@ function MessageBubble({ message, projectId }: { message: ChatMessage; projectId
             <ul className="space-y-1">
               {message.thinking.map((t, i) => (
                 <li key={i} className="flex gap-2 text-xs leading-relaxed text-foreground/70">
-                  <span className="text-vermilion">·</span>
+                  <span className="text-muted-foreground">·</span>
                   {t}
                 </li>
               ))}
@@ -146,9 +146,9 @@ function MessageBubble({ message, projectId }: { message: ChatMessage; projectId
             {message.inspirations.map((ins) => (
               <div
                 key={ins.ep}
-                className="group flex items-center gap-3 rounded-xl border border-border bg-card p-3 transition-colors hover:border-vermilion/40"
+                className="group flex items-center gap-3 rounded-xl border border-border bg-card p-3 shadow-sm transition-all hover:border-foreground/20 hover:shadow-md"
               >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent font-heading text-sm font-medium text-ink">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent font-heading text-sm font-semibold tracking-tight text-ink">
                   {ins.ep}
                 </span>
                 <div className="min-w-0 flex-1">

@@ -28,7 +28,7 @@ export default function BillingPage() {
     <div className="mx-auto max-w-6xl">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="font-heading text-3xl font-medium tracking-tight text-ink">积分与账单</h2>
+          <h2 className="font-heading text-3xl font-semibold tracking-tight text-ink">积分与账单</h2>
           <p className="mt-1 text-sm text-muted-foreground">调用 AI 会消耗积分。这里看用量、充值与明细。</p>
         </div>
         <button
@@ -110,12 +110,12 @@ function SummaryCard({
   accent?: boolean
 }) {
   return (
-    <div className={`rounded-2xl border p-5 ${accent ? "border-vermilion/30 bg-vermilion/5" : "border-border bg-card"}`}>
+    <div className={`rounded-xl border p-5 shadow-sm ${accent ? "border-vermilion/30 bg-vermilion/5" : "border-border bg-card"}`}>
       <div className="flex items-center gap-2 text-muted-foreground">
         <span className={accent ? "text-vermilion" : ""}>{icon}</span>
         <span className="text-sm">{label}</span>
       </div>
-      <p className="mt-3 font-heading text-3xl font-medium text-ink tabular-nums">{value}</p>
+      <p className="mt-3 font-heading text-3xl font-semibold tracking-tight text-ink tabular-nums">{value}</p>
       <p className="mt-1 text-xs text-muted-foreground">{sub}</p>
     </div>
   )
@@ -123,9 +123,9 @@ function SummaryCard({
 
 function OverviewPanel() {
   return (
-    <div className="rounded-2xl border border-border bg-card p-6">
+    <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
       <div className="mb-4 flex items-center justify-between">
-        <h3 className="font-heading text-lg font-medium text-ink">每日消耗趋势</h3>
+        <h3 className="font-heading text-lg font-semibold tracking-tight text-ink">每日消耗趋势</h3>
         <span className="text-sm text-muted-foreground">{USAGE_BY_MODEL.length} 个模型</span>
       </div>
       <UsageChart />
@@ -147,9 +147,9 @@ function OverviewPanel() {
 function ModelPanel() {
   const max = USAGE_BY_MODEL[0]?.credits ?? 1
   return (
-    <div className="rounded-2xl border border-border bg-card p-6">
+    <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
       <div className="mb-5 flex items-center justify-between">
-        <h3 className="font-heading text-lg font-medium text-ink">按模型消耗</h3>
+        <h3 className="font-heading text-lg font-semibold tracking-tight text-ink">按模型消耗</h3>
         <span className="text-sm text-muted-foreground">合计 {TOTAL_USED.toLocaleString()} 积分</span>
       </div>
       <div className="space-y-3">
@@ -182,14 +182,14 @@ function ModelPanel() {
 }
 
 const txnMeta: Record<TxnType, { icon: React.ReactNode; className: string }> = {
-  recharge: { icon: <ArrowUpRight className="h-4 w-4" />, className: "bg-[oklch(0.62_0.13_150)]/12 text-[oklch(0.5_0.13_150)]" },
-  grant: { icon: <Gift className="h-4 w-4" />, className: "bg-vermilion/12 text-vermilion" },
+  recharge: { icon: <ArrowUpRight className="h-4 w-4" />, className: "bg-sage/12 text-sage" },
+  grant: { icon: <Gift className="h-4 w-4" />, className: "bg-sage/12 text-sage" },
   consume: { icon: <ArrowDownRight className="h-4 w-4" />, className: "bg-muted text-muted-foreground" },
 }
 
 function LogsPanel() {
   return (
-    <div className="overflow-hidden rounded-2xl border border-border bg-card">
+    <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
       {TRANSACTIONS.map((t) => {
         const meta = txnMeta[t.type]
         const positive = t.credits > 0
@@ -203,7 +203,7 @@ function LogsPanel() {
               <p className="truncate text-xs text-muted-foreground">{t.detail}</p>
             </div>
             <div className="text-right">
-              <p className={`text-sm font-medium tabular-nums ${positive ? "text-[oklch(0.5_0.13_150)]" : "text-ink"}`}>
+              <p className={`text-sm font-medium tabular-nums ${positive ? "text-sage" : "text-ink"}`}>
                 {positive ? "+" : ""}
                 {t.credits.toLocaleString()}
               </p>

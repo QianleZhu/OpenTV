@@ -58,7 +58,7 @@ function NodeCard({
   return (
     <button
       onClick={onPick}
-      className="group flex flex-col gap-2 rounded-xl border border-border bg-background p-4 text-left transition-all hover:border-foreground/30 hover:shadow-[0_2px_12px_-4px_rgb(0_0_0/0.12)]"
+      className="group flex flex-col gap-2 rounded-xl border border-border bg-background p-4 text-left transition-all hover:border-foreground/20 hover:shadow-md"
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm font-medium text-ink">{node.label}</span>
@@ -112,7 +112,7 @@ export function NodePickerDialog({
           onClick={onClose}
         >
           <motion.div
-            className="flex max-h-[75%] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-xl"
+            className="flex max-h-[75%] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl"
             initial={{ y: 16, opacity: 0, scale: 0.98 }}
             animate={{ y: 0, opacity: 1, scale: 1 }}
             exit={{ y: 16, opacity: 0, scale: 0.98 }}

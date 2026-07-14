@@ -36,7 +36,7 @@ export function RechargeDialog({ open, onClose }: { open: boolean; onClose: () =
             <div className="flex items-center justify-between border-b border-border px-6 py-4">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-vermilion" />
-                <h2 className="font-heading text-lg font-medium text-ink">充值积分</h2>
+                <h2 className="font-heading text-lg font-semibold tracking-tight text-ink">充值积分</h2>
               </div>
               <button onClick={onClose} aria-label="关闭" className="text-muted-foreground hover:text-ink">
                 <X className="h-5 w-5" />
@@ -50,7 +50,7 @@ export function RechargeDialog({ open, onClose }: { open: boolean; onClose: () =
                     key={p.credits}
                     onClick={() => setSelected(i)}
                     className={`relative rounded-xl border p-4 text-left transition-colors ${
-                      selected === i ? "border-vermilion bg-vermilion/5" : "border-border bg-background hover:border-vermilion/40"
+                      selected === i ? "border-vermilion bg-vermilion/5" : "border-border bg-background hover:border-foreground/20"
                     }`}
                   >
                     {p.popular && (
@@ -58,7 +58,7 @@ export function RechargeDialog({ open, onClose }: { open: boolean; onClose: () =
                         最划算
                       </span>
                     )}
-                    <p className="font-heading text-xl font-medium text-ink tabular-nums">
+                    <p className="font-heading text-xl font-semibold tracking-tight text-ink tabular-nums">
                       {p.credits.toLocaleString()}
                     </p>
                     <p className="text-xs text-muted-foreground">积分{p.bonus ? ` · 赠 ${p.bonus.toLocaleString()}` : ""}</p>
@@ -90,7 +90,7 @@ export function RechargeDialog({ open, onClose }: { open: boolean; onClose: () =
             <div className="flex items-center justify-between border-t border-border px-6 py-4">
               <div>
                 <p className="text-xs text-muted-foreground">应付</p>
-                <p className="font-heading text-2xl font-medium text-ink">¥{pkg.price}</p>
+                <p className="font-heading text-2xl font-semibold tracking-tight text-ink">¥{pkg.price}</p>
               </div>
               <button
                 onClick={onClose}

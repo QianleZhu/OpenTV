@@ -105,7 +105,7 @@ function SchemaFieldList({
             <button
               onClick={() => remove(i)}
               aria-label="删除字段"
-              className="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-vermilion"
+              className="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-destructive"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>

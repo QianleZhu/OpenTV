@@ -22,11 +22,11 @@ export function AppTopbar() {
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center gap-4 border-b border-border bg-background/85 px-5 backdrop-blur-md sm:px-8">
       {/* mobile brand */}
-      <Link href="/workspace" className="font-heading text-lg font-medium text-ink lg:hidden">
+      <Link href="/workspace" className="font-heading text-lg font-semibold tracking-tight text-ink lg:hidden">
         Inspira
       </Link>
 
-      <h1 className="hidden font-heading text-lg font-medium text-ink lg:block">{title}</h1>
+      <h1 className="hidden font-heading text-lg font-semibold tracking-tight text-ink lg:block">{title}</h1>
 
       {/* search */}
       <div className="ml-auto hidden items-center gap-2 rounded-lg border border-border bg-card px-3.5 py-2 text-sm text-muted-foreground shadow-sm transition-colors focus-within:border-foreground/20 sm:flex">

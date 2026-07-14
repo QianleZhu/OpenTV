@@ -179,7 +179,7 @@ export function ContentView({
       {topLevelFields.map((f) => (
         <section key={f.key} className="flex flex-col gap-3">
           <header className="flex flex-col gap-1">
-            <h2 className="font-heading text-lg font-medium tracking-tight text-ink">{f.key}</h2>
+            <h2 className="font-heading text-lg font-semibold tracking-tight text-ink">{f.key}</h2>
             {f.description && (
               <p className="text-sm leading-relaxed text-muted-foreground">{f.description}</p>
             )}

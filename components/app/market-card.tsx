@@ -20,7 +20,7 @@ export function MarketCard({ item }: { item: MarketItem }) {
   return (
     <Link
       href={`/market/${item.id}`}
-      className="group flex flex-col overflow-hidden rounded-2xl border border-border bg-card transition-all hover:border-vermilion/40 hover:shadow-sm"
+      className="group flex flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm transition-all hover:border-foreground/20 hover:shadow-md"
     >
       {item.cover ? (
         <div className="relative aspect-[16/10] overflow-hidden">
@@ -47,7 +47,7 @@ export function MarketCard({ item }: { item: MarketItem }) {
       )}
 
       <div className="flex flex-1 flex-col p-4">
-        <h3 className="font-heading text-base font-medium text-ink">{item.title}</h3>
+        <h3 className="font-heading text-base font-semibold tracking-tight text-ink">{item.title}</h3>
         <p className="mt-1.5 line-clamp-2 flex-1 text-sm leading-relaxed text-muted-foreground">{item.summary}</p>
 
         {item.forkedFrom && (

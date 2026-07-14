@@ -34,7 +34,7 @@ export function PublishButton({ projectName }: { projectName: string }) {
     <>
       <button
         onClick={() => setOpen(true)}
-        className="inline-flex shrink-0 items-center gap-2 rounded-full border border-border bg-card px-4 py-2.5 text-sm font-medium text-ink transition-colors hover:border-vermilion/40"
+        className="inline-flex shrink-0 items-center gap-2 rounded-full border border-border bg-card px-4 py-2.5 text-sm font-medium text-ink transition-colors hover:border-foreground/20"
       >
         <Upload className="h-4 w-4" />
         发布到市场
@@ -54,10 +54,10 @@ export function PublishButton({ projectName }: { projectName: string }) {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 12 }}
               transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-              className="relative z-10 w-full max-w-lg overflow-hidden rounded-2xl border border-border bg-card shadow-xl"
+              className="relative z-10 w-full max-w-lg overflow-hidden rounded-xl border border-border bg-card shadow-xl"
             >
               <div className="flex items-center justify-between border-b border-border px-5 py-4">
-                <h3 className="inline-flex items-center gap-2 font-heading text-lg font-medium text-ink">
+                <h3 className="inline-flex items-center gap-2 font-heading text-lg font-semibold tracking-tight text-ink">
                   <Upload className="h-4 w-4 text-vermilion" />
                   发布到市场
                 </h3>
@@ -68,10 +68,10 @@ export function PublishButton({ projectName }: { projectName: string }) {
 
               {state === "done" ? (
                 <div className="flex flex-col items-center px-5 py-10 text-center">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-vermilion/10">
-                    <Check className="h-6 w-6 text-vermilion" />
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-sage/10">
+                    <Check className="h-6 w-6 text-sage" />
                   </div>
-                  <p className="mt-4 font-heading text-lg text-ink">已发布到市场</p>
+                  <p className="mt-4 font-heading text-lg font-semibold tracking-tight text-ink">已发布到市场</p>
                   <p className="mt-1 text-sm text-muted-foreground">
                     其他用户可以浏览、收藏并 fork。fork 时会标注来源是你。
                   </p>

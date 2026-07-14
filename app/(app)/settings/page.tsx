@@ -7,7 +7,7 @@ export default function SettingsPage() {
   return (
     <div className="mx-auto max-w-3xl">
       <div className="mb-8">
-        <h2 className="font-heading text-3xl font-medium tracking-tight text-ink">设置</h2>
+        <h2 className="font-heading text-3xl font-semibold tracking-tight text-ink">设置</h2>
         <p className="mt-1 text-sm text-muted-foreground">偏好、通知与账户管理。</p>
       </div>
 
@@ -31,10 +31,10 @@ export default function SettingsPage() {
       </Section>
 
       {/* danger zone */}
-      <section className="mb-5 rounded-2xl border border-destructive/30 bg-destructive/5 p-6">
+      <section className="mb-5 rounded-xl border border-destructive/30 bg-destructive/5 p-6 shadow-sm">
         <div className="mb-4 flex items-center gap-2">
           <AlertTriangle className="h-4 w-4 text-destructive" />
-          <h3 className="font-heading text-lg font-medium text-ink">危险操作</h3>
+          <h3 className="font-heading text-lg font-semibold tracking-tight text-ink">危险操作</h3>
         </div>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -52,8 +52,8 @@ export default function SettingsPage() {
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="mb-5 rounded-2xl border border-border bg-card p-6">
-      <h3 className="mb-4 font-heading text-lg font-medium text-ink">{title}</h3>
+    <section className="mb-5 rounded-xl border border-border bg-card p-6 shadow-sm">
+      <h3 className="mb-4 font-heading text-lg font-semibold tracking-tight text-ink">{title}</h3>
       <div>{children}</div>
     </section>
   )
@@ -95,7 +95,7 @@ function SelectRow({ label, options }: { label: string; options: string[] }) {
   return (
     <div className="flex items-center justify-between border-b border-border py-3.5 last:border-0">
       <span className="text-sm text-ink">{label}</span>
-      <select className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-ink outline-none transition-colors focus:border-vermilion">
+      <select className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-ink outline-none transition-colors focus:border-foreground/40">
         {options.map((o) => (
           <option key={o}>{o}</option>
         ))}

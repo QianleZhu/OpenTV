@@ -179,7 +179,7 @@ export function PasswordBlock({ email }: { email: string }) {
         description={loadFailed ? "暂时无法读取安全状态" : "正在检查账户安全状态"}
         action={
           loadFailed ? (
-            <button className="text-sm text-vermilion" onClick={loadSecurityState}>
+            <button className="text-sm text-destructive" onClick={loadSecurityState}>
               重试
             </button>
           ) : null
@@ -197,7 +197,7 @@ export function PasswordBlock({ email }: { email: string }) {
           <button
             onClick={startEditing}
             disabled={busy}
-            className="rounded-full border border-border px-4 py-1.5 text-sm text-ink transition-colors hover:border-vermilion/40 disabled:opacity-60"
+            className="rounded-full border border-border px-4 py-1.5 text-sm text-ink transition-colors hover:border-foreground/20 disabled:opacity-60"
           >
             {busy ? "处理中…" : hasPassword ? "修改密码" : "设置密码"}
           </button>

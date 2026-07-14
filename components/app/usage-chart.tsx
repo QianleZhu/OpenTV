@@ -36,7 +36,7 @@ function CustomTooltip({
     .slice(0, 8)
   return (
     <div className="min-w-52 rounded-xl border border-border bg-card p-3 shadow-lg">
-      <p className="border-b border-border pb-2 font-heading text-sm font-medium text-ink">
+      <p className="border-b border-border pb-2 font-heading text-sm font-semibold tracking-tight text-ink">
         2026-{label}
       </p>
       <div className="mt-2 space-y-1.5">

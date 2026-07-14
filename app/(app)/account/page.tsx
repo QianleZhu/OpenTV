@@ -99,7 +99,7 @@ export default function AccountPage() {
   return (
     <div className="mx-auto max-w-3xl">
       <div className="mb-8">
-        <h2 className="font-heading text-3xl font-medium tracking-tight text-ink">个人资料</h2>
+        <h2 className="font-heading text-3xl font-semibold tracking-tight text-ink">个人资料</h2>
         <p className="mt-1 text-sm text-muted-foreground">管理你的头像、昵称与账户安全。</p>
       </div>
 
@@ -158,7 +158,7 @@ export default function AccountPage() {
               value={bio}
               onChange={(e) => setBio(e.target.value)}
               rows={2}
-              className="w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-sm text-ink outline-none transition-colors focus:border-vermilion"
+              className="w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-sm text-ink outline-none transition-colors focus:border-foreground/40"
             />
           </label>
         </div>
@@ -186,7 +186,7 @@ export default function AccountPage() {
         <div className="pt-4">
           <button
             onClick={handleSignOut}
-            className="inline-flex items-center gap-2 rounded-full border border-border px-4 py-2 text-sm text-muted-foreground transition-colors hover:border-vermilion/40 hover:text-vermilion"
+            className="inline-flex items-center gap-2 rounded-full border border-border px-4 py-2 text-sm text-muted-foreground transition-colors hover:border-foreground/20 hover:text-ink"
           >
             <LogOut className="h-4 w-4" />
             退出登录
@@ -239,9 +239,9 @@ function Section({
   children: React.ReactNode
 }) {
   return (
-    <section className="mb-5 rounded-2xl border border-border bg-card p-6">
+    <section className="mb-5 rounded-xl border border-border bg-card p-6 shadow-sm">
       <div className="mb-5">
-        <h3 className="font-heading text-lg font-medium text-ink">{title}</h3>
+        <h3 className="font-heading text-lg font-semibold tracking-tight text-ink">{title}</h3>
         <p className="mt-0.5 text-sm text-muted-foreground">{desc}</p>
       </div>
       {children}
@@ -264,7 +264,7 @@ function Field({
       <input
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-ink outline-none transition-colors focus:border-vermilion"
+        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-ink outline-none transition-colors focus:border-foreground/40"
       />
     </label>
   )
@@ -287,12 +287,12 @@ function Row({
       <div className="flex items-center gap-3">
         <span className="text-sm text-ink">{value}</span>
         {badge && (
-          <span className="rounded-full border border-vermilion/40 bg-vermilion/10 px-2.5 py-0.5 text-xs text-vermilion">
+          <span className="rounded-full border border-sage/40 bg-sage/10 px-2.5 py-0.5 text-xs text-sage">
             {badge}
           </span>
         )}
         {action && (
-          <button className="text-sm text-muted-foreground transition-colors hover:text-vermilion">
+          <button className="text-sm text-muted-foreground transition-colors hover:text-ink">
             {action}
           </button>
         )}

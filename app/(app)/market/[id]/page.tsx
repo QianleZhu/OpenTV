@@ -89,7 +89,7 @@ export default function MarketDetailPage({ params }: { params: Promise<{ id: str
       {/* header */}
       <div className="mt-5 flex flex-col gap-6 lg:flex-row">
         {item.cover && (
-          <div className="relative aspect-[16/10] w-full overflow-hidden rounded-2xl border border-border lg:w-72 lg:shrink-0">
+          <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-border lg:w-72 lg:shrink-0">
             <Image src={item.cover || "/placeholder.svg"} alt={item.title} fill className="object-cover" />
           </div>
         )}
@@ -98,7 +98,7 @@ export default function MarketDetailPage({ params }: { params: Promise<{ id: str
             <KindIcon className="h-3.5 w-3.5" />
             {KIND_META[item.kind].label}
           </span>
-          <h1 className="mt-3 font-heading text-3xl font-medium tracking-tight text-ink text-balance">
+          <h1 className="mt-3 font-heading text-3xl font-semibold tracking-tight text-ink text-balance">
             {item.title}
           </h1>
 
@@ -163,12 +163,12 @@ export default function MarketDetailPage({ params }: { params: Promise<{ id: str
       <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           {/* includes */}
-          <section className="rounded-2xl border border-border bg-card p-5">
-            <h2 className="font-heading text-lg font-medium text-ink">{includes.label}</h2>
+          <section className="rounded-xl border border-border bg-card p-5 shadow-sm">
+            <h2 className="font-heading text-lg font-semibold tracking-tight text-ink">{includes.label}</h2>
             <ul className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
               {includes.items.map((it) => (
                 <li key={it} className="inline-flex items-center gap-2 text-sm text-foreground/80">
-                  <Check className="h-4 w-4 shrink-0 text-vermilion" />
+                  <Check className="h-4 w-4 shrink-0 text-sage" />
                   {it}
                 </li>
               ))}
@@ -179,8 +179,8 @@ export default function MarketDetailPage({ params }: { params: Promise<{ id: str
           </section>
 
           {/* tags */}
-          <section className="rounded-2xl border border-border bg-card p-5">
-            <h2 className="font-heading text-base font-medium text-ink">标签</h2>
+          <section className="rounded-xl border border-border bg-card p-5 shadow-sm">
+            <h2 className="font-heading text-base font-semibold tracking-tight text-ink">标签</h2>
             <div className="mt-3 flex flex-wrap gap-2">
               {item.tags.map((t) => (
                 <span key={t} className="rounded-full bg-accent px-3 py-1 text-sm text-foreground/70">
@@ -192,9 +192,9 @@ export default function MarketDetailPage({ params }: { params: Promise<{ id: str
 
           {/* fork lineage downstream */}
           {children.length > 0 && (
-            <section className="rounded-2xl border border-border bg-card p-5">
-              <h2 className="inline-flex items-center gap-2 font-heading text-base font-medium text-ink">
-                <GitBranch className="h-4 w-4 text-vermilion" />
+            <section className="rounded-xl border border-border bg-card p-5 shadow-sm">
+              <h2 className="inline-flex items-center gap-2 font-heading text-base font-semibold tracking-tight text-ink">
+                <GitBranch className="h-4 w-4" />
                 基于它的二次创作 ({children.length})
               </h2>
               <div className="mt-3 space-y-2">
@@ -202,7 +202,7 @@ export default function MarketDetailPage({ params }: { params: Promise<{ id: str
                   <Link
                     key={c.id}
                     href={`/market/${c.id}`}
-                    className="flex items-center justify-between rounded-lg border border-border px-3.5 py-2.5 transition-colors hover:border-vermilion/40"
+                    className="flex items-center justify-between rounded-lg border border-border px-3.5 py-2.5 transition-colors hover:border-foreground/20"
                   >
                     <div>
                       <p className="text-sm text-ink">{c.title}</p>
@@ -225,7 +225,7 @@ export default function MarketDetailPage({ params }: { params: Promise<{ id: str
 
         {/* sidebar stats */}
         <aside className="space-y-4">
-          <div className="rounded-2xl border border-border bg-card p-5">
+          <div className="rounded-xl border border-border bg-card p-5 shadow-sm">
             <h3 className="text-xs uppercase tracking-wider text-muted-foreground">社区数据</h3>
             <div className="mt-3 space-y-3">
               <Stat icon={Star} label="收藏" value={stars.toLocaleString()} />
@@ -234,7 +234,7 @@ export default function MarketDetailPage({ params }: { params: Promise<{ id: str
             </div>
           </div>
           {related.length > 0 && (
-            <div className="rounded-2xl border border-border bg-card p-5">
+            <div className="rounded-xl border border-border bg-card p-5 shadow-sm">
               <h3 className="text-xs uppercase tracking-wider text-muted-foreground">
                 同类{KIND_META[item.kind].label}
               </h3>
@@ -259,7 +259,7 @@ export default function MarketDetailPage({ params }: { params: Promise<{ id: str
 
       {related.length > 0 && (
         <div className="mt-10">
-          <h2 className="font-heading text-xl font-medium text-ink">你可能也想看</h2>
+          <h2 className="font-heading text-xl font-semibold tracking-tight text-ink">你可能也想看</h2>
           <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {related.map((r) => (
               <MarketCard key={r.id} item={r} />

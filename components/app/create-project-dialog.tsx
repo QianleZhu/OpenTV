@@ -75,7 +75,7 @@ export function CreateProjectDialog({
             <div className="flex items-center justify-between border-b border-border px-6 py-4">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-vermilion" />
-                <h2 className="font-heading text-lg font-medium text-ink">新建一个创作</h2>
+                <h2 className="font-heading text-lg font-semibold tracking-tight text-ink">新建一个创作</h2>
               </div>
               <button onClick={onClose} aria-label="关闭" className="text-muted-foreground hover:text-ink">
                 <X className="h-5 w-5" />
@@ -112,7 +112,7 @@ export function CreateProjectDialog({
                     <button
                       key={s}
                       onClick={() => setName(s)}
-                      className="rounded-full border border-border bg-background px-3 py-1.5 text-xs text-foreground/70 transition-colors hover:border-vermilion/40 hover:text-ink"
+                      className="rounded-full border border-border bg-background px-3 py-1.5 text-xs text-foreground/70 transition-colors hover:border-foreground/20 hover:text-ink"
                     >
                       {s}
                     </button>
@@ -121,7 +121,7 @@ export function CreateProjectDialog({
               </div>
 
               {error && (
-                <p className="mt-4 text-sm text-vermilion" role="alert">
+                <p className="mt-4 text-sm text-destructive" role="alert">
                   {error}
                 </p>
               )}

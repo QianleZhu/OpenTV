@@ -37,10 +37,10 @@ export function CloneDialog({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 12 }}
             transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-            className="relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-border bg-card shadow-xl"
+            className="relative z-10 w-full max-w-md overflow-hidden rounded-xl border border-border bg-card shadow-xl"
           >
             <div className="flex items-center justify-between border-b border-border px-5 py-4">
-              <h3 className="inline-flex items-center gap-2 font-heading text-lg font-medium text-ink">
+              <h3 className="inline-flex items-center gap-2 font-heading text-lg font-semibold tracking-tight text-ink">
                 <GitFork className="h-4 w-4 text-vermilion" />
                 Fork 这个{KIND_META[item.kind].label}
               </h3>
@@ -51,10 +51,10 @@ export function CloneDialog({
 
             {state === "done" ? (
               <div className="flex flex-col items-center px-5 py-10 text-center">
-                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-vermilion/10">
-                  <Check className="h-6 w-6 text-vermilion" />
+                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-sage/10">
+                  <Check className="h-6 w-6 text-sage" />
                 </div>
-                <p className="mt-4 font-heading text-lg text-ink">已 fork 到你的空间</p>
+                <p className="mt-4 font-heading text-lg font-semibold tracking-tight text-ink">已 fork 到你的空间</p>
                 <p className="mt-1 text-sm text-muted-foreground">
                   副本会标注来源 {item.author.handle},你可以自由修改。
                 </p>

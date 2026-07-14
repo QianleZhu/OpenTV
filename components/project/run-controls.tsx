@@ -56,7 +56,7 @@ export function RunControls({
           <button
             onClick={onCancel}
             disabled={busy}
-            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-vermilion disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-ink disabled:opacity-50"
           >
             <Square className="h-3 w-3" />
             取消
@@ -68,7 +68,7 @@ export function RunControls({
         <button
           onClick={onResume}
           disabled={busy}
-          className="inline-flex items-center gap-1.5 rounded-full border border-vermilion/40 bg-vermilion/10 px-3 py-1.5 text-xs text-vermilion transition-opacity hover:opacity-80 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-full border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-opacity hover:opacity-80 disabled:opacity-50"
           title={run.error ?? undefined}
         >
           <RotateCcw className="h-3 w-3" />

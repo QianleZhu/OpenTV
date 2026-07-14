@@ -69,7 +69,7 @@ export default async function ProjectOverview({
     <div className="mx-auto w-full max-w-5xl px-5 pb-24 pt-6 sm:px-8 lg:pb-12 lg:pt-10">
       {/* header */}
       <div className="flex flex-col gap-5 sm:flex-row sm:items-end">
-        <div className="relative aspect-[9/12] w-28 shrink-0 overflow-hidden rounded-2xl border border-border sm:w-32">
+        <div className="relative aspect-[9/12] w-28 shrink-0 overflow-hidden rounded-xl border border-border sm:w-32">
           <Image src={project.cover || "/placeholder.svg"} alt={project.name} fill className="object-cover" />
         </div>
         <div className="min-w-0 flex-1">
@@ -88,7 +88,7 @@ export default async function ProjectOverview({
               </span>
             ))}
           </div>
-          <h1 className="mt-3 font-heading text-3xl font-medium tracking-tight text-ink text-balance sm:text-4xl">
+          <h1 className="mt-3 font-heading text-3xl font-semibold tracking-tight text-ink text-balance sm:text-4xl">
             {project.name}
           </h1>
           <p className="mt-2 max-w-xl text-pretty text-foreground/70">
@@ -115,9 +115,9 @@ export default async function ProjectOverview({
           { label: "资产", value: assets.length, unit: "项" },
           { label: "最近更新", value: formatRelativeTime(project.updatedAt), unit: "" },
         ].map((s) => (
-          <div key={s.label} className="rounded-2xl border border-border bg-card p-4">
+          <div key={s.label} className="rounded-xl border border-border bg-card p-4 shadow-sm">
             <p className="text-xs text-muted-foreground">{s.label}</p>
-            <p className="mt-1.5 font-heading text-2xl font-medium text-ink">
+            <p className="mt-1.5 font-heading text-2xl font-semibold tracking-tight text-ink">
               {s.value}
               {s.unit && <span className="ml-1 text-sm text-muted-foreground">{s.unit}</span>}
             </p>
@@ -133,7 +133,7 @@ export default async function ProjectOverview({
             <Link
               key={e.href}
               href={e.href}
-              className="group flex items-center gap-4 rounded-2xl border border-border bg-card p-5 transition-colors hover:border-vermilion/40"
+              className="group flex items-center gap-4 rounded-xl border border-border bg-card p-5 shadow-sm transition-all hover:border-foreground/20 hover:shadow-md"
             >
               <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent text-ink">
                 <Icon className="h-5 w-5" />
@@ -151,13 +151,13 @@ export default async function ProjectOverview({
       {/* recent assets —— 真实资产,空态引导去创作 */}
       <div className="mt-10">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="font-heading text-lg font-medium text-ink">最近产出</h2>
+          <h2 className="font-heading text-lg font-semibold tracking-tight text-ink">最近产出</h2>
           <Link href={`${base}/assets`} className="text-sm text-vermilion hover:underline">
             查看资产库
           </Link>
         </div>
         {assets.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border bg-card/50 px-6 py-10 text-center">
+          <div className="rounded-xl border border-dashed border-border bg-card/50 px-6 py-10 text-center">
             <p className="text-sm text-muted-foreground">
               还没有产出——去「Agent 对话」聊出第一个灵感,或在「工作流」里跑一次制作。
             </p>

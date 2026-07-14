@@ -51,10 +51,10 @@ export default function MarketPage() {
       <div className="flex flex-col gap-5 border-b border-border pb-7 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs text-muted-foreground">
-            <Compass className="h-3.5 w-3.5 text-vermilion" />
+            <Compass className="h-3.5 w-3.5" />
             开源共享社区
           </span>
-          <h1 className="mt-4 font-heading text-3xl font-medium tracking-tight text-ink text-balance sm:text-4xl">
+          <h1 className="mt-4 font-heading text-3xl font-semibold tracking-tight text-ink text-balance sm:text-4xl">
             发现、fork、再创作
           </h1>
           <p className="mt-2 max-w-xl text-sm leading-relaxed text-foreground/70 text-pretty">
@@ -63,7 +63,7 @@ export default function MarketPage() {
         </div>
         <div className="flex gap-6 sm:flex-col sm:items-end sm:gap-1">
           <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
-            <Star className="h-4 w-4 text-vermilion" />
+            <Star className="h-4 w-4" />
             <span className="font-mono text-ink">{totalStars.toLocaleString()}</span> 收藏
           </div>
           <div className="flex items-center gap-1.5 text-sm text-muted-foreground">

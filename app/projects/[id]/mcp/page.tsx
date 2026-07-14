@@ -6,7 +6,7 @@ import { Plug, Plus, Wrench, Circle } from "lucide-react"
 import { MCP_SERVERS, type McpServer, type McpStatus } from "@/lib/project-data"
 
 const statusMeta: Record<McpStatus, { label: string; dot: string; text: string }> = {
-  connected: { label: "已连接", dot: "bg-vermilion", text: "text-vermilion" },
+  connected: { label: "已连接", dot: "bg-sage", text: "text-sage" },
   disconnected: { label: "未连接", dot: "bg-muted-foreground", text: "text-muted-foreground" },
   error: { label: "异常", dot: "bg-destructive", text: "text-destructive" },
 }
@@ -32,7 +32,7 @@ export default function McpPage({ params }: { params: Promise<{ id: string }> })
     <div className="mx-auto w-full max-w-4xl px-5 pb-24 pt-6 sm:px-8 lg:pt-10">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-heading text-2xl font-medium tracking-tight text-ink sm:text-3xl">MCP 工具</h1>
+          <h1 className="font-heading text-2xl font-semibold tracking-tight text-ink sm:text-3xl">MCP 工具</h1>
           <p className="mt-1.5 text-sm text-muted-foreground">
             给这条线接上外部能力:生图、配音、检索、合成、发布。连上后,Agent 和工作流节点都能调用。
           </p>
@@ -48,9 +48,9 @@ export default function McpPage({ params }: { params: Promise<{ id: string }> })
           { label: "已连接", value: connected },
           { label: "可用工具", value: totalTools },
         ].map((s) => (
-          <div key={s.label} className="rounded-xl border border-border bg-card p-4">
+          <div key={s.label} className="rounded-xl border border-border bg-card p-4 shadow-sm">
             <p className="text-xs text-muted-foreground">{s.label}</p>
-            <p className="mt-1 font-heading text-xl font-medium text-ink">{s.value}</p>
+            <p className="mt-1 font-heading text-xl font-semibold tracking-tight text-ink">{s.value}</p>
           </div>
         ))}
       </div>
@@ -63,7 +63,7 @@ export default function McpPage({ params }: { params: Promise<{ id: string }> })
             <motion.div
               key={s.id}
               layout
-              className="flex flex-col rounded-2xl border border-border bg-card p-5"
+              className="flex flex-col rounded-xl border border-border bg-card p-5 shadow-sm"
             >
               <div className="flex items-start gap-3">
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-ink">
