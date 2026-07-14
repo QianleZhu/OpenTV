@@ -179,6 +179,7 @@ describe("configFields", () => {
       "text",
       "textarea",
       "number",
+      "slider",
       "boolean",
       "select",
       "multiselect",

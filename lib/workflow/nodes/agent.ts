@@ -205,7 +205,7 @@ export const agentNode: WorkflowNodeDefinition = {
       step: 1,
     },
     // 默认 1 = 各模型通用安全值;部分新模型只接受 1
-    { name: "temperature", label: "温度", kind: "number", default: 1, min: 0, max: 2, step: 0.1 },
+    { name: "temperature", label: "温度", kind: "slider", default: 1, min: 0, max: 2, step: 0.1 },
   ],
 
   async execute(context) {

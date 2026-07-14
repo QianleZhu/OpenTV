@@ -140,6 +140,8 @@ export type ConfigField = {
     | "text"
     | "textarea"
     | "number"
+    /// 拉动条:连续/离散取值,复用下方 min/max/step;适合温度、比例这类范围值
+    | "slider"
     | "boolean"
     | "select"
     | "multiselect"
@@ -160,7 +162,7 @@ export type ConfigField = {
   dependsOn?: string
   /// dependsOn 字段值 → 该值下的可选项;约定每组第一项是切换时的默认值
   optionsByValue?: Record<string, ConfigFieldOption[]>
-  /// kind=number 的范围与步长
+  /// kind=number / slider 的范围与步长
   min?: number
   max?: number
   step?: number

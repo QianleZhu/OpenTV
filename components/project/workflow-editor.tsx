@@ -44,7 +44,8 @@ import {
   type EditorNode,
 } from "./workflow-node"
 import { NodePickerDialog } from "./node-picker-dialog"
-import { NodeConfigDrawer } from "./node-config-drawer"
+import { NodeResultPanel } from "./node-result-panel"
+import { NodeConfigDialog } from "./node-config-dialog"
 import { useGraphHistory } from "./use-graph-history"
 import { RunControls } from "./run-controls"
 import { RunHistory } from "./run-history"
@@ -160,7 +161,8 @@ function Editor({
   const [edges, setEdges, onEdgesChange] = useEdgesState(initial.edges)
   const [saveState, setSaveState] = useState<SaveState>("saved")
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null) // 单击→运行结果侧栏
+  const [configId, setConfigId] = useState<string | null>(null) // 双击→配置弹窗
   const [pendingType, setPendingType] = useState<PortType | null>(null)
   const { screenToFlowPosition } = useReactFlow()
   const containerRef = useRef<HTMLDivElement>(null)
@@ -170,14 +172,18 @@ function Editor({
     () => (nodes as EditorNode[]).find((n) => n.id === selectedId) ?? null,
     [nodes, selectedId],
   )
+  const configNode = useMemo(
+    () => (nodes as EditorNode[]).find((n) => n.id === configId) ?? null,
+    [nodes, configId],
+  )
 
-  // 选中节点的模板注入上下文(可注入变量 + 语法校验依据),随上游连线/schema 变化
+  // 配置弹窗节点的模板注入上下文(可注入变量 + 语法校验依据),随上游连线/schema 变化
   const templateCtx = useMemo(
     () =>
-      selectedId
-        ? resolveTemplateContext(selectedId, fromFlow(nodes as EditorNode[], edges))
+      configId
+        ? resolveTemplateContext(configId, fromFlow(nodes as EditorNode[], edges))
         : null,
-    [selectedId, nodes, edges],
+    [configId, nodes, edges],
   )
 
   /* ---------- 运行观测与动作 ---------- */
@@ -247,6 +253,7 @@ function Editor({
           return
         }
         setSelectedId(null)
+        setConfigId(null)
         setRunId(payload.runId)
       } catch {
         setRunActionError("网络异常,请重试")
@@ -471,7 +478,7 @@ function Editor({
           data: { nodeType: type, config: buildInitialConfig(type) },
         },
       ])
-      setSelectedId(id)
+      setConfigId(id) // 新建节点直接打开配置弹窗
     },
     [screenToFlowPosition, setNodes, snapshot],
   )
@@ -522,6 +529,7 @@ function Editor({
       setNodes((nds) => nds.filter((n) => n.id !== nodeId))
       setEdges((eds) => eds.filter((e) => e.source !== nodeId && e.target !== nodeId))
       setSelectedId(null)
+      setConfigId(null)
     },
     [setNodes, setEdges, snapshot],
   )
@@ -569,7 +577,11 @@ function Editor({
             onNodeDragStart={() => snapshot()}
             isValidConnection={isValidConnection}
             onNodeClick={(_e, node) => setSelectedId(node.id)}
-            onPaneClick={() => setSelectedId(null)}
+            onNodeDoubleClick={(_e, node) => setConfigId(node.id)}
+            onPaneClick={() => {
+              setSelectedId(null)
+              setConfigId(null)
+            }}
             connectionRadius={42}
             connectionLineStyle={{
               stroke: pendingType ? PORT_COLOR[pendingType] : "var(--color-vermilion)",
@@ -615,6 +627,7 @@ function Editor({
                   disabled={running}
                   onSelect={(id) => {
                     setSelectedId(null)
+                    setConfigId(null)
                     setRunId(id)
                   }}
                 />
@@ -645,16 +658,22 @@ function Editor({
         onClose={() => setPickerOpen(false)}
         onPick={addNode}
       />
-      <NodeConfigDrawer
+      {/* 单击节点 → 右侧「运行结果」侧栏(纯观测 + 微调重跑) */}
+      <NodeResultPanel
         node={selectedNode}
-        projectId={projectId}
         runId={runId}
         running={running}
         step={selectedId ? steps[selectedId] ?? null : null}
-        templateCtx={templateCtx}
         onClose={() => setSelectedId(null)}
-        onConfigChange={onConfigChange}
         onFineTune={fineTune}
+      />
+      {/* 双击节点 → 居中「配置」弹窗(编辑参数 + 删除) */}
+      <NodeConfigDialog
+        node={configNode}
+        projectId={projectId}
+        templateCtx={templateCtx}
+        onClose={() => setConfigId(null)}
+        onConfigChange={onConfigChange}
         onDelete={deleteNode}
       />
     </div>
