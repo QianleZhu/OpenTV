@@ -16,6 +16,7 @@ export default async function AssetsPage({
 
   return (
     <AssetGallery
+      projectId={id}
       assets={assets.map((a) => ({ ...a, createdAt: a.createdAt.toISOString() }))}
     />
   )

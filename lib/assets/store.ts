@@ -12,7 +12,9 @@ export type AssetItem = {
 export type AssetStoreDatabase = {
   asset: {
     findMany(args: unknown): Promise<AssetItem[]>
+    findFirst(args: unknown): Promise<{ id: string } | null>
     create(args: unknown): Promise<{ id: string }>
+    update(args: unknown): Promise<{ id: string }>
   }
 }
 
@@ -56,6 +58,24 @@ export function createPromotedAsset(
       promotedFromNodeId: input.nodeId,
       contentObjectId: input.contentObjectId,
     },
+    select: { id: true },
+  })
+}
+
+/// 软删除资产(先校验归属);不属于该项目返回 null。OSS 原始文件保留(软删可恢复)。
+export async function deleteAsset(
+  input: { projectId: string; id: string },
+  db: AssetStoreDatabase,
+  now: Date,
+): Promise<{ id: string } | null> {
+  const found = await db.asset.findFirst({
+    where: { id: input.id, projectId: input.projectId, deletedAt: null },
+    select: { id: true },
+  })
+  if (!found) return null
+  return db.asset.update({
+    where: { id: input.id },
+    data: { deletedAt: now },
     select: { id: true },
   })
 }
