@@ -43,8 +43,13 @@ export function useRunEvents(
     initial ?? { run: null, steps: {} },
   )
 
+  // 已结束的运行:服务端给的初始快照即最终态,切 tab 回来不必再开一次 SSE(省掉 events 请求)。
+  // 仅首次观测(epoch===0)时跳过;续跑/重跑会 bump epoch,届时需要重新订阅。
+  const initialTerminal = !!initial?.run && TERMINAL.has(initial.run.status)
+
   useEffect(() => {
     if (!runId) return
+    if (initialTerminal && epoch === 0) return
 
     const source = new EventSource(`/api/runs/${runId}/events`)
 
@@ -120,7 +125,7 @@ export function useRunEvents(
     }
 
     return () => source.close()
-  }, [runId, epoch])
+  }, [runId, epoch, initialTerminal])
 
   return observation
 }

@@ -168,6 +168,10 @@ function Editor({
   const containerRef = useRef<HTMLDivElement>(null)
   const lastSaved = useRef(JSON.stringify(fromFlow(initial.nodes, initial.edges)))
 
+  // 记住画布视口(平移/缩放),按工作流 + 容器尺寸存;重挂后在 onInit 里恢复。
+  // 只有容器尺寸与保存时一致才恢复,尺寸变了(如开/关 F12)就保持 fitView,避免画面错位。
+  const viewportKey = `inspira:vp:${workflowId}`
+
   const selectedNode = useMemo(
     () => (nodes as EditorNode[]).find((n) => n.id === selectedId) ?? null,
     [nodes, selectedId],
@@ -592,6 +596,31 @@ function Editor({
             nodesConnectable={!running}
             deleteKeyCode={running ? null : ["Backspace", "Delete"]}
             fitView
+            onInit={(instance) => {
+              try {
+                const raw = sessionStorage.getItem(viewportKey)
+                if (!raw) return
+                const s = JSON.parse(raw) as { x: number; y: number; zoom: number; w: number; h: number }
+                const el = containerRef.current
+                // 仅当容器尺寸与保存时一致才恢复视口;尺寸变了就保持 fitView,避免画面错位
+                if (el && Math.abs(el.clientWidth - s.w) < 2 && Math.abs(el.clientHeight - s.h) < 2) {
+                  instance.setViewport({ x: s.x, y: s.y, zoom: s.zoom })
+                }
+              } catch {
+                /* 忽略 */
+              }
+            }}
+            onMoveEnd={(_, vp) => {
+              const el = containerRef.current
+              try {
+                sessionStorage.setItem(
+                  viewportKey,
+                  JSON.stringify({ ...vp, w: el?.clientWidth ?? 0, h: el?.clientHeight ?? 0 }),
+                )
+              } catch {
+                /* sessionStorage 不可用则忽略 */
+              }
+            }}
             proOptions={{ hideAttribution: true }}
             className="bg-background"
           >

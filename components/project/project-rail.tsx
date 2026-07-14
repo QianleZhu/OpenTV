@@ -3,6 +3,7 @@
 import { useState } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
+import { useLastWorkflowId } from "./use-last-workflow"
 import { motion } from "motion/react"
 import {
   LayoutDashboard,
@@ -35,6 +36,10 @@ export function ProjectRail({ id, name }: { id: string; name: string }) {
   const base = `/projects/${id}`
   // 默认展开,可手动收起(会话内保持,刷新恢复默认)
   const [expanded, setExpanded] = useState(true)
+  // 记住的工作流(前端持久化):直接链到上次那个,免得进 /workflow 后再被 client 重定向、
+  // 二次拉后端 → 画布闪一下。useSyncExternalStore:SSR/首帧为空(与服务端一致,不报水合),
+  // 水合后切到 localStorage 的真实值。
+  const workflowW = useLastWorkflowId(id)
 
   function toggle() {
     setExpanded((prev) => !prev)
@@ -67,10 +72,11 @@ export function ProjectRail({ id, name }: { id: string; name: string }) {
 
       <nav className={`flex flex-1 flex-col gap-1.5 ${expanded ? "" : "items-center"}`}>
         {tabs.map((t) => {
-          const href = t.seg ? `${base}/${t.seg}` : base
-          const active = t.seg
-            ? pathname.startsWith(href)
-            : pathname === base
+          const segPath = t.seg ? `${base}/${t.seg}` : base
+          // 激活判定用不带 query 的段路径;工作流链接带上记住的 ?w,直达上次那个
+          const active = t.seg ? pathname.startsWith(segPath) : pathname === base
+          const href =
+            t.seg === "workflow" && workflowW ? `${segPath}?w=${workflowW}` : segPath
           const Icon = t.icon
           return (
             <Link
@@ -118,7 +124,7 @@ export function ProjectRail({ id, name }: { id: string; name: string }) {
         {expanded && <span className="flex-1" />}
         <Link
           href="/workspace"
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-vermilion/10 text-vermilion"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-ink text-paper"
           title="Inspira"
         >
           <Sparkles className="h-[18px] w-[18px]" />
