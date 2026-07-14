@@ -1,14 +1,25 @@
 "use client"
 
-// 内容库:项目内共享产物(小说/剧本/知识库…)的列表 + 建/改。
-// 结构用 schema 编辑器(与 Agent 输出共用),数据先用 JSON 文本(schema 驱动的表单与类型渲染器留待后续)。
+// 内容库:项目内共享产物(小说/剧本/知识库…)的 列表 → 查看(渲染器) → 编辑(schema 表单)。
+// 结构用 schema 编辑器,内容用 schema 驱动的数据表单;查看走类型渲染器(通用兜底)。
 
 import { useState } from "react"
-import { FileStack, Loader2, Plus, Trash2 } from "lucide-react"
+import { ArrowLeft, FileStack, Loader2, Pencil, Plus, Trash2 } from "lucide-react"
 import type { SchemaFieldRow } from "@/lib/workflow/node-catalog"
 import { SchemaFieldsEditor } from "./schema-fields-editor"
+import { SchemaDataForm } from "./schema-data-form"
+import { ContentView } from "./content-render"
 
 type ContentItem = { id: string; name: string; kind: string | null; updatedAt: string }
+
+type Full = {
+  id: string
+  name: string
+  kind: string | null
+  description: string | null
+  schema: SchemaFieldRow[]
+  data: unknown
+}
 
 type Draft = {
   id?: string
@@ -16,13 +27,16 @@ type Draft = {
   kind: string
   description: string
   schema: SchemaFieldRow[]
-  dataText: string
+  data: Record<string, unknown>
 }
 
 const inputCls =
   "w-full h-9 rounded-md border border-border bg-background px-3 text-sm text-ink outline-none transition-colors placeholder:text-muted-foreground/50 hover:border-foreground/25 focus:border-foreground/40"
 
-const emptyDraft = (): Draft => ({ name: "", kind: "", description: "", schema: [], dataText: "{}" })
+const emptyDraft = (): Draft => ({ name: "", kind: "", description: "", schema: [], data: {} })
+
+const asObject = (v: unknown): Record<string, unknown> =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
 
 export function ContentLibrary({
   projectId,
@@ -32,6 +46,7 @@ export function ContentLibrary({
   initialItems: ContentItem[]
 }) {
   const [items, setItems] = useState<ContentItem[]>(initialItems)
+  const [view, setView] = useState<Full | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -43,43 +58,40 @@ export function ContentLibrary({
     if (res.ok) setItems(((await res.json()) as { items: ContentItem[] }).items)
   }
 
-  async function openExisting(id: string) {
+  async function openView(id: string) {
     setError(null)
     const res = await fetch(`${base}/${id}`)
     if (!res.ok) return setError("加载失败")
-    const { item } = (await res.json()) as {
-      item: { id: string; name: string; kind: string | null; description: string | null; schema: SchemaFieldRow[]; data: unknown }
-    }
+    const { item } = (await res.json()) as { item: Full }
+    setDraft(null)
+    setView(item)
+  }
+
+  function startEdit(full: Full) {
+    setView(null)
     setDraft({
-      id: item.id,
-      name: item.name,
-      kind: item.kind ?? "",
-      description: item.description ?? "",
-      schema: item.schema,
-      dataText: JSON.stringify(item.data ?? {}, null, 2),
+      id: full.id,
+      name: full.name,
+      kind: full.kind ?? "",
+      description: full.description ?? "",
+      schema: full.schema,
+      data: asObject(full.data),
     })
   }
 
   async function save() {
     if (!draft) return
-    let data: unknown
-    try {
-      data = JSON.parse(draft.dataText || "{}")
-    } catch {
-      return setError("数据不是合法 JSON")
-    }
     if (!draft.name.trim()) return setError("请填写名称")
-
     setBusy(true)
     setError(null)
     try {
       const body = JSON.stringify({
         name: draft.name.trim(),
-        // 送 null 而非 undefined:清空后 PATCH 才会真正抹掉旧值(undefined 会被 partial 忽略)
+        // 送 null 而非 undefined,清空后才会真正抹掉旧值
         kind: draft.kind.trim() || null,
         description: draft.description.trim() || null,
         schema: draft.schema,
-        data,
+        data: draft.data,
       })
       const res = draft.id
         ? await fetch(`${base}/${draft.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body })
@@ -97,13 +109,13 @@ export function ContentLibrary({
     }
   }
 
-  async function remove() {
-    if (!draft?.id) return
+  async function remove(id: string) {
     setBusy(true)
     try {
-      const res = await fetch(`${base}/${draft.id}`, { method: "DELETE" })
+      const res = await fetch(`${base}/${id}`, { method: "DELETE" })
       if (res.ok) {
         await refresh()
+        setView(null)
         setDraft(null)
       }
     } finally {
@@ -111,29 +123,32 @@ export function ContentLibrary({
     }
   }
 
+  /* ---------------- 编辑 ---------------- */
   if (draft) {
     return (
       <div className="mx-auto max-w-2xl px-6 py-8">
-        <div className="mb-5 flex items-center justify-between">
-          <h2 className="font-heading text-lg font-medium text-ink">
-            {draft.id ? "编辑内容对象" : "新建内容对象"}
-          </h2>
-          <button onClick={() => setDraft(null)} className="text-sm text-muted-foreground hover:text-ink">
-            返回
-          </button>
-        </div>
+        <button
+          onClick={() => setDraft(null)}
+          className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-ink"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          返回
+        </button>
+        <h2 className="mb-5 font-heading text-lg font-medium text-ink">
+          {draft.id ? "编辑内容对象" : "新建内容对象"}
+        </h2>
 
         <div className="flex flex-col gap-4">
           <label className="block">
             <span className="mb-1.5 block text-[13px] font-medium text-ink">名称</span>
             <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              placeholder="如《赤壁夜火》" className={inputCls} />
+              placeholder="如《赤壁夜火》/ 饮料产品线" className={inputCls} />
           </label>
           <div className="flex gap-3">
             <label className="block flex-1">
               <span className="mb-1.5 block text-[13px] font-medium text-ink">类型 kind</span>
               <input value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}
-                placeholder="novel / screenplay / …(可空)" className={inputCls} />
+                placeholder="novel / product_line …(可空)" className={inputCls} />
             </label>
             <label className="block flex-1">
               <span className="mb-1.5 block text-[13px] font-medium text-ink">描述</span>
@@ -147,12 +162,16 @@ export function ContentLibrary({
             <SchemaFieldsEditor rows={draft.schema} onChange={(schema) => setDraft({ ...draft, schema })} />
           </div>
 
-          <label className="block">
-            <span className="mb-1.5 block text-[13px] font-medium text-ink">数据(JSON)</span>
-            <textarea value={draft.dataText} onChange={(e) => setDraft({ ...draft, dataText: e.target.value })}
-              rows={12}
-              className={`${inputCls} h-auto resize-y py-2 font-mono text-xs leading-relaxed`} />
-          </label>
+          <div>
+            <span className="mb-1.5 block text-[13px] font-medium text-ink">内容</span>
+            {draft.schema.some((f) => f.key.trim()) ? (
+              <SchemaDataForm schema={draft.schema} value={draft.data} onChange={(data) => setDraft({ ...draft, data })} />
+            ) : (
+              <p className="rounded-md border border-dashed border-border px-3 py-3 text-center text-xs text-muted-foreground">
+                先在上面定义字段结构,这里就能按结构录入内容
+              </p>
+            )}
+          </div>
 
           {error && <p className="text-xs text-vermilion">{error}</p>}
 
@@ -163,7 +182,7 @@ export function ContentLibrary({
               保存
             </button>
             {draft.id && (
-              <button onClick={remove} disabled={busy}
+              <button onClick={() => remove(draft.id!)} disabled={busy}
                 className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-sm text-muted-foreground transition-colors hover:text-vermilion">
                 <Trash2 className="h-3.5 w-3.5" />
                 删除
@@ -175,6 +194,41 @@ export function ContentLibrary({
     )
   }
 
+  /* ---------------- 查看 ---------------- */
+  if (view) {
+    return (
+      <div className="mx-auto max-w-3xl px-6 py-8">
+        <button
+          onClick={() => setView(null)}
+          className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-ink"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          返回内容库
+        </button>
+        <div className="mb-5 flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="flex items-center gap-2 font-heading text-lg font-medium text-ink">
+              {view.name}
+              {view.kind && (
+                <span className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  {view.kind}
+                </span>
+              )}
+            </h2>
+            {view.description && <p className="mt-1 text-sm text-muted-foreground">{view.description}</p>}
+          </div>
+          <button onClick={() => startEdit(view)}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-2 text-sm text-ink transition-colors hover:border-foreground/25">
+            <Pencil className="h-3.5 w-3.5" />
+            编辑
+          </button>
+        </div>
+        <ContentView kind={view.kind} schema={view.schema} data={view.data} />
+      </div>
+    )
+  }
+
+  /* ---------------- 列表 ---------------- */
   return (
     <div className="mx-auto max-w-3xl px-6 py-8">
       <div className="mb-5 flex items-center justify-between">
@@ -201,7 +255,7 @@ export function ContentLibrary({
       ) : (
         <div className="grid gap-2 sm:grid-cols-2">
           {items.map((item) => (
-            <button key={item.id} onClick={() => openExisting(item.id)}
+            <button key={item.id} onClick={() => openView(item.id)}
               className="flex flex-col items-start gap-1 rounded-xl border border-border bg-card px-4 py-3 text-left transition-colors hover:border-foreground/25">
               <span className="flex w-full items-center justify-between gap-2">
                 <span className="truncate font-medium text-ink">{item.name}</span>
