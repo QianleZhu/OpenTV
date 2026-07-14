@@ -203,6 +203,14 @@ function Editor({
 
   const { run, steps } = useRunEvents(runId, initialObservation)
   const running = isRunActive(run?.status)
+  // 图里有「逐项迭代」的 content_input 时,运行弹层显示「第几项」输入(跑系列)
+  const iteratesContent = useMemo(
+    () =>
+      (nodes as EditorNode[]).some(
+        (n) => n.data.nodeType === "content_input" && n.data.config?.iterate === true,
+      ),
+    [nodes],
+  )
   /// 供回调读取最新运行状态(不把 running 加进一堆 deps)
   const runRef = useRef<string | undefined>(run?.status)
   useEffect(() => {
@@ -210,7 +218,7 @@ function Editor({
   }, [run?.status])
 
   const startRun = useCallback(
-    async (topic: string) => {
+    async (topic: string, itemIndex?: number) => {
       setRunBusy(true)
       setRunActionError(null)
       try {
@@ -219,7 +227,9 @@ function Editor({
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ topic }),
+            body: JSON.stringify(
+              itemIndex !== undefined ? { topic, itemIndex } : { topic },
+            ),
           },
         )
         const payload = (await response.json()) as { runId?: string; error?: string }
@@ -546,6 +556,7 @@ function Editor({
                 <RunControls
                   run={run}
                   busy={runBusy}
+                  iteratesContent={iteratesContent}
                   onRun={startRun}
                   onCancel={() => runAction("cancel")}
                   onResume={() => runAction("resume")}

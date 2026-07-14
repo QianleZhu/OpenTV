@@ -10,19 +10,29 @@ import { isRunActive, type RunState } from "./use-run-events"
 export function RunControls({
   run,
   busy,
+  iteratesContent = false,
   onRun,
   onCancel,
   onResume,
 }: {
   run: RunState | null
   busy: boolean
-  onRun: (topic: string) => void
+  /// 图里有「逐项迭代」的 content_input 时,弹层多一个「第几项」输入,用来跑系列
+  iteratesContent?: boolean
+  onRun: (topic: string, itemIndex?: number) => void
   onCancel: () => void
   onResume: () => void
 }) {
   const [open, setOpen] = useState(false)
   const [topic, setTopic] = useState("")
+  const [itemIndex, setItemIndex] = useState("0")
   const active = isRunActive(run?.status)
+
+  const submit = () => {
+    const index = iteratesContent ? Math.max(0, Number(itemIndex) || 0) : undefined
+    onRun(topic.trim(), index)
+    setOpen(false)
+  }
 
   return (
     <div className="relative flex items-center gap-2">
@@ -86,22 +96,38 @@ export function RunControls({
           >
             <label className="block">
               <span className="mb-2 block text-xs tracking-[0.1em] text-muted-foreground">
-                这一集讲什么?
+                主题 / 输入(可选)
               </span>
               <input
                 autoFocus
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && topic.trim()) {
-                    onRun(topic.trim())
-                    setOpen(false)
-                  }
+                  if (e.key === "Enter") submit()
                 }}
                 placeholder="例如:曹操在赤壁的那一夜"
                 className="w-full border-b border-border bg-transparent pb-2 text-sm text-ink outline-none transition-colors placeholder:text-muted-foreground/50 focus:border-vermilion"
               />
             </label>
+
+            {iteratesContent && (
+              <label className="mt-4 block">
+                <span className="mb-2 block text-xs tracking-[0.1em] text-muted-foreground">
+                  内容项序号(第几项,从 0 起)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  value={itemIndex}
+                  onChange={(e) => setItemIndex(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") submit()
+                  }}
+                  className="w-full border-b border-border bg-transparent pb-2 text-sm tabular-nums text-ink outline-none transition-colors focus:border-vermilion"
+                />
+              </label>
+            )}
+
             <div className="mt-4 flex justify-end gap-2">
               <button
                 onClick={() => setOpen(false)}
@@ -110,11 +136,8 @@ export function RunControls({
                 取消
               </button>
               <button
-                onClick={() => {
-                  onRun(topic.trim())
-                  setOpen(false)
-                }}
-                disabled={!topic.trim() || busy}
+                onClick={submit}
+                disabled={busy}
                 className="rounded-full bg-ink px-4 py-1.5 text-xs font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
               >
                 开始运行
