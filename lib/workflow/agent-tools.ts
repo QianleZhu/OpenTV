@@ -1,9 +1,11 @@
-// Agent 节点可挂载的工具注册表(Vercel AI SDK tool 规范 + zod 入参)。
-// 新工具:在 AGENT_TOOLS 加一个 tool(),AGENT_TOOL_OPTIONS 自动出现在节点配置的挂载列表里。
-// 知识库检索工具在知识库真实化后加入;MCP 工具经 AI SDK 的 MCP 客户端接入(后续)。
+// Agent 节点可挂载的工具「实现」注册表(Vercel AI SDK tool 规范 + zod 入参)。
+// 引入了 ai/zod,较重——只应被 execute 惰性引入,不进客户端包。
+// 挂载列表的「选项数据」在 agent-tool-options.ts(轻量、可静态引用);新增工具两边对齐 value。
 
 import { tool, type Tool, type ToolSet } from "ai"
 import { z } from "zod"
+
+export { AGENT_TOOL_OPTIONS } from "./agent-tool-options"
 
 const MAX_TOOL_RESULT_CHARS = 4000
 
@@ -49,12 +51,6 @@ export const AGENT_TOOLS: Record<string, Tool> = {
     },
   }),
 }
-
-/// 节点配置 multiselect 的选项(注册表的投影)
-export const AGENT_TOOL_OPTIONS = [
-  { value: "http_request", label: "HTTP 请求" },
-  { value: "current_time", label: "当前时间" },
-]
 
 /// 按配置里勾选的名字挑出工具集;未知名字(如注册表后来删了的)静默忽略
 export function pickAgentTools(names: unknown): ToolSet {

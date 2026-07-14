@@ -7,7 +7,7 @@
 
 import { getEvolinkClient, isEvolinkConfigured } from "@/lib/ai/evolink"
 import type { AiGateway } from "@/lib/ai/gateway"
-import type { ExecutionContext, NodeActivity } from "../node-spec"
+import { resolvePortType, type ExecutionContext, type NodeActivity } from "../node-spec"
 import { emitRunEvent } from "./events"
 import { getWorkflowNode } from "../nodes/registry"
 import {
@@ -17,6 +17,9 @@ import {
 } from "./persist-artifacts"
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/// 需要把临时 URL 转存到 OSS 的端口类型(供应商返回的都是临时地址)
+const MEDIA_PORT_TYPES = new Set(["image", "video", "audio"])
 
 function resolveAi(): AiGateway | null {
   return isEvolinkConfigured() ? getEvolinkClient() : null
@@ -63,7 +66,15 @@ export async function executeNode(
   let outputs = await node.execute({ ...context, ai, agentModel, emitActivity })
 
   if (meta && isOssConfigured()) {
-    outputs = await persistOutputArtifacts(outputs, meta, artifactDeps)
+    // 只对媒体端口做转存;结构化/文本端口(可能含普通 url 字段)不碰
+    const mediaPorts = new Set(
+      node.outputs
+        .filter((port) => MEDIA_PORT_TYPES.has(resolvePortType(port, context.config)))
+        .map((port) => port.name),
+    )
+    if (mediaPorts.size > 0) {
+      outputs = await persistOutputArtifacts(outputs, meta, artifactDeps, mediaPorts)
+    }
   }
   return outputs
 }

@@ -59,10 +59,14 @@ export async function persistOutputArtifacts(
   outputs: Record<string, unknown>,
   meta: ArtifactMeta,
   deps: ArtifactDeps,
+  /// 只转存媒体端口(image/video/audio);结构化/文本端口即使恰好有 url 字段也不碰,
+  /// 避免把 Interface/Agent 输出里的普通链接当媒体误抓、误传、改坏结构。
+  mediaPorts: ReadonlySet<string>,
 ): Promise<Record<string, unknown>> {
   const persisted: Record<string, unknown> = { ...outputs }
 
   for (const [port, value] of Object.entries(outputs)) {
+    if (!mediaPorts.has(port)) continue
     if (!value || typeof value !== "object") continue
     const url = (value as { url?: unknown }).url
     if (typeof url !== "string" || !isRemoteTemporaryUrl(url)) continue

@@ -1,7 +1,9 @@
-import { generateText, jsonSchema, Output, stepCountIs, type JSONSchema7 } from "ai"
+import type { JSONSchema7 } from "ai"
 import { modelOptions, resolveModelId } from "@/lib/ai/model-registry"
 import type { NodeActivity, SchemaFieldRow, WorkflowNodeDefinition } from "../node-spec"
-import { AGENT_TOOL_OPTIONS, pickAgentTools } from "../agent-tools"
+// 只静态引入「声明用」的轻量数据(工具选项);ai SDK 与工具实现在 execute 里惰性引入,
+// 避免客户端(经 node-catalog)把整个 AI SDK 打进包里。
+import { AGENT_TOOL_OPTIONS } from "../agent-tool-options"
 
 /// generateText 每步回调里我们真正用到的字段(结构化子集,不耦合 SDK 泛型)
 type AgentStepInfo = {
@@ -207,19 +209,18 @@ export const agentNode: WorkflowNodeDefinition = {
   ],
 
   async execute(context) {
+    // 输出端口由 jsonOutput 决定(与 showWhen 一致):开 → 结构化 output;关 → 纯文本 text。
+    // execute 必须与端口一致,否则下游会连到一个运行时不产出的端口(收到 undefined)。
     const jsonOutput = context.config.jsonOutput === true
     const schemaRows = schemaRowsOf(context.config).filter((row) => row.key.trim())
 
-    // 输出二选一:开 JSON 且定义了字段 → 走结构化 output;否则走纯文本 text。
-    // 只产出生效的那一个端口,与画布上显示的端口一致(不同时输出)。
-    const structured = jsonOutput && schemaRows.length > 0
-
     if (!context.agentModel) {
-      // 演示:形状与真实路径一致——结构化回显 schema 键,文本回显占位文案
-      if (structured) {
-        const stub = Object.fromEntries(
-          schemaRows.map((row) => [row.key.trim(), `(演示)${row.description}`]),
-        )
+      // 演示:形状与真实路径一致——结构化给对象,文本给占位文案
+      if (jsonOutput) {
+        const stub =
+          schemaRows.length > 0
+            ? Object.fromEntries(schemaRows.map((row) => [row.key.trim(), `(演示)${row.description}`]))
+            : { note: "(演示)Agent 未接入真实模型" }
         return { output: stub }
       }
       return { text: "(演示)Agent 未接入真实模型,这里是占位文本。" }
@@ -229,6 +230,10 @@ export const agentNode: WorkflowNodeDefinition = {
     if (typeof prompt !== "string" || prompt.trim().length === 0) {
       throw new Error("Agent 节点未配置提示词")
     }
+
+    // ai SDK 与工具实现惰性引入:让静态引到本节点声明的客户端不必打包整个 SDK
+    const { generateText, jsonSchema, Output, stepCountIs } = await import("ai")
+    const { pickAgentTools } = await import("../agent-tools")
 
     // 规范 ID → 当前供应商的真实模型 ID
     const modelId = resolveModelId("chat", context.config.model)
@@ -270,12 +275,13 @@ export const agentNode: WorkflowNodeDefinition = {
         : {}),
     }
 
-    // 结构化输出:用 json_schema 在框架层强制模型产出符合字段定义的对象
-    if (structured) {
-      const result = await generateText({
-        ...common,
-        output: Output.object({ schema: jsonSchema(buildAgentOutputSchema(schemaRows)) }),
-      })
+    // 结构化输出:定义了字段 → json_schema 强制结构;未定义 → 自由 JSON(仍产出 output 端口)
+    if (jsonOutput) {
+      const output =
+        schemaRows.length > 0
+          ? Output.object({ schema: jsonSchema(buildAgentOutputSchema(schemaRows)) })
+          : Output.json()
+      const result = await generateText({ ...common, output })
       return { output: result.output as Record<string, unknown> }
     }
 

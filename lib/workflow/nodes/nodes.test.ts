@@ -405,10 +405,12 @@ describe("agent (real, AI SDK loop)", () => {
     expect(String(args.prompt)).toContain('"a": 1') // 无模板 → 整体 JSON 转储
   })
 
-  it("treats JSON output with an empty schema as plain text", async () => {
+  it("emits free-form structured output when jsonOutput is on but no schema is defined", async () => {
+    // 端口显示的是 output(结构化),execute 必须也产出 output——即使没定义字段(自由 JSON)
     generateTextMock.mockResolvedValueOnce({
-      text: "还没定义字段",
-    } as Awaited<ReturnType<typeof generateText>>)
+      output: { anything: "自由结构" },
+      text: "{...}",
+    } as unknown as Awaited<ReturnType<typeof generateText>>)
 
     const out = await node("agent").execute(
       ctx({
@@ -416,9 +418,9 @@ describe("agent (real, AI SDK loop)", () => {
         agentModel: fakeAgentModel,
       }),
     )
-    expect(out.text).toBe("还没定义字段")
-    expect(out.output).toBeUndefined()
-    expect(generateTextMock.mock.calls.at(-1)![0].output).toBeUndefined()
+    expect(out.output).toEqual({ anything: "自由结构" })
+    expect(out.text).toBeUndefined() // 与端口一致:开 JSON 只产出 output
+    expect(generateTextMock.mock.calls.at(-1)![0].output).toBeDefined() // 挂了 Output 规范
   })
 
   it("reports each loop step as an activity when an emitter is provided", async () => {
