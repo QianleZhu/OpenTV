@@ -36,7 +36,7 @@ export default async function WorkflowPage({
       progress: true,
       error: true,
       steps: {
-        select: { nodeId: true, status: true, output: true, error: true },
+        select: { nodeId: true, status: true, input: true, output: true, error: true },
       },
     },
   })

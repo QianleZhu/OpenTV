@@ -109,6 +109,28 @@ function checkFanIn(edges: GraphEdge[]): string[] {
   return errors
 }
 
+/// 某节点的全部传递下游节点 id(不含自身):沿出边 BFS。
+/// 人工微调重跑用——当前节点输出变了,所有下游都得重跑。
+export function descendantNodeIds(graph: WorkflowGraph, nodeId: string): Set<string> {
+  const outgoing = new Map<string, string[]>()
+  for (const edge of graph.edges) {
+    const list = outgoing.get(edge.source) ?? []
+    list.push(edge.target)
+    outgoing.set(edge.source, list)
+  }
+  const result = new Set<string>()
+  const queue = [nodeId]
+  while (queue.length > 0) {
+    const current = queue.shift()!
+    for (const next of outgoing.get(current) ?? []) {
+      if (next === nodeId || result.has(next)) continue // 防环重复
+      result.add(next)
+      queue.push(next)
+    }
+  }
+  return result
+}
+
 /// 语义校验：逐节点、逐边应用上述规则，汇总全部违规而非遇错即停
 export function validateGraph(graph: WorkflowGraph): GraphValidationResult {
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]))

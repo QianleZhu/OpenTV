@@ -1,0 +1,122 @@
+"use client"
+
+// 素材库画廊:展示项目里人工保存(promoted)或上传的资产,按类型筛选。
+// 图片走 ImageZoom 缩略图、视频/音频内联播放器,其余给下载链接。
+
+import { useState } from "react"
+import { AudioLines, Download, FileBox, Film, ImageIcon } from "lucide-react"
+import { ImageZoom } from "./image-zoom"
+
+type Asset = {
+  id: string
+  kind: string
+  url: string | null
+  source: string
+  createdAt: string
+}
+
+const KIND_LABEL: Record<string, string> = {
+  image: "图片",
+  video: "视频",
+  audio: "音频",
+  file: "文件",
+}
+const KIND_ICON: Record<string, React.ComponentType<{ className?: string }>> = {
+  image: ImageIcon,
+  video: Film,
+  audio: AudioLines,
+}
+
+function AssetCard({ asset }: { asset: Asset }) {
+  const url = asset.url ?? undefined
+  return (
+    <div className="overflow-hidden rounded-xl border border-border bg-card">
+      <div className="flex aspect-square items-center justify-center bg-background">
+        {asset.kind === "image" && url ? (
+          <ImageZoom src={url} alt={asset.kind} className="h-full w-full object-cover" />
+        ) : asset.kind === "video" && url ? (
+          <video src={url} controls className="h-full w-full object-cover" />
+        ) : asset.kind === "audio" && url ? (
+          <div className="w-full px-3">
+            <AudioLines className="mx-auto mb-2 h-6 w-6 text-muted-foreground/50" />
+            <audio src={url} controls className="w-full" />
+          </div>
+        ) : (
+          <FileBox className="h-8 w-8 text-muted-foreground/40" />
+        )}
+      </div>
+      <div className="flex items-center justify-between gap-2 px-2.5 py-2">
+        <span className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground">
+          {KIND_LABEL[asset.kind] ?? asset.kind}
+          {asset.source === "promoted" ? " · 已保存" : ""}
+        </span>
+        {url && (
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-muted-foreground transition-colors hover:text-ink"
+            title="打开 / 下载"
+          >
+            <Download className="h-3.5 w-3.5" />
+          </a>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function AssetGallery({ assets }: { assets: Asset[] }) {
+  const kinds = ["all", ...Array.from(new Set(assets.map((a) => a.kind)))]
+  const [filter, setFilter] = useState("all")
+  const shown = filter === "all" ? assets : assets.filter((a) => a.kind === filter)
+
+  return (
+    <div className="mx-auto w-full max-w-5xl px-5 pb-24 pt-6 sm:px-8 lg:pt-10">
+      <div>
+        <h1 className="font-heading text-2xl font-medium tracking-tight text-ink sm:text-3xl">素材库</h1>
+        <p className="mt-1.5 text-sm text-muted-foreground">
+          工作流跑出的产物经人工审查后「保存到素材库」,汇总在这里随时取用。
+        </p>
+      </div>
+
+      {assets.length === 0 ? (
+        <div className="mt-8 flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
+          <ImageIcon className="h-8 w-8 text-muted-foreground/40" />
+          <p className="text-sm text-muted-foreground">
+            还没有素材。去工作流跑一次,在结果里点「保存到素材库」。
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="mt-6 flex flex-wrap gap-2">
+            {kinds.map((k) => {
+              const active = filter === k
+              const count = k === "all" ? assets.length : assets.filter((a) => a.kind === k).length
+              const Icon = k === "all" ? undefined : KIND_ICON[k]
+              return (
+                <button
+                  key={k}
+                  onClick={() => setFilter(k)}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm transition-colors ${
+                    active ? "bg-ink text-paper" : "border border-border text-muted-foreground hover:text-ink"
+                  }`}
+                >
+                  {Icon && <Icon className="h-3.5 w-3.5" />}
+                  {k === "all" ? "全部" : KIND_LABEL[k] ?? k}
+                  <span className="opacity-60">{count}</span>
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {shown.map((a) => (
+              <AssetCard key={a.id} asset={a} />
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

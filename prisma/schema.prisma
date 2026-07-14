@@ -556,6 +556,9 @@ model WorkflowRun {
   /// 硬输入参数（JSON）；可内联字面值，也可引用资产库 Asset id
   inputParams Json
 
+  /// 人工微调的输入覆盖：{ [nodeId]: { [port]: 值 } }。装配该节点输入时叠加,用于「改输入重跑当前+下游」
+  nodeOverrides Json?
+
   /// 执行时锁定的图快照，定义后续变更不影响历史运行
   graphSnapshot Json
 

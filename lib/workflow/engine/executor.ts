@@ -14,6 +14,8 @@ export type RunRow = {
   inputParams: unknown
   /// 产物转存 OSS 时用于组 key(prisma 全行返回时自然带上;测试假库可省略)
   projectId?: string
+  /// 人工微调的输入覆盖 { [nodeId]: { [port]: 值 } };装配输入时叠加
+  nodeOverrides?: unknown
 }
 
 export type StepRow = {
@@ -80,6 +82,11 @@ export async function executeRun(
     run.inputParams && typeof run.inputParams === "object"
       ? (run.inputParams as Record<string, unknown>)
       : {}
+  // 人工微调的输入覆盖:{ [nodeId]: { [port]: 值 } }
+  const nodeOverrides =
+    run.nodeOverrides && typeof run.nodeOverrides === "object"
+      ? (run.nodeOverrides as Record<string, Record<string, unknown>>)
+      : {}
 
   const nodeById = new Map(graph.nodes.map((n) => [n.id, n]))
   const incomingEdges = new Map<string, WorkflowGraph["edges"]>()
@@ -142,6 +149,8 @@ export async function executeRun(
         for (const edge of incomingEdges.get(nodeId) ?? []) {
           inputs[edge.targetPort] = outputs.get(edge.source)?.[edge.sourcePort]
         }
+        // 人工微调:叠加该节点的输入覆盖(改后的值优先于上游产物)
+        Object.assign(inputs, nodeOverrides[nodeId] ?? {})
         const context: ExecutionContext = {
           inputs,
           config: node.config ?? {},

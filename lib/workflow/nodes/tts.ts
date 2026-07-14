@@ -21,6 +21,8 @@ export const ttsNode: WorkflowNodeDefinition = {
       ],
     },
     { name: "speed", label: "语速", kind: "number", default: 1, min: 0.5, max: 2, step: 0.1 },
+    // 生成任务轮询超时(秒)
+    { name: "timeout", label: "生成超时(秒)", kind: "number", default: 180, min: 30, max: 900, step: 30 },
   ],
 
   async execute(context) {
@@ -52,7 +54,9 @@ export const ttsNode: WorkflowNodeDefinition = {
       speechRate,
       format: "mp3",
     })
-    const [url] = await context.ai.pollTask(taskId)
+    const timeoutSec = Number(context.config.timeout)
+    const timeoutMs = (Number.isFinite(timeoutSec) && timeoutSec > 0 ? timeoutSec : 180) * 1000
+    const [url] = await context.ai.pollTask(taskId, { timeoutMs })
     return {
       audio: { url, speed: speechRate ?? 1, model: "doubao-seed-audio-1-0" },
     }

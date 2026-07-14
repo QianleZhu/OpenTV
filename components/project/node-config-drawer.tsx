@@ -4,7 +4,6 @@
 // 设计语言:小号中性标签、统一 h-9 输入框、下拉选择、复选行、克制的分区线。
 // 值写进节点 data.config,由编辑器的自动保存统一落库。
 
-/* eslint-disable @next/next/no-img-element -- 运行产物预览的 URL 来自供应商/OSS,域名不固定 */
 import { useEffect, useRef, useState } from "react"
 import { AnimatePresence, motion } from "motion/react"
 import { AlertTriangle, Check, CircleAlert, Trash2, X } from "lucide-react"
@@ -21,6 +20,7 @@ import {
   type TemplateContext,
 } from "@/lib/workflow/template-vars"
 import { selectSchemaAtPath } from "@/lib/content/select"
+import { ImageZoom } from "./image-zoom"
 import { SchemaFieldsEditor, SCHEMA_TYPE_OPTIONS } from "./schema-fields-editor"
 import type { EditorNode } from "./workflow-node"
 import type { StepState } from "./use-run-events"
@@ -479,13 +479,108 @@ function OutputSchemaSection({ ports }: { ports: PortSpec[] }) {
   )
 }
 
-function StepResult({ step }: { step: StepState }) {
+const isMedia = (value: unknown): value is { url: string } =>
+  !!value && typeof value === "object" && typeof (value as { url?: unknown }).url === "string"
+
+/// 人工保存到素材库(先审后存):点了才落库,管线不自动引用
+function PromoteButton({ runId, nodeId, port }: { runId: string; nodeId: string; port: string }) {
+  const [state, setState] = useState<"idle" | "saving" | "saved" | "error">("idle")
+  return (
+    <button
+      onClick={async () => {
+        setState("saving")
+        try {
+          const r = await fetch(`/api/runs/${runId}/promote`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ nodeId, port }),
+          })
+          setState(r.ok ? "saved" : "error")
+        } catch {
+          setState("error")
+        }
+      }}
+      disabled={state === "saving" || state === "saved"}
+      className="mt-1.5 inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-[11px] text-foreground/70 transition-colors hover:border-foreground/30 hover:text-ink disabled:opacity-60"
+    >
+      {state === "saved" ? "已保存到素材库" : state === "saving" ? "保存中…" : state === "error" ? "保存失败,重试" : "保存到素材库"}
+    </button>
+  )
+}
+
+/// 人工微调的输入编辑:文本类输入可改(受控);结构化输入只读
+function InputEditor({
+  input,
+  edited,
+  setEdited,
+}: {
+  input: Record<string, unknown>
+  edited: Record<string, string>
+  setEdited: (next: Record<string, string>) => void
+}) {
+  const entries = Object.entries(input)
+  if (entries.length === 0) return null
+  return (
+    <div className="mb-3">
+      <h4 className="mb-2 text-xs font-medium text-foreground/70">输入(文本可微调)</h4>
+      <div className="flex flex-col gap-2">
+        {entries.map(([port, value]) =>
+          typeof value === "string" ? (
+            <div key={port}>
+              <p className="mb-1 font-mono text-[10px] text-muted-foreground">{port}</p>
+              <textarea
+                value={edited[port] ?? ""}
+                onChange={(e) => setEdited({ ...edited, [port]: e.target.value })}
+                rows={3}
+                className={`${inputCls} h-auto resize-y py-2 text-xs leading-relaxed`}
+              />
+            </div>
+          ) : (
+            <div key={port}>
+              <p className="mb-1 font-mono text-[10px] text-muted-foreground">{port}(结构化,只读)</p>
+              <pre className="max-h-32 overflow-auto rounded-md border border-border bg-background px-3 py-2 text-[11px] leading-relaxed text-foreground/70">
+                {asText(value)}
+              </pre>
+            </div>
+          ),
+        )}
+      </div>
+    </div>
+  )
+}
+
+function StepResult({
+  step,
+  nodeId,
+  runId,
+  running,
+  onFineTune,
+}: {
+  step: StepState
+  nodeId: string
+  runId: string | null
+  running: boolean
+  onFineTune?: (nodeId: string, inputs: Record<string, unknown>) => void
+}) {
   const meta = STEP_STATUS_LABEL[step.status] ?? STEP_STATUS_LABEL.pending
   const output =
     step.output && typeof step.output === "object"
       ? (step.output as Record<string, unknown>)
       : null
+  const input =
+    step.input && typeof step.input === "object"
+      ? (step.input as Record<string, unknown>)
+      : null
   const activities = step.activities ?? []
+
+  // 微调的输入编辑值(仅文本端口),初值取自本步已装配的输入
+  const [edited, setEdited] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      Object.entries(input ?? {}).filter(([, v]) => typeof v === "string") as [string, string][],
+    ),
+  )
+  // 已跑过(有产物/输入/报错)且非运行中,才允许微调重跑
+  const ran = Boolean(output || input || step.error)
 
   return (
     <div className="border-t border-border px-5 py-4">
@@ -500,6 +595,25 @@ function StepResult({ step }: { step: StepState }) {
         </p>
       )}
 
+      {/* 人工在环:改输入 / 改上方节点配置 → 重跑当前 + 全部下游 */}
+      {input && onFineTune && <InputEditor input={input} edited={edited} setEdited={setEdited} />}
+
+      {onFineTune && ran && (
+        <div className="mb-4">
+          <button
+            onClick={() => onFineTune(nodeId, edited)}
+            disabled={running}
+            title="用当前节点配置 + 改后的输入,重跑此节点及其全部下游"
+            className="inline-flex items-center gap-1.5 rounded-md bg-ink px-3 py-1.5 text-xs font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
+          >
+            微调并重跑(含下游)
+          </button>
+          <p className="mt-1 text-[10px] text-muted-foreground">
+            会带上上方修改过的节点配置(如图片比例、分辨率)
+          </p>
+        </div>
+      )}
+
       {activities.length > 0 && <ActivityTimeline activities={activities} />}
 
       {output && (
@@ -508,7 +622,7 @@ function StepResult({ step }: { step: StepState }) {
             <div key={port}>
               <p className="mb-1.5 font-mono text-[10px] text-muted-foreground">{port}</p>
               {isImageLike(port, value) ? (
-                <img
+                <ImageZoom
                   src={value.url}
                   alt={port}
                   className="max-h-40 w-full rounded-md border border-border object-cover"
@@ -518,6 +632,8 @@ function StepResult({ step }: { step: StepState }) {
                   {asText(value)}
                 </pre>
               )}
+              {/* 媒体产物:人工审查后保存到素材库 */}
+              {runId && isMedia(value) && <PromoteButton runId={runId} nodeId={nodeId} port={port} />}
             </div>
           ))}
         </div>
@@ -531,18 +647,24 @@ function StepResult({ step }: { step: StepState }) {
 export function NodeConfigDrawer({
   node,
   projectId,
+  runId = null,
+  running = false,
   step,
   templateCtx,
   onClose,
   onConfigChange,
+  onFineTune,
   onDelete,
 }: {
   node: EditorNode | null
   projectId: string
+  runId?: string | null
+  running?: boolean
   step?: StepState | null
   templateCtx?: TemplateContext | null
   onClose: () => void
   onConfigChange: (nodeId: string, name: string, value: unknown) => void
+  onFineTune?: (nodeId: string, inputs: Record<string, unknown>) => void
   onDelete: (nodeId: string) => void
 }) {
   const def = node && getNodeType(node.data.nodeType)
@@ -651,7 +773,15 @@ export function NodeConfigDrawer({
           <OutputSchemaSection ports={def.outputs} />
 
           {/* run result */}
-          {step && <StepResult step={step} />}
+          {step && (
+            <StepResult
+              step={step}
+              nodeId={node.id}
+              runId={runId}
+              running={running}
+              onFineTune={onFineTune}
+            />
+          )}
 
           {/* footer */}
           {node.data.nodeType !== "inspiration_input" && (

@@ -1,0 +1,61 @@
+// 资产库数据访问:列表(素材库页面用)+ 从运行产物「提升」为资产(人工保存)。
+// 生产传 prisma。资产 = 人工审查后保留下来的产物(source=promoted)或上传物(source=upload)。
+
+export type AssetItem = {
+  id: string
+  kind: string
+  url: string | null
+  source: string
+  createdAt: Date
+}
+
+export type AssetStoreDatabase = {
+  asset: {
+    findMany(args: unknown): Promise<AssetItem[]>
+    create(args: unknown): Promise<{ id: string }>
+  }
+}
+
+/// 列出项目的资产(新的在前)
+export function listProjectAssets(
+  projectId: string,
+  db: AssetStoreDatabase,
+): Promise<AssetItem[]> {
+  return db.asset.findMany({
+    where: { projectId, deletedAt: null },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+    select: { id: true, kind: true, url: true, source: true, createdAt: true },
+  })
+}
+
+/// 把一次运行某节点的产物提升为资产(人工点「保存到素材库」)
+export function createPromotedAsset(
+  input: {
+    projectId: string
+    createdById: string
+    kind: string
+    url: string
+    /// OSS 对象键(persist-artifacts 转存时写在产物上;非 OSS 产物退回用 url)
+    storageKey: string
+    runId: string
+    nodeId: string
+    contentObjectId: string | null
+  },
+  db: AssetStoreDatabase,
+): Promise<{ id: string }> {
+  return db.asset.create({
+    data: {
+      projectId: input.projectId,
+      createdById: input.createdById,
+      kind: input.kind,
+      source: "promoted",
+      url: input.url,
+      storageKey: input.storageKey,
+      promotedFromRunId: input.runId,
+      promotedFromNodeId: input.nodeId,
+      contentObjectId: input.contentObjectId,
+    },
+    select: { id: true },
+  })
+}

@@ -62,7 +62,13 @@ export type InitialRun = {
   status: string
   progress: number
   error: string | null
-  steps: { nodeId: string; status: string; output: unknown; error: string | null }[]
+  steps: {
+    nodeId: string
+    status: string
+    input: unknown
+    output: unknown
+    error: string | null
+  }[]
 }
 
 const nodeTypes = { catalog: CatalogNode }
@@ -178,6 +184,8 @@ function Editor({
   const [runId, setRunId] = useState<string | null>(initialRun?.id ?? null)
   const [runBusy, setRunBusy] = useState(false)
   const [runActionError, setRunActionError] = useState<string | null>(null)
+  // 同一 runId 续跑/微调后强制重连 SSE(终态时连接已关闭)
+  const [runEpoch, setRunEpoch] = useState(0)
 
   const initialObservation = useMemo<RunObservation | undefined>(() => {
     if (!initialRun) return undefined
@@ -185,6 +193,7 @@ function Editor({
     for (const step of initialRun.steps) {
       steps[step.nodeId] = {
         status: step.status,
+        input: step.input,
         output: step.output,
         error: step.error,
       }
@@ -201,7 +210,7 @@ function Editor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const { run, steps } = useRunEvents(runId, initialObservation)
+  const { run, steps } = useRunEvents(runId, initialObservation, runEpoch)
   const running = isRunActive(run?.status)
   // 图里有「逐项迭代」的 content_input 时,运行弹层显示「第几项」输入(跑系列)
   const iteratesContent = useMemo(
@@ -258,6 +267,8 @@ function Editor({
         if (!response.ok) {
           const payload = (await response.json()) as { error?: string }
           setRunActionError(payload.error ?? "操作失败")
+        } else if (action === "resume") {
+          setRunEpoch((e) => e + 1) // 续跑同一 run,重连 SSE 看新进度
         }
       } catch {
         setRunActionError("网络异常,请重试")
@@ -266,6 +277,34 @@ function Editor({
       }
     },
     [runId],
+  )
+
+  /// 人工微调:用「当前节点配置 + 改后的输入」重跑该节点及其全部下游(同一 run,重连观测)
+  const fineTune = useCallback(
+    async (nodeId: string, inputs: Record<string, unknown>) => {
+      if (!runId) return
+      setRunBusy(true)
+      setRunActionError(null)
+      try {
+        const node = (nodes as EditorNode[]).find((n) => n.id === nodeId)
+        const response = await fetch(`/api/runs/${runId}/rerun-from`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ nodeId, inputs, config: node?.data.config ?? {} }),
+        })
+        if (!response.ok) {
+          const payload = (await response.json()) as { error?: string }
+          setRunActionError(payload.error ?? "微调重跑失败")
+          return
+        }
+        setRunEpoch((e) => e + 1)
+      } catch {
+        setRunActionError("网络异常,请重试")
+      } finally {
+        setRunBusy(false)
+      }
+    },
+    [runId, nodes],
   )
 
   /* ---------- 撤销 / 重做 ---------- */
@@ -609,10 +648,13 @@ function Editor({
       <NodeConfigDrawer
         node={selectedNode}
         projectId={projectId}
+        runId={runId}
+        running={running}
         step={selectedId ? steps[selectedId] ?? null : null}
         templateCtx={templateCtx}
         onClose={() => setSelectedId(null)}
         onConfigChange={onConfigChange}
+        onFineTune={fineTune}
         onDelete={deleteNode}
       />
     </div>

@@ -57,6 +57,8 @@ export const generateImageNode: WorkflowNodeDefinition = {
         ],
       },
     },
+    // 生成任务轮询超时(秒);高清/大图较慢时调大
+    { name: "timeout", label: "生成超时(秒)", kind: "number", default: 180, min: 30, max: 900, step: 30 },
   ],
 
   async execute(context) {
@@ -82,8 +84,11 @@ export const generateImageNode: WorkflowNodeDefinition = {
     const quality =
       typeof context.config.quality === "string" ? context.config.quality : undefined
 
+    const timeoutSec = Number(context.config.timeout)
+    const timeoutMs = (Number.isFinite(timeoutSec) && timeoutSec > 0 ? timeoutSec : 180) * 1000
+
     const taskId = await context.ai.createImageTask({ prompt, model, size, quality })
-    const [url] = await context.ai.pollTask(taskId)
+    const [url] = await context.ai.pollTask(taskId, { timeoutMs })
     return {
       image: { url, size, model },
     }

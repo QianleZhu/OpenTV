@@ -14,6 +14,8 @@ export type RunState = {
 
 export type StepState = {
   status: string
+  /// 该节点装配好的输入(用于人工微调:展示 + 改后重跑)
+  input?: unknown
   output?: unknown
   error?: string | null
   /// 节点内部循环的活动流(如 Agent 逐步调工具);临时,仅本次 SSE 连接期间累积
@@ -34,6 +36,8 @@ export function isRunActive(status: string | undefined | null) {
 export function useRunEvents(
   runId: string | null,
   initial?: RunObservation,
+  /// 变化时强制重连(同一 runId 微调/续跑后,其 SSE 已在终态关闭,需重新订阅)
+  epoch = 0,
 ): RunObservation {
   const [observation, setObservation] = useState<RunObservation>(
     initial ?? { run: null, steps: {} },
@@ -60,6 +64,7 @@ export function useRunEvents(
         >) {
           steps[step.nodeId] = {
             status: step.status,
+            input: step.input,
             output: step.output,
             error: step.error,
           }
@@ -75,6 +80,7 @@ export function useRunEvents(
             ...prev.steps,
             [nodeId]: {
               status,
+              input: prev.steps[nodeId]?.input,
               output: event.output ?? prev.steps[nodeId]?.output,
               error: (event.error as string | null) ?? null,
               // 新一轮 running 清空活动流,避免上次运行的残留;其余状态保留已收到的活动
@@ -114,7 +120,7 @@ export function useRunEvents(
     }
 
     return () => source.close()
-  }, [runId])
+  }, [runId, epoch])
 
   return observation
 }

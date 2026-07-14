@@ -30,6 +30,8 @@ export const generateVideoNode: WorkflowNodeDefinition = {
     },
     // Seedance 约束:4-15 秒
     { name: "duration", label: "时长(秒)", kind: "number", default: 5, min: 4, max: 15, step: 1 },
+    // 生成任务轮询超时(秒);视频较慢,默认放宽到 300
+    { name: "timeout", label: "生成超时(秒)", kind: "number", default: 300, min: 60, max: 1200, step: 30 },
   ],
 
   async execute(context) {
@@ -68,8 +70,10 @@ export const generateVideoNode: WorkflowNodeDefinition = {
       durationSec: duration,
       aspectRatio: "adaptive", // 跟随输入图比例
     })
-    // 视频生成比图片慢,放宽轮询超时
-    const [url] = await context.ai.pollTask(taskId, { timeoutMs: 300_000 })
+    // 视频生成比图片慢,轮询超时可在节点上配置(默认 300s)
+    const timeoutSec = Number(context.config.timeout)
+    const timeoutMs = (Number.isFinite(timeoutSec) && timeoutSec > 0 ? timeoutSec : 300) * 1000
+    const [url] = await context.ai.pollTask(taskId, { timeoutMs })
     return {
       video: { url, durationSec: duration, model },
       cover: image,

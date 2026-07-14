@@ -1,9 +1,34 @@
 import { describe, expect, it } from "vitest"
-import { validateGraph, workflowGraphSchema, type WorkflowGraph } from "./graph"
+import {
+  descendantNodeIds,
+  validateGraph,
+  workflowGraphSchema,
+  type WorkflowGraph,
+} from "./graph"
 
 function graph(partial: Partial<WorkflowGraph>): WorkflowGraph {
   return { nodes: [], edges: [], ...partial }
 }
+
+describe("descendantNodeIds", () => {
+  // a → b → d ; a → c → d ; d → e(菱形 + 汇合)
+  const g = graph({
+    nodes: ["a", "b", "c", "d", "e"].map((id) => ({ id, type: "agent" })),
+    edges: [
+      { id: "1", source: "a", sourcePort: "o", target: "b", targetPort: "i" },
+      { id: "2", source: "a", sourcePort: "o", target: "c", targetPort: "i" },
+      { id: "3", source: "b", sourcePort: "o", target: "d", targetPort: "i" },
+      { id: "4", source: "c", sourcePort: "o", target: "d", targetPort: "i" },
+      { id: "5", source: "d", sourcePort: "o", target: "e", targetPort: "i" },
+    ],
+  })
+
+  it("collects all transitive descendants, excluding the node itself", () => {
+    expect([...descendantNodeIds(g, "a")].sort()).toEqual(["b", "c", "d", "e"])
+    expect([...descendantNodeIds(g, "b")].sort()).toEqual(["d", "e"])
+    expect([...descendantNodeIds(g, "e")]).toEqual([])
+  })
+})
 
 describe("workflowGraphSchema", () => {
   it("parses a structurally valid graph", () => {

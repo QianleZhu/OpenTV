@@ -26,7 +26,7 @@ export async function GET(
 
   const steps = await prisma.runStep.findMany({
     where: { runId },
-    select: { nodeId: true, status: true, output: true, error: true },
+    select: { nodeId: true, status: true, input: true, output: true, error: true },
   })
 
   const encoder = new TextEncoder()

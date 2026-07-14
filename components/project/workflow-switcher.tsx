@@ -4,7 +4,7 @@
 // 切换 = 改 URL 的 ?w(服务端按新 id 重新载图,编辑器按 key 重挂);
 // 新建 / 重命名走 /workflows 接口,成功后跳转或刷新。
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { AnimatePresence, motion } from "motion/react"
 import { Check, ChevronsUpDown, Loader2, Pencil, Plus } from "lucide-react"
@@ -31,6 +31,24 @@ export function WorkflowSwitcher({
   const [error, setError] = useState<string | null>(null)
 
   const current = workflows.find((w) => w.id === workflowId)
+
+  // 持久化选中的工作流:记住当前的;从导航进 /workflow(URL 无 ?w)时,跳回上次选的那个
+  useEffect(() => {
+    const key = `inspira:lastWorkflow:${projectId}`
+    try {
+      const urlW = new URLSearchParams(window.location.search).get("w")
+      if (!urlW) {
+        const remembered = localStorage.getItem(key)
+        if (remembered && remembered !== workflowId) {
+          router.replace(`/projects/${projectId}/workflow?w=${remembered}`)
+          return // 跳转后以新 workflowId 重挂,再写入
+        }
+      }
+      localStorage.setItem(key, workflowId)
+    } catch {
+      /* localStorage 不可用(隐私模式等)则忽略 */
+    }
+  }, [projectId, workflowId, router])
 
   function close() {
     setOpen(false)
