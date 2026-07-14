@@ -187,4 +187,50 @@ describe("validateGraph", () => {
     // asset 按 kind 输出 audio，tts.text 期望 text → 不匹配
     expect(result.ok).toBe(false)
   })
+
+  it("accepts the agent structured output edge when JSON output is on", () => {
+    const result = validateGraph(
+      graph({
+        nodes: [
+          { id: "a", type: "agent", config: { jsonOutput: true } },
+          { id: "x", type: "extract" },
+        ],
+        edges: [
+          { id: "e1", source: "a", sourcePort: "output", target: "x", targetPort: "data" },
+        ],
+      }),
+    )
+    expect(result.ok).toBe(true)
+  })
+
+  it("rejects an edge from the agent text port when JSON output is on (port hidden)", () => {
+    const result = validateGraph(
+      graph({
+        nodes: [
+          { id: "a", type: "agent", config: { jsonOutput: true } },
+          { id: "t", type: "tts" },
+        ],
+        edges: [
+          { id: "e1", source: "a", sourcePort: "text", target: "t", targetPort: "text" },
+        ],
+      }),
+    )
+    // jsonOutput 开启时 text 端口不存在 → 该连线非法
+    expect(result.ok).toBe(false)
+  })
+
+  it("accepts the agent text output edge when JSON output is off", () => {
+    const result = validateGraph(
+      graph({
+        nodes: [
+          { id: "a", type: "agent", config: { jsonOutput: false } },
+          { id: "t", type: "tts" },
+        ],
+        edges: [
+          { id: "e1", source: "a", sourcePort: "text", target: "t", targetPort: "text" },
+        ],
+      }),
+    )
+    expect(result.ok).toBe(true)
+  })
 })

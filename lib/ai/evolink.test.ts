@@ -80,6 +80,53 @@ describe("createImageTask", () => {
   })
 })
 
+describe("createSpeechTask", () => {
+  it("submits TTS params to the audio endpoint", async () => {
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe("https://api.test/v1/audios/generations")
+      const body = JSON.parse(String(init?.body))
+      expect(body).toMatchObject({
+        model: "doubao-seed-audio-1-0",
+        prompt: "要合成的文案",
+        speech_rate: 1.2,
+        format: "mp3",
+      })
+      return jsonResponse({ id: "task-a1", status: "pending" })
+    })
+
+    const taskId = await client(fetchImpl).createSpeechTask({
+      prompt: "要合成的文案",
+      speechRate: 1.2,
+    })
+    expect(taskId).toBe("task-a1")
+  })
+})
+
+describe("createVideoTask", () => {
+  it("submits image-to-video params to the video endpoint", async () => {
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe("https://api.test/v1/videos/generations")
+      const body = JSON.parse(String(init?.body))
+      expect(body).toMatchObject({
+        model: "seedance-2.0-mini-image-to-video",
+        prompt: "镜头缓慢推进",
+        image_urls: ["https://oss.test/frame.png"],
+        duration: 8,
+        aspect_ratio: "adaptive",
+      })
+      return jsonResponse({ id: "task-v1", status: "pending" })
+    })
+
+    const taskId = await client(fetchImpl).createVideoTask({
+      prompt: "镜头缓慢推进",
+      imageUrls: ["https://oss.test/frame.png"],
+      durationSec: 8,
+      aspectRatio: "adaptive",
+    })
+    expect(taskId).toBe("task-v1")
+  })
+})
+
 describe("pollTask", () => {
   it("polls until completed and returns results", async () => {
     const states = [

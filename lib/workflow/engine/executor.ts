@@ -5,13 +5,15 @@
 import { workflowGraphSchema, type WorkflowGraph } from "../graph"
 import { emitRunEvent } from "./events"
 import { executeNode } from "./execute-node"
-import type { ExecutionContext } from "./executors"
+import type { ExecutionContext } from "../node-spec"
 
 export type RunRow = {
   id: string
   status: string
   graphSnapshot: unknown
   inputParams: unknown
+  /// 产物转存 OSS 时用于组 key(prisma 全行返回时自然带上;测试假库可省略)
+  projectId?: string
 }
 
 export type StepRow = {
@@ -56,11 +58,17 @@ export async function executeRun(
   database: EngineDatabase,
   options: EngineOptions = {},
 ) {
-  const execute: ExecuteFn =
-    options.execute ?? ((type, context) => executeNode(type, context))
-
   const run = await database.workflowRun.findUnique({ where: { id: runId } })
   if (!run || run.status === "canceled") return
+
+  const execute: ExecuteFn =
+    options.execute ??
+    ((type, context, nodeId) =>
+      executeNode(type, context, {
+        projectId: run.projectId ?? "unknown",
+        runId,
+        nodeId,
+      }))
 
   const parsed = workflowGraphSchema.safeParse(run.graphSnapshot)
   if (!parsed.success) {

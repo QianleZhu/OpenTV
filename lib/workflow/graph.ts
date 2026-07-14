@@ -7,6 +7,7 @@ import { z } from "zod"
 import {
   canConnect,
   getNodeType,
+  isPortVisible,
   resolvePortType,
   type NodeTypeDef,
 } from "./node-catalog"
@@ -73,6 +74,14 @@ function checkEdge(
   const inPort = findPort(targetDef.inputs, edge.targetPort)
   if (!inPort) {
     return `连线 ${edge.id} 的目标端口 "${edge.targetPort}" 在节点 ${edge.target} 上不存在`
+  }
+
+  // 端口在当前配置下必须存在(如 Agent 关掉 JSON 后结构化输出端口就不该再有连线)
+  if (!isPortVisible(outPort, sourceNode.config)) {
+    return `连线 ${edge.id} 的源端口 "${edge.sourcePort}" 在当前配置下不可用`
+  }
+  if (!isPortVisible(inPort, targetNode.config)) {
+    return `连线 ${edge.id} 的目标端口 "${edge.targetPort}" 在当前配置下不可用`
   }
 
   const outType = resolvePortType(outPort, sourceNode.config)

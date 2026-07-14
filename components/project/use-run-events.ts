@@ -4,6 +4,7 @@
 // { run, steps } 状态。断线由 EventSource 自动重连,服务端重连必发快照兜底。
 
 import { useEffect, useState } from "react"
+import type { NodeActivity } from "@/lib/workflow/node-catalog"
 
 export type RunState = {
   status: string
@@ -15,6 +16,8 @@ export type StepState = {
   status: string
   output?: unknown
   error?: string | null
+  /// 节点内部循环的活动流(如 Agent 逐步调工具);临时,仅本次 SSE 连接期间累积
+  activities?: NodeActivity[]
 }
 
 export type RunObservation = {
@@ -65,17 +68,37 @@ export function useRunEvents(
         if (TERMINAL.has(run.status)) source.close()
       } else if (event.type === "step") {
         const nodeId = event.nodeId as string
+        const status = event.status as string
         setObservation((prev) => ({
           ...prev,
           steps: {
             ...prev.steps,
             [nodeId]: {
-              status: event.status as string,
+              status,
               output: event.output ?? prev.steps[nodeId]?.output,
               error: (event.error as string | null) ?? null,
+              // 新一轮 running 清空活动流,避免上次运行的残留;其余状态保留已收到的活动
+              activities:
+                status === "running" ? [] : prev.steps[nodeId]?.activities ?? [],
             },
           },
         }))
+      } else if (event.type === "activity") {
+        const nodeId = event.nodeId as string
+        const activity = event.activity as NodeActivity
+        setObservation((prev) => {
+          const current = prev.steps[nodeId] ?? { status: "running" }
+          return {
+            ...prev,
+            steps: {
+              ...prev.steps,
+              [nodeId]: {
+                ...current,
+                activities: [...(current.activities ?? []), activity],
+              },
+            },
+          }
+        })
       } else if (event.type === "run") {
         const status = event.status as string
         setObservation((prev) => ({

@@ -118,6 +118,53 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
       return body.id
     },
 
+    /// 提交 TTS 任务(doubao-seed-audio,内置默认音色),返回 taskId
+    async createSpeechTask(params: {
+      prompt: string
+      speechRate?: number
+      format?: string
+    }): Promise<string> {
+      const body = (await request("/v1/audios/generations", {
+        method: "POST",
+        body: JSON.stringify({
+          model: "doubao-seed-audio-1-0",
+          prompt: params.prompt,
+          ...(params.speechRate !== undefined
+            ? { speech_rate: params.speechRate }
+            : {}),
+          format: params.format ?? "mp3",
+        }),
+      })) as { id?: string }
+
+      if (!body.id) throw new Error("Evolink 未返回任务 ID")
+      return body.id
+    },
+
+    /// 提交图生视频任务(Seedance 系列),返回 taskId
+    async createVideoTask(params: {
+      prompt: string
+      imageUrls: string[]
+      model?: string
+      durationSec?: number
+      quality?: string
+      aspectRatio?: string
+    }): Promise<string> {
+      const body = (await request("/v1/videos/generations", {
+        method: "POST",
+        body: JSON.stringify({
+          model: params.model ?? "seedance-2.0-mini-image-to-video",
+          prompt: params.prompt,
+          image_urls: params.imageUrls,
+          ...(params.durationSec !== undefined ? { duration: params.durationSec } : {}),
+          ...(params.quality ? { quality: params.quality } : {}),
+          ...(params.aspectRatio ? { aspect_ratio: params.aspectRatio } : {}),
+        }),
+      })) as { id?: string }
+
+      if (!body.id) throw new Error("Evolink 未返回任务 ID")
+      return body.id
+    },
+
     /// 查询任务状态
     async getTask(taskId: string): Promise<TaskState> {
       return (await request(`/v1/tasks/${taskId}`)) as TaskState

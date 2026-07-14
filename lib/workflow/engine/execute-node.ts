@@ -1,30 +1,69 @@
-// 执行器选择(D3):配了 EVOLINK_API_KEY 且该节点类型有真执行器 → 走真实 AI;
-// 否则回落桩——开发/演示不被 key 阻塞,拔掉 key 一切照常。
+// 节点执行模板(生产路径的唯一咽喉):
+//   1. 查注册表拿到节点定义(声明+执行一体,见 node-spec.ts 规范)
+//   2. 注入能力:ai = 配置了供应商 ? 网关 : null(节点自行决定真跑还是演示降级)
+//   3. node.execute(ctx)
+//   4. 产物转存:输出里的临时 URL 统一下载 → 传 OSS → 换成自家地址
+// 引擎、节点、供应商三层互不认识:引擎只认注册表,节点只认 ctx.ai 接口。
 
 import { getEvolinkClient, isEvolinkConfigured } from "@/lib/ai/evolink"
-import { executeNodeStub, type ExecutionContext, type NodeExecutor } from "./executors"
-import { createRealExecutors } from "./real-executors"
+import type { AiGateway } from "@/lib/ai/gateway"
+import type { ExecutionContext, NodeActivity } from "../node-spec"
+import { emitRunEvent } from "./events"
+import { getWorkflowNode } from "../nodes/registry"
+import {
+  persistOutputArtifacts,
+  type ArtifactDeps,
+  type ArtifactMeta,
+} from "./persist-artifacts"
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-let realExecutors: Partial<Record<string, NodeExecutor>> | null = null
+function resolveAi(): AiGateway | null {
+  return isEvolinkConfigured() ? getEvolinkClient() : null
+}
 
-function getRealExecutors() {
-  if (!realExecutors) {
-    realExecutors = createRealExecutors(getEvolinkClient())
-  }
-  return realExecutors
+function isOssConfigured(): boolean {
+  return Boolean(process.env.OSS_BUCKET && process.env.OSS_ACCESS_KEY_ID)
+}
+
+const artifactDeps: ArtifactDeps = {
+  fetchImpl: fetch,
+  // 生成产物公开可读(供画布/历史直接展示);知识库等敏感文件另走私有+签名 URL。
+  // 动态导入:storage 客户端在模块加载时读 OSS 环境变量,未配置的环境不能被拖着一起炸
+  upload: async ({ key, body, contentType }) => {
+    const { uploadBuffer } = await import("@/lib/storage/upload")
+    return uploadBuffer(key, body, { contentType, acl: "public-read" })
+  },
 }
 
 export async function executeNode(
   nodeType: string,
   context: ExecutionContext,
+  meta?: ArtifactMeta,
 ): Promise<Record<string, unknown>> {
-  if (isEvolinkConfigured()) {
-    const real = getRealExecutors()[nodeType]
-    if (real) return real(context) // 真调用自带耗时,不加模拟延时
-  }
+  const node = getWorkflowNode(nodeType)
+  if (!node) throw new Error(`未知节点类型 "${nodeType}",无法执行`)
 
-  await sleep(800 + Math.random() * 1400) // 桩模拟真实耗时,画布上能看到推进节奏
-  return executeNodeStub(nodeType, context)
+  const ai = resolveAi()
+  // 演示模式(无供应商)加一点模拟耗时,画布上能看到推进节奏;真调用自带耗时
+  if (!ai) await sleep(800 + Math.random() * 1400)
+
+  // Agent 节点的语言模型工厂(与 ai 同一个配置开关);惰性导入避免未配置环境的模块加载副作用
+  const agentModel = ai
+    ? (await import("@/lib/ai/agent-model")).getAgentModel
+    : null
+
+  // 内部活动上报:绑定当前 (runId, nodeId),转成 activity 事件推到 SSE。
+  // 无 meta(测试注入的执行器不走这里)则不上报。
+  const emitActivity = meta
+    ? (activity: NodeActivity) =>
+        emitRunEvent(meta.runId, { type: "activity", nodeId: meta.nodeId, activity })
+    : undefined
+
+  let outputs = await node.execute({ ...context, ai, agentModel, emitActivity })
+
+  if (meta && isOssConfigured()) {
+    outputs = await persistOutputArtifacts(outputs, meta, artifactDeps)
+  }
+  return outputs
 }

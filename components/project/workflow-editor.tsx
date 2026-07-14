@@ -29,11 +29,13 @@ import { Check, CloudUpload, CloudAlert, Plus } from "lucide-react"
 import {
   getNodeType,
   resolvePortType,
+  isPortVisible,
   canConnect,
   buildInitialConfig,
   type PortType,
 } from "@/lib/workflow/node-catalog"
 import type { WorkflowGraph } from "@/lib/workflow/graph"
+import { resolveTemplateContext } from "@/lib/workflow/template-vars"
 import {
   CatalogNode,
   PendingConnectionContext,
@@ -45,6 +47,8 @@ import { NodePickerDialog } from "./node-picker-dialog"
 import { NodeConfigDrawer } from "./node-config-drawer"
 import { useGraphHistory } from "./use-graph-history"
 import { RunControls } from "./run-controls"
+import { RunHistory } from "./run-history"
+import { WorkflowSwitcher } from "./workflow-switcher"
 import {
   isRunActive,
   useRunEvents,
@@ -134,10 +138,14 @@ function SaveIndicator({ state }: { state: SaveState }) {
 
 function Editor({
   projectId,
+  workflowId,
+  workflows,
   initialGraph,
   initialRun,
 }: {
   projectId: string
+  workflowId: string
+  workflows: { id: string; name: string }[]
   initialGraph: WorkflowGraph
   initialRun?: InitialRun | null
 }) {
@@ -155,6 +163,15 @@ function Editor({
   const selectedNode = useMemo(
     () => (nodes as EditorNode[]).find((n) => n.id === selectedId) ?? null,
     [nodes, selectedId],
+  )
+
+  // 选中节点的模板注入上下文(可注入变量 + 语法校验依据),随上游连线/schema 变化
+  const templateCtx = useMemo(
+    () =>
+      selectedId
+        ? resolveTemplateContext(selectedId, fromFlow(nodes as EditorNode[], edges))
+        : null,
+    [selectedId, nodes, edges],
   )
 
   /* ---------- 运行观测与动作 ---------- */
@@ -197,11 +214,14 @@ function Editor({
       setRunBusy(true)
       setRunActionError(null)
       try {
-        const response = await fetch(`/api/projects/${projectId}/workflow/run`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ topic }),
-        })
+        const response = await fetch(
+          `/api/projects/${projectId}/workflow/run?workflowId=${workflowId}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ topic }),
+          },
+        )
         const payload = (await response.json()) as { runId?: string; error?: string }
         if (!response.ok || !payload.runId) {
           setRunActionError(payload.error ?? "运行启动失败")
@@ -215,7 +235,7 @@ function Editor({
         setRunBusy(false)
       }
     },
-    [projectId],
+    [projectId, workflowId],
   )
 
   const runAction = useCallback(
@@ -327,6 +347,13 @@ function Editor({
       const outPort = sourceDef?.outputs.find((p) => p.name === conn.sourceHandle)
       const inPort = targetDef?.inputs.find((p) => p.name === conn.targetHandle)
       if (!outPort || !inPort) return false
+      // 隐藏的端口(如 Agent 未生效的那一侧输出)不允许连线
+      if (
+        !isPortVisible(outPort, sourceNode?.data.config) ||
+        !isPortVisible(inPort, targetNode?.data.config)
+      ) {
+        return false
+      }
 
       const outType = resolvePortType(outPort, sourceNode?.data.config)
       const inType = resolvePortType(inPort, targetNode?.data.config)
@@ -405,21 +432,38 @@ function Editor({
       if (isRunActive(runRef.current)) return
       // 同一字段连续输入合并为一步历史(每次击键不单独占一步)
       snapshotCoalesced(`config:${nodeId}:${name}`, 1000)
+
+      const node = (nodes as EditorNode[]).find((n) => n.id === nodeId)
+      const def = node && getNodeType(node.data.nodeType)
+      const newConfig = { ...(node?.data.config ?? {}), [name]: value }
+
       setNodes((nds) =>
         nds.map((n) =>
           n.id === nodeId
-            ? {
-                ...n,
-                data: {
-                  ...n.data,
-                  config: { ...(n.data.config ?? {}), [name]: value },
-                },
-              }
+            ? { ...n, data: { ...n.data, config: newConfig } }
             : n,
         ),
       )
+
+      // 配置改动可能让某个端口消失(如关掉 JSON 后结构化输出端口不存在了),
+      // 清掉挂在这些端口上的残留连线,保持图与显示一致。
+      if (def) {
+        setEdges((eds) =>
+          eds.filter((e) => {
+            if (e.source === nodeId) {
+              const port = def.outputs.find((p) => p.name === e.sourceHandle)
+              if (port && !isPortVisible(port, newConfig)) return false
+            }
+            if (e.target === nodeId) {
+              const port = def.inputs.find((p) => p.name === e.targetHandle)
+              if (port && !isPortVisible(port, newConfig)) return false
+            }
+            return true
+          }),
+        )
+      }
     },
-    [setNodes, snapshotCoalesced],
+    [nodes, setNodes, setEdges, snapshotCoalesced],
   )
 
   const deleteNode = useCallback(
@@ -442,11 +486,14 @@ function Editor({
     const timer = setTimeout(async () => {
       setSaveState("saving")
       try {
-        const response = await fetch(`/api/projects/${projectId}/workflow`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: serialized,
-        })
+        const response = await fetch(
+          `/api/projects/${projectId}/workflow?workflowId=${workflowId}`,
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: serialized,
+          },
+        )
         if (!response.ok) throw new Error(String(response.status))
         lastSaved.current = serialized
         setSaveState("saved")
@@ -455,7 +502,7 @@ function Editor({
       }
     }, 1000)
     return () => clearTimeout(timer)
-  }, [nodes, edges, projectId])
+  }, [nodes, edges, projectId, workflowId])
 
   return (
     <div ref={containerRef} className="absolute inset-0">
@@ -511,6 +558,16 @@ function Editor({
                   <Plus className="h-4 w-4" />
                   添加节点
                 </button>
+                <RunHistory
+                  projectId={projectId}
+                  workflowId={workflowId}
+                  activeRunId={runId}
+                  disabled={running}
+                  onSelect={(id) => {
+                    setSelectedId(null)
+                    setRunId(id)
+                  }}
+                />
                 {runActionError && (
                   <span className="rounded-full border border-vermilion/30 bg-vermilion/10 px-3 py-1.5 text-xs text-vermilion">
                     {runActionError}
@@ -519,7 +576,15 @@ function Editor({
               </div>
             </Panel>
             <Panel position="top-right">
-              <SaveIndicator state={saveState} />
+              <div className="flex items-center gap-2">
+                <SaveIndicator state={saveState} />
+                <WorkflowSwitcher
+                  projectId={projectId}
+                  workflowId={workflowId}
+                  workflows={workflows}
+                  disabled={running}
+                />
+              </div>
             </Panel>
           </ReactFlow>
         </RunStateContext.Provider>
@@ -533,6 +598,7 @@ function Editor({
       <NodeConfigDrawer
         node={selectedNode}
         step={selectedId ? steps[selectedId] ?? null : null}
+        templateCtx={templateCtx}
         onClose={() => setSelectedId(null)}
         onConfigChange={onConfigChange}
         onDelete={deleteNode}
@@ -543,6 +609,8 @@ function Editor({
 
 export function WorkflowEditor(props: {
   projectId: string
+  workflowId: string
+  workflows: { id: string; name: string }[]
   initialGraph: WorkflowGraph
   initialRun?: InitialRun | null
 }) {

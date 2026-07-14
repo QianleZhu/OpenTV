@@ -10,6 +10,7 @@ import { Check, Loader2, Settings2, X } from "lucide-react"
 import {
   getNodeType,
   resolvePortType,
+  visiblePorts,
   type NodeCategory,
   type PortType,
 } from "@/lib/workflow/node-catalog"
@@ -91,6 +92,21 @@ function RunBadge({ status }: { status: string }) {
   return null
 }
 
+/// 运行时活动提示条:展示节点内部循环最新一步在做什么(如 Agent 正调用哪个工具)
+function ActivityHint({ activities }: { activities: StepState["activities"] }) {
+  const latest = activities?.at(-1)
+  if (!latest) return null
+  const tool = latest.tools.at(-1)
+  return (
+    <div className="flex items-center gap-1.5 border-b border-border bg-vermilion/5 px-3 py-1">
+      <span className="h-1.5 w-1.5 flex-shrink-0 animate-pulse rounded-full bg-vermilion" />
+      <span className="truncate text-[10px] text-muted-foreground">
+        第 {latest.step} 步 · {tool ? `调用 ${tool.name}` : "推理中…"}
+      </span>
+    </div>
+  )
+}
+
 function portDotStyle(type: PortType, emphasis: "normal" | "match" | "dim") {
   return {
     background: PORT_COLOR[type],
@@ -115,7 +131,10 @@ export const CatalogNode = memo(function CatalogNode({
   const runState = useContext(RunStateContext)[id]
   const def = getNodeType(data.nodeType)
   if (!def) return null
-  const rows = Math.max(def.inputs.length, def.outputs.length)
+  // 只渲染当前 config 下存在的端口(如 Agent 按 JSON 开关二选一)
+  const inputs = visiblePorts(def.inputs, data.config)
+  const outputs = visiblePorts(def.outputs, data.config)
+  const rows = Math.max(inputs.length, outputs.length)
   const hasConfig = (def.configFields?.length ?? 0) > 0
   const runVisual = runState ? RUN_VISUAL[runState.status] : undefined
 
@@ -141,10 +160,12 @@ export const CatalogNode = memo(function CatalogNode({
           </span>
         </span>
       </div>
+      {/* 运行时活动提示:让内部循环(如 Agent 调工具)在节点上就能实时看到,不必展开抽屉 */}
+      {runState?.status === "running" && <ActivityHint activities={runState.activities} />}
       <div className="relative py-2">
         {Array.from({ length: rows }).map((_, i) => {
-          const input = def.inputs[i]
-          const output = def.outputs[i]
+          const input = inputs[i]
+          const output = outputs[i]
           const inType = input && resolvePortType(input, data.config)
           const outType = output && resolvePortType(output, data.config)
           const inEmphasis: "normal" | "match" | "dim" = !pending

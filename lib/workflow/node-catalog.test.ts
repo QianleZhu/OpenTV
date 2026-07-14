@@ -5,10 +5,13 @@ import {
   effectiveOptions,
   getNodeType,
   isPortType,
+  isPortVisible,
   NODE_CATALOG,
   PORT_TYPES,
+  resolveOutputSchema,
   resolvePortType,
   serializeCatalog,
+  visiblePorts,
 } from "./node-catalog"
 
 describe("port types", () => {
@@ -36,6 +39,59 @@ describe("canConnect", () => {
 
   it("rejects mismatched port types", () => {
     expect(canConnect("image", "video")).toBe(false)
+  })
+})
+
+describe("port visibility (showWhen)", () => {
+  const out = { name: "output", type: "structured", showWhen: { field: "jsonOutput", equals: true } } as const
+  const text = { name: "text", type: "text", showWhen: { field: "jsonOutput", equals: false } } as const
+
+  it("ports without showWhen are always visible", () => {
+    expect(isPortVisible({ name: "x", type: "text" })).toBe(true)
+  })
+
+  it("boolean showWhen treats a missing field as false (default side stays visible)", () => {
+    // 未显式配置 jsonOutput 时,text 端口(equals:false)应可见,output 不可见
+    expect(isPortVisible(text, {})).toBe(true)
+    expect(isPortVisible(out, {})).toBe(false)
+  })
+
+  it("toggles the pair as jsonOutput flips", () => {
+    expect(visiblePorts([out, text], { jsonOutput: true }).map((p) => p.name)).toEqual(["output"])
+    expect(visiblePorts([out, text], { jsonOutput: false }).map((p) => p.name)).toEqual(["text"])
+  })
+
+  it("agent declares mutually exclusive output ports", () => {
+    const agent = getNodeType("agent")
+    const jsonOn = visiblePorts(agent!.outputs, { jsonOutput: true })
+    const jsonOff = visiblePorts(agent!.outputs, { jsonOutput: false })
+    expect(jsonOn.map((p) => p.name)).toEqual(["output"])
+    expect(jsonOff.map((p) => p.name)).toEqual(["text"])
+  })
+})
+
+describe("resolveOutputSchema", () => {
+  it("returns a static schema declared on the port", () => {
+    const spec = getNodeType("inspiration_input")!.outputs.find((p) => p.name === "spec")!
+    const schema = resolveOutputSchema(spec, {})
+    expect(schema?.map((r) => r.key)).toEqual(["topic", "angle", "characters"])
+  })
+
+  it("reads a config-driven schema (agent output ← outputSchema), dropping empty keys", () => {
+    const output = getNodeType("agent")!.outputs.find((p) => p.name === "output")!
+    const schema = resolveOutputSchema(output, {
+      outputSchema: [
+        { key: "title", type: "string", description: "书名" },
+        { key: "  ", type: "string", description: "空键" },
+      ],
+    })
+    expect(schema?.map((r) => r.key)).toEqual(["title"])
+  })
+
+  it("returns null when a config-driven schema is unset/empty", () => {
+    const output = getNodeType("agent")!.outputs.find((p) => p.name === "output")!
+    expect(resolveOutputSchema(output, {})).toBeNull()
+    expect(resolveOutputSchema(output, { outputSchema: [] })).toBeNull()
   })
 })
 
@@ -98,7 +154,13 @@ describe("serializeCatalog", () => {
 
 describe("buildInitialConfig", () => {
   it("collects declared defaults", () => {
-    expect(buildInitialConfig("agent")).toEqual({ temperature: 0.7 })
+    expect(buildInitialConfig("agent")).toEqual({
+      temperature: 1,
+      tools: [],
+      jsonOutput: false,
+      maxTurns: 4,
+      model: "gpt-5.1",
+    })
   })
 
   it("gives asset_input a default kind so its port type resolves", () => {
@@ -113,7 +175,16 @@ describe("buildInitialConfig", () => {
 
 describe("configFields", () => {
   it("every field carries a label, a valid kind, and options when select", () => {
-    const kinds = ["text", "textarea", "number", "boolean", "select", "assetRef"]
+    const kinds = [
+      "text",
+      "textarea",
+      "number",
+      "boolean",
+      "select",
+      "multiselect",
+      "schemaFields",
+      "assetRef",
+    ]
     for (const node of NODE_CATALOG) {
       for (const field of node.configFields ?? []) {
         expect(field.label.length).toBeGreaterThan(0)
@@ -141,16 +212,16 @@ describe("configFields", () => {
     )
     expect(field?.kind).toBe("select")
     expect(field?.default).toBe("gpt-image-2")
-    expect(field?.options?.map((o) => o.value)).toContain(
-      "gemini-3.1-flash-image-preview",
-    )
+    expect(field?.options?.map((o) => o.value)).toContain("nano-banana-2")
   })
 
   it("script exposes model and temperature configuration", () => {
     const fields = getNodeType("script")?.configFields ?? []
     const model = fields.find((f) => f.name === "model")
     const temperature = fields.find((f) => f.name === "temperature")
-    expect(model?.kind).toBe("text")
+    expect(model?.kind).toBe("select")
+    expect(model?.default).toBe("gpt-5.1")
+    expect(model?.options?.map((o) => o.value)).toContain("deepseek-v4-flash")
     expect(temperature?.kind).toBe("number")
     expect(temperature?.default).toBe(1)
   })
@@ -161,10 +232,10 @@ describe("configFields", () => {
     )
     expect(field?.dependsOn).toBe("model")
     const gpt = field?.optionsByValue?.["gpt-image-2"]?.map((o) => o.value)
-    const gemini = field?.optionsByValue?.["gemini-3.1-flash-image-preview"]?.map(
+    const gemini = field?.optionsByValue?.["nano-banana-2"]?.map(
       (o) => o.value,
     )
-    const seedream = field?.optionsByValue?.["doubao-seedream-4.5"]?.map(
+    const seedream = field?.optionsByValue?.["seedream-4.5"]?.map(
       (o) => o.value,
     )
     expect(gpt).toEqual(["medium", "high", "low"])
@@ -178,7 +249,7 @@ describe("effectiveOptions", () => {
     getNodeType("generate_image")!.configFields!.find((f) => f.name === "quality")!
 
   it("resolves options from the depended-on config value", () => {
-    const options = effectiveOptions(quality(), { model: "doubao-seedream-4.5" })
+    const options = effectiveOptions(quality(), { model: "seedream-4.5" })
     expect(options.map((o) => o.value)).toEqual(["2K", "4K"])
   })
 

@@ -3,8 +3,11 @@ import type { Prisma } from "@prisma/client"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { validateGraph, workflowGraphSchema } from "@/lib/workflow/graph"
+import { findAccessibleProject } from "@/lib/workflow/project-access"
+import { resolveWorkflowId } from "@/lib/workflow/project-workflows"
 
-/// 保存项目默认工作流的图。校验链:登录 → 组织成员 → 图结构(400)→ 连线语义(422)
+/// 保存指定工作流的图(?workflowId=;缺省回退默认)。
+/// 校验链:登录 → 组织成员 → 图结构(400)→ 连线语义(422)
 export async function PUT(
   request: NextRequest,
   { params }: { params: Promise<{ projectId: string }> },
@@ -15,17 +18,7 @@ export async function PUT(
   }
 
   const { projectId } = await params
-  const project = await prisma.project.findFirst({
-    where: {
-      id: projectId,
-      deletedAt: null,
-      organization: {
-        deletedAt: null,
-        members: { some: { userId: session.user.id, deletedAt: null } },
-      },
-    },
-    select: { id: true },
-  })
+  const project = await findAccessibleProject(projectId, session.user.id)
   if (!project) {
     return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
   }
@@ -43,17 +36,16 @@ export async function PUT(
     )
   }
 
-  const workflow = await prisma.workflowDefinition.findFirst({
-    where: { projectId, deletedAt: null },
-    orderBy: { createdAt: "asc" },
-    select: { id: true },
-  })
-  if (!workflow) {
+  const workflowId = await resolveWorkflowId(
+    { projectId, requestedId: request.nextUrl.searchParams.get("workflowId") },
+    prisma,
+  )
+  if (!workflowId) {
     return NextResponse.json({ error: "工作流不存在" }, { status: 404 })
   }
 
   const updated = await prisma.workflowDefinition.update({
-    where: { id: workflow.id },
+    where: { id: workflowId },
     data: {
       graph: parsed.data as Prisma.InputJsonValue,
       version: { increment: 1 },

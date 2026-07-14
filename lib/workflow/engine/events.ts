@@ -2,6 +2,8 @@
 // 进程内执行(D3)下引擎和 SSE 在同一进程,不需要跨进程发布;
 // 将来搬进 worker 时,把这层换成 Redis pub/sub,接口不变。
 
+import type { NodeActivity } from "../node-spec"
+
 export type RunEvent =
   | {
       type: "run"
@@ -15,6 +17,12 @@ export type RunEvent =
       status: string
       output?: unknown
       error?: string | null
+    }
+  | {
+      // 节点内部循环的一步活动(如 Agent 调了哪个工具);临时事件,不落库
+      type: "activity"
+      nodeId: string
+      activity: NodeActivity
     }
 
 type Listener = (event: RunEvent) => void

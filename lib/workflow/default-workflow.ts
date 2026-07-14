@@ -35,33 +35,4 @@ export function buildDefaultGraph(): WorkflowGraph {
   }
 }
 
-export type DefaultWorkflowDatabase = {
-  workflowDefinition: {
-    findFirst(args: unknown): Promise<{ id: string; graph: unknown } | null>
-    create(args: unknown): Promise<{ id: string; graph: unknown }>
-  }
-}
-
-/// 取项目的默认工作流;不存在则用种子图创建(D2:单默认工作流)
-export async function getOrCreateDefaultWorkflow(
-  input: { projectId: string; createdById: string },
-  database: DefaultWorkflowDatabase,
-) {
-  const existing = await database.workflowDefinition.findFirst({
-    where: { projectId: input.projectId, deletedAt: null },
-    orderBy: { createdAt: "asc" },
-    select: { id: true, graph: true },
-  })
-  if (existing) return existing
-
-  return database.workflowDefinition.create({
-    data: {
-      projectId: input.projectId,
-      name: DEFAULT_WORKFLOW_NAME,
-      status: "draft",
-      graph: buildDefaultGraph(),
-      createdById: input.createdById,
-    },
-    select: { id: true, graph: true },
-  })
-}
+// 多工作流的列表/选择/新建/重命名见 project-workflows.ts,统一复用这里的种子图。

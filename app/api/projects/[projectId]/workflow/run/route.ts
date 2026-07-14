@@ -4,7 +4,8 @@ import { z } from "zod"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { validateGraph, workflowGraphSchema } from "@/lib/workflow/graph"
-import { getOrCreateDefaultWorkflow } from "@/lib/workflow/default-workflow"
+import { findAccessibleProject } from "@/lib/workflow/project-access"
+import { resolveWorkflowId } from "@/lib/workflow/project-workflows"
 import { executeRun } from "@/lib/workflow/engine/executor"
 
 const runInputSchema = z.object({
@@ -22,17 +23,7 @@ export async function POST(
   }
 
   const { projectId } = await params
-  const project = await prisma.project.findFirst({
-    where: {
-      id: projectId,
-      deletedAt: null,
-      organization: {
-        deletedAt: null,
-        members: { some: { userId: session.user.id, deletedAt: null } },
-      },
-    },
-    select: { id: true },
-  })
+  const project = await findAccessibleProject(projectId, session.user.id)
   if (!project) {
     return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
   }
@@ -42,10 +33,20 @@ export async function POST(
     return NextResponse.json({ error: "输入参数不合法" }, { status: 400 })
   }
 
-  const workflow = await getOrCreateDefaultWorkflow(
-    { projectId, createdById: session.user.id },
+  const workflowId = await resolveWorkflowId(
+    { projectId, requestedId: request.nextUrl.searchParams.get("workflowId") },
     prisma,
   )
+  if (!workflowId) {
+    return NextResponse.json({ error: "工作流不存在" }, { status: 404 })
+  }
+  const workflow = await prisma.workflowDefinition.findUnique({
+    where: { id: workflowId },
+    select: { id: true, graph: true },
+  })
+  if (!workflow) {
+    return NextResponse.json({ error: "工作流不存在" }, { status: 404 })
+  }
 
   /* 同一工作流同时只允许一个进行中的 run */
   const active = await prisma.workflowRun.findFirst({

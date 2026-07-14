@@ -23,6 +23,23 @@ export type AiGateway = {
     quality?: string
   }): Promise<string>
 
+  /// 提交 TTS 任务,返回 taskId
+  createSpeechTask(params: {
+    prompt: string
+    speechRate?: number
+    format?: string
+  }): Promise<string>
+
+  /// 提交图生视频任务,返回 taskId
+  createVideoTask(params: {
+    prompt: string
+    imageUrls: string[]
+    model?: string
+    durationSec?: number
+    quality?: string
+    aspectRatio?: string
+  }): Promise<string>
+
   /// 轮询任务直到完成,返回结果 URL 列表
   pollTask(taskId: string, options?: { timeoutMs?: number }): Promise<string[]>
 }
