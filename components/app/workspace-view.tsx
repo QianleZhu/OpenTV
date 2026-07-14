@@ -39,9 +39,9 @@ export function WorkspaceView({
       <div className="flex flex-col gap-1">
         <p className="text-sm text-muted-foreground">{greeting}</p>
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <h2 className="font-heading text-3xl font-medium tracking-tight text-ink">你的创作</h2>
+          <h2 className="font-heading text-3xl font-semibold tracking-tight text-ink">你的创作</h2>
           <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 rounded-full border border-border bg-card px-3.5 py-2 text-sm text-muted-foreground sm:hidden">
+            <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-3.5 py-2 text-sm text-muted-foreground shadow-sm sm:hidden">
               <Search className="h-4 w-4" />
               <input
                 value={query}
@@ -60,8 +60,8 @@ export function WorkspaceView({
           { label: "项目", value: projects.length },
           { label: "进行中", value: projects.filter((p) => p.status === "active").length },
         ].map((s) => (
-          <div key={s.label} className="rounded-xl border border-border bg-card px-4 py-3">
-            <p className="font-heading text-2xl font-medium text-ink tabular-nums">{s.value}</p>
+          <div key={s.label} className="rounded-xl border border-border bg-card px-4 py-3 shadow-sm">
+            <p className="font-heading text-2xl font-semibold text-ink tabular-nums">{s.value}</p>
             <p className="mt-0.5 text-xs text-muted-foreground">{s.label}</p>
           </div>
         ))}
@@ -73,10 +73,10 @@ export function WorkspaceView({
           <button
             key={f.key}
             onClick={() => setFilter(f.key)}
-            className={`shrink-0 rounded-full border px-4 py-1.5 text-sm transition-colors ${
+            className={`shrink-0 rounded-lg border px-3.5 py-1.5 text-sm font-medium transition-colors ${
               filter === f.key
                 ? "border-ink bg-ink text-paper"
-                : "border-border bg-card text-muted-foreground hover:text-ink"
+                : "border-border bg-card text-muted-foreground hover:border-foreground/20 hover:text-ink"
             }`}
           >
             {f.label}
@@ -88,10 +88,10 @@ export function WorkspaceView({
       <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {/* new project tile */}
         <motion.button
-          whileHover={{ y: -6 }}
-          transition={{ type: "spring", stiffness: 300, damping: 24 }}
+          whileHover={{ y: -2 }}
+          transition={{ type: "spring", stiffness: 400, damping: 30 }}
           onClick={() => setOpen(true)}
-          className="flex min-h-[15rem] flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-card/50 text-muted-foreground transition-colors hover:border-vermilion/50 hover:text-ink"
+          className="flex min-h-[15rem] flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-card/40 text-muted-foreground transition-colors hover:border-foreground/25 hover:bg-card hover:text-ink"
         >
           <span className="flex h-12 w-12 items-center justify-center rounded-full bg-ink text-paper">
             <Plus className="h-5 w-5" />

@@ -41,7 +41,7 @@ export function AppSidebar() {
         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-ink text-paper">
           <Sparkles className="h-4 w-4" />
         </span>
-        <span className="font-heading text-xl font-medium tracking-tight text-ink">Inspira</span>
+        <span className="font-heading text-xl font-semibold tracking-tight text-ink">Inspira</span>
       </Link>
 
       {/* main nav */}
@@ -65,13 +65,13 @@ export function AppSidebar() {
         {/* credits widget */}
         <Link
           href="/billing"
-          className="group mx-1 mb-2 rounded-xl border border-border bg-card p-3.5 transition-colors hover:border-vermilion/40"
+          className="group mx-1 mb-2 rounded-xl border border-border bg-card p-3.5 shadow-sm transition-colors hover:border-foreground/20"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs text-muted-foreground">本月积分</span>
             <ChevronRight className="h-3.5 w-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
           </div>
-          <p className="mt-1 font-heading text-2xl font-medium text-ink tabular-nums">
+          <p className="mt-1 font-heading text-2xl font-semibold text-ink tabular-nums">
             {CREDIT_ACCOUNT.balance.toLocaleString()}
           </p>
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">

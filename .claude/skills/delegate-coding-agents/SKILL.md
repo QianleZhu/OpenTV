@@ -27,9 +27,10 @@ description: 在本项目中，遇到可以外包给本机 CLI 智能体的开�
 ```bash
 # 让它产出某个组件的完整代码（推荐：只产代码，Claude 审查后落库）
 agy -p "<把完整需求+技术栈+设计token+约束写清楚，要求只输出单个 ```tsx 代码块>" \
-  --model gemini-3.1-pro-preview --add-dir .
+  --model "Gemini 3.1 Pro (High)" --add-dir .
 ```
-- `-p` = 非交互打印模式；`--add-dir .` 让它能读本项目上下文；`--model gemini-3.1-pro-preview` 用更强的模型。
+- `-p` = 非交互打印模式；`--add-dir .` 让它能读本项目上下文；`--model "Gemini 3.1 Pro (High)"` 用更强的模型。
+- **模型名要用 `agy models` 列出的「显示名」原样带引号**（如 `"Gemini 3.1 Pro (High)"`、`"Gemini 3.5 Flash (High)"`）。旧的 `gemini-3.1-pro-preview` 这类 ID 已失效，传了会**立刻报错退出 / 卡住不出稿**。
 - 真实任务通常要 **30s–几分钟**，用后台运行（`run_in_background`），完成后再读输出文件。
 - 默认**让它「只产代码」、Claude 来落库**，不让它直接改仓库（质量/配色一致性可控）。需要它直接改文件时再加 `--dangerously-skip-permissions`，且改完必须 `git diff` 审查。
 
@@ -52,8 +53,14 @@ codex exec review                                             # 同上（exec �
 ## 本项目要传给它们的硬约束（粘贴用）
 
 - 技术栈：Next.js 16 App Router + React 19 + TS；`"use client"` 用于交互组件。
-- 样式：Tailwind v4，只用已有 token，**严禁新颜色 / 紫色 / AI 渐变**。颜色：`bg-paper bg-card text-ink text-vermilion(唯一强调色) border-border text-muted-foreground bg-ink text-paper`；字体：标题 `font-heading`（Fraunces），标签 `font-mono`；暖纸亮底 + 单一朱砂、克制留白。
-- 动画：`motion`（motion/react）、`gsap` + `ScrollTrigger`（`registerPlugin` + `gsap.context()` + `ctx.revert()`）。
+- 设计语言 = **v0/Vercel 高级感：单色中性 + 一个克制蓝色强调**（2026-07 从旧的「暖纸+朱砂」改版）。留白克制、层次靠细边框 + 极轻阴影，不靠重色块。
+- 样式：Tailwind v4，只用已有 token，**严禁新颜色 / 十六进制色 / 紫色 / AI 渐变 / 新依赖**。可用 token：
+  - 中性：`bg-background`(页面浅灰) `bg-card`(纯白卡片) `bg-paper` `text-ink`(近黑) `text-foreground` `text-muted-foreground`(次级灰) `border-border` `bg-muted` `bg-accent`(浅灰 hover 底) `bg-ink text-paper`(实心黑按钮)
+  - **唯一强调蓝**(令牌名历史遗留叫 vermilion,值其实是蓝,只用于 选中/焦点/链接/进行中)：`text-vermilion` `bg-vermilion` `ring-vermilion` `border-vermilion`
+  - 语义色：`text-destructive`/`bg-destructive`(删除/错误=红) `text-sage`(成功=绿)
+- 卡片惯例：`rounded-xl border border-border bg-card shadow-sm`，hover `hover:border-foreground/20 hover:shadow-md`；标题 `font-semibold tracking-tight`。
+- 字体：标题走 `font-heading`（现已指向 Geist 无衬线,**不要衬线**）；标签/端口名/代码 `font-mono`。
+- 动画：`motion`（motion/react）克制微动(hover 位移≤2px 或阴影变化,spring ~stiffness 400/damping 30)；`gsap` + `ScrollTrigger`（`registerPlugin` + `gsap.context()` + `ctx.revert()`）。
 - 图标 `lucide-react`；图片 `next/image` 且有意义的中文 `alt`。
 - 数据从 `lib/*.ts` / 同目录 data 文件 import，不要改数据层。
 
@@ -66,4 +73,6 @@ codex exec review                                             # 同上（exec �
 ## 调整记录（Changelog）— 这是活文档，发现更优分工就更新上面表格并在此追加
 
 - 2026-06：首次建立。实测 **agy(gemini-3.1-pro-preview) 做前端组件**（杂志式结果墙、Agent 对话演示）效果好，产物配色守约、一次编译通过。codex 的审查/测试分工为初始判断，待用后回填验证。
+- 2026-07：全站改版为 v0 单色 + 克制蓝（详见根 CLAUDE.md「设计语言」段）。已更新上方「硬约束」的配色/字体/卡片惯例——旧的暖纸+朱砂已作废，勿再照抄历史 prompt。
+- 2026-07：**模型名格式变了**。`--model gemini-3.1-pro-preview` 已失效（会立刻报错「not recognized」并退出，若在后台会表现为长时间 0 字节不出稿）。现在必须用 `agy models` 的显示名原样带引号，如 `--model "Gemini 3.1 Pro (High)"`。上方示例已改。
 - （后续：当某工具在某类任务上明显更好/更差，Claude 直接修改本文件的「何时用谁」表，并在此记录一行观察。）

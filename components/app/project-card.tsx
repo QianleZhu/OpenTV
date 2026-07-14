@@ -15,10 +15,10 @@ const statusMeta: Record<ProjectStatus, { label: string; className: string }> = 
 export function ProjectCard({ project }: { project: ProjectSummary }) {
   const st = statusMeta[project.status]
   return (
-    <motion.div whileHover={{ y: -6 }} transition={{ type: "spring", stiffness: 300, damping: 24 }}>
+    <motion.div whileHover={{ y: -2 }} transition={{ type: "spring", stiffness: 400, damping: 30 }}>
       <Link
         href={`/projects/${project.id}`}
-        className="group block overflow-hidden rounded-2xl border border-border bg-card transition-colors hover:border-vermilion/40"
+        className="group block overflow-hidden rounded-xl border border-border bg-card shadow-sm transition-all hover:border-foreground/20 hover:shadow-md"
       >
         <div className="relative aspect-[16/10] overflow-hidden bg-ink">
           <Image
@@ -51,7 +51,7 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
         </div>
 
         <div className="p-4">
-          <h3 className="font-heading text-lg font-medium text-ink">{project.name}</h3>
+          <h3 className="font-heading text-base font-semibold tracking-tight text-ink">{project.name}</h3>
           <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
             {project.topic || "还没写简介,先和 Agent 聊聊看。"}
           </p>

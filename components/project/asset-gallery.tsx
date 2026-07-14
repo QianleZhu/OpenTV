@@ -39,7 +39,7 @@ function AssetCard({
   const [deleting, setDeleting] = useState(false)
 
   return (
-    <div className="group relative overflow-hidden rounded-xl border border-border bg-card">
+    <div className="group relative overflow-hidden rounded-xl border border-border bg-card shadow-sm transition-shadow hover:shadow-md">
       <div className="flex aspect-square items-center justify-center bg-background">
         {asset.kind === "image" && url ? (
           <ImageZoom src={url} alt={asset.kind} className="h-full w-full object-cover" />
@@ -73,7 +73,7 @@ function AssetCard({
           )}
           <button
             onClick={() => setConfirming(true)}
-            className="text-muted-foreground transition-colors hover:text-vermilion"
+            className="text-muted-foreground transition-colors hover:text-destructive"
             title="删除"
           >
             <Trash2 className="h-3.5 w-3.5" />
@@ -92,7 +92,7 @@ function AssetCard({
                 await onDelete(asset.id)
               }}
               disabled={deleting}
-              className="inline-flex items-center gap-1.5 rounded-md bg-vermilion px-3 py-1.5 text-xs font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md bg-destructive px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               {deleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               删除
@@ -142,13 +142,13 @@ export function AssetGallery({
   return (
     <div className="mx-auto w-full max-w-5xl px-5 pb-24 pt-6 sm:px-8 lg:pt-10">
       <div>
-        <h1 className="font-heading text-2xl font-medium tracking-tight text-ink sm:text-3xl">素材库</h1>
+        <h1 className="font-heading text-2xl font-semibold tracking-tight text-ink sm:text-3xl">素材库</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
           工作流跑出的产物经人工审查后「保存到素材库」,汇总在这里随时取用。
         </p>
       </div>
 
-      {error && <p className="mt-3 text-xs text-vermilion">{error}</p>}
+      {error && <p className="mt-3 text-xs text-destructive">{error}</p>}
 
       {items.length === 0 ? (
         <div className="mt-8 flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
@@ -168,8 +168,10 @@ export function AssetGallery({
                 <button
                   key={k}
                   onClick={() => setFilter(k)}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm transition-colors ${
-                    active ? "bg-ink text-paper" : "border border-border text-muted-foreground hover:text-ink"
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                    active
+                      ? "border-ink bg-ink text-paper"
+                      : "border-border bg-card text-muted-foreground hover:border-foreground/20 hover:text-ink"
                   }`}
                 >
                   {Icon && <Icon className="h-3.5 w-3.5" />}

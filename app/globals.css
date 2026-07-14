@@ -5,7 +5,8 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-heading: var(--font-serif);
+  /* v0 观感:标题也走 Geist 无衬线(不再用 Fraunces 衬线),更冷淡现代 */
+  --font-heading: var(--font-sans);
   /* 全部本地自托管（@fontsource）。Latin 用 Geist / Fraunces，CJK 用系统宋体/黑体兜底 */
   --font-serif: "Fraunces Variable", "Songti SC", "STSong", "Noto Serif SC",
     Georgia, serif;
@@ -62,56 +63,58 @@
 
 :root {
   color-scheme: light;
-  --radius: 0.5rem;
+  --radius: 0.625rem;
 
-  /* Warm editorial paper + ink palette */
-  --background: oklch(0.965 0.013 83);
-  --foreground: oklch(0.225 0.012 56);
+  /* v0 中性单色系:近黑墨、纯白卡片、多级中性灰、细边框。零色相(hue/chroma=0)。 */
+  --background: oklch(0.98 0 0);       /* 页面:极浅灰,衬托白卡片 */
+  --foreground: oklch(0.205 0 0);      /* 近黑主文字 */
 
-  --paper: oklch(0.965 0.013 83);
-  --ink: oklch(0.205 0.012 56);
+  --paper: oklch(0.99 0 0);            /* 深底上的反色文字/图标 */
+  --ink: oklch(0.205 0 0);             /* 近黑:实心按钮 / 强调文字 */
 
-  --card: oklch(0.985 0.008 86);
-  --card-foreground: oklch(0.225 0.012 56);
-  --popover: oklch(0.985 0.008 86);
-  --popover-foreground: oklch(0.225 0.012 56);
+  --card: oklch(1 0 0);                /* 卡片:纯白,靠细边框 + 微阴影浮起 */
+  --card-foreground: oklch(0.205 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.205 0 0);
 
-  /* Vermilion / 朱砂红 brand accent */
-  --primary: oklch(0.55 0.182 33);
-  --primary-foreground: oklch(0.98 0.012 85);
-  --vermilion: oklch(0.55 0.182 33);
+  /* 实心主按钮 = 黑(v0 经典) */
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
 
-  --secondary: oklch(0.92 0.013 80);
-  --secondary-foreground: oklch(0.265 0.012 56);
+  /* 唯一的克制强调色(蓝):链接 / 选中 / 焦点 / 关键 CTA。原 --vermilion 令牌沿用,值改为蓝 */
+  --vermilion: oklch(0.55 0.19 256);
 
-  --muted: oklch(0.925 0.013 80);
-  --muted-foreground: oklch(0.485 0.018 58);
+  --secondary: oklch(0.965 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
 
-  --accent: oklch(0.9 0.015 78);
-  --accent-foreground: oklch(0.265 0.012 56);
+  --muted: oklch(0.965 0 0);
+  --muted-foreground: oklch(0.556 0 0); /* 次级灰文字 */
 
-  /* Sage / muted secondary for workflow nodes */
-  --sage: oklch(0.62 0.058 145);
+  --accent: oklch(0.968 0 0);          /* hover / 选中 的浅灰底 */
+  --accent-foreground: oklch(0.205 0 0);
 
-  --destructive: oklch(0.55 0.182 33);
-  --border: oklch(0.86 0.016 74);
-  --input: oklch(0.86 0.016 74);
-  --ring: oklch(0.55 0.182 33);
+  /* 状态色:成功绿(状态点等),独立于强调蓝 */
+  --sage: oklch(0.62 0.13 155);
 
-  --chart-1: oklch(0.55 0.182 33);
-  --chart-2: oklch(0.62 0.058 145);
-  --chart-3: oklch(0.65 0.12 70);
-  --chart-4: oklch(0.485 0.018 58);
-  --chart-5: oklch(0.305 0.012 56);
+  --destructive: oklch(0.577 0.22 27); /* 危险红(删除等) */
+  --border: oklch(0.922 0 0);          /* 细中性边框 */
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.55 0.19 256);        /* 焦点环 = 强调蓝 */
 
-  --sidebar: oklch(0.985 0.008 86);
-  --sidebar-foreground: oklch(0.225 0.012 56);
-  --sidebar-primary: oklch(0.55 0.182 33);
-  --sidebar-primary-foreground: oklch(0.98 0.012 85);
-  --sidebar-accent: oklch(0.9 0.015 78);
-  --sidebar-accent-foreground: oklch(0.265 0.012 56);
-  --sidebar-border: oklch(0.86 0.016 74);
-  --sidebar-ring: oklch(0.55 0.182 33);
+  --chart-1: oklch(0.55 0.19 256);
+  --chart-2: oklch(0.62 0.13 155);
+  --chart-3: oklch(0.65 0 0);
+  --chart-4: oklch(0.45 0 0);
+  --chart-5: oklch(0.3 0 0);
+
+  --sidebar: oklch(0.99 0 0);          /* 侧栏:近白 */
+  --sidebar-foreground: oklch(0.205 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.968 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.55 0.19 256);
 }
 
 @layer base {

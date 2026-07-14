@@ -79,13 +79,21 @@ Mapping to the product's two layers: `projects/[id]/chat` = planning layer (Agen
 
 - **Never load CJK fonts via `next/font/google`.** Turbopack can't resolve the CJK
   font `src` (and it needs the network), which crashes `dev`/`build`. CJK glyphs fall
-  back to a **system stack** (Songti / PingFang) defined in `app/globals.css`; Latin
-  display uses Fraunces + Geist via `next/font`. See the comment in `app/layout.tsx`.
+  back to a **system stack** (PingFang / 宋体) defined in `app/globals.css`; Latin
+  text uses Geist via `next/font`. Headings also use Geist — `--font-heading` points at
+  `--font-sans` (Fraunces is still wired up but the v0 direction is all-Geist).
 - **Product mock data remains in the `*-data.ts` modules.** Authentication and
   account features are real server-backed flows; do not replace them with mocks.
-- **Design tokens / theme** are CSS variables in `app/globals.css` (`@theme` block):
-  warm paper/ink palette + a single vermilion (朱砂) accent. Reuse these, don't
-  hardcode colors. One accent color for the whole app.
+- **Design language = "v0 高级感": monochrome + one restrained accent.** Design tokens
+  are CSS variables in `app/globals.css` (`:root`, surfaced via the `@theme inline`
+  block). The palette is neutral (zero-chroma near-black ink, off-white page, pure-white
+  cards, thin neutral borders) with a **single blue accent** carried by the historical
+  `--vermilion` token (value repointed to blue) — used only for active/selected/focus/
+  links, never as decoration. `--destructive` (red) is for delete/error, `--sage`
+  (green) for success/status. Reuse tokens (`bg-card`, `text-ink`, `border-border`,
+  `text-vermilion`, `text-destructive`, `text-muted-foreground`), don't hardcode colors.
+  Card idiom: `rounded-xl border border-border bg-card shadow-sm`, hover
+  `hover:border-foreground/20 hover:shadow-md`; headings `font-semibold tracking-tight`.
 - **Route groups:** `(app)` wraps the logged-in shell; `projects/[id]` wraps the
   project workspace. Add app pages under the matching group so they inherit nav.
 - **Heavy/3D/interactive components** are client components (`"use client"`) and the
