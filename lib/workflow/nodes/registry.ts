@@ -3,6 +3,7 @@
 
 import type { WorkflowNodeDefinition } from "../node-spec"
 import { inspirationInputNode } from "./inspiration-input"
+import { contentInputNode } from "./content-input"
 import { assetInputNode } from "./asset-input"
 import { publishNode } from "./publish"
 import { scriptNode } from "./script"
@@ -18,6 +19,7 @@ import { agentNode } from "./agent"
 export const WORKFLOW_NODES: WorkflowNodeDefinition[] = [
   // 结构节点:图的起点与终点
   inspirationInputNode,
+  contentInputNode,
   assetInputNode,
   publishNode,
   // 功能节点(固定库):稳定、可观测的标准能力

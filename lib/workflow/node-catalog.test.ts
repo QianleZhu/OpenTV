@@ -184,6 +184,7 @@ describe("configFields", () => {
       "multiselect",
       "schemaFields",
       "assetRef",
+      "contentRef",
     ]
     for (const node of NODE_CATALOG) {
       for (const field of node.configFields ?? []) {

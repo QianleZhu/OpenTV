@@ -6,10 +6,15 @@ import { prisma } from "@/lib/db"
 import { validateGraph, workflowGraphSchema } from "@/lib/workflow/graph"
 import { findAccessibleProject } from "@/lib/workflow/project-access"
 import { resolveWorkflowId } from "@/lib/workflow/project-workflows"
+import { getContentObject } from "@/lib/content/store"
+import { selectDataAtPath } from "@/lib/content/select"
+import { CONTENT_SLICE_KEY } from "@/lib/workflow/nodes/content-input"
 import { executeRun } from "@/lib/workflow/engine/executor"
 
 const runInputSchema = z.object({
   topic: z.string().trim().max(120).optional(),
+  /// content_input 迭代数组时,本次运行取第几项(系列生产按集递增)
+  itemIndex: z.number().int().min(0).optional(),
 })
 
 /// 触发一次运行:快照当前图 + 输入参数,进程内异步执行(D3)
@@ -73,13 +78,49 @@ export async function POST(
     )
   }
 
+  /* 内容绑定:解析每个 content_input 绑定的切片,按 nodeId 塞进 inputParams
+     (D7:跨运行信息只走输入),并在 run 上留痕主来源。绑定的对象缺失则直接拒绝。 */
+  const inputParams: Record<string, unknown> = { topic: parsed.data.topic ?? "" }
+  const contentSlices: Record<string, unknown> = {}
+  let contentObjectId: string | null = null
+  let itemSelector: Prisma.InputJsonValue | undefined
+
+  for (const node of graph.data.nodes) {
+    if (node.type !== "content_input") continue
+    const boundId =
+      typeof node.config?.contentObjectId === "string" ? node.config.contentObjectId : null
+    if (!boundId) continue // 未绑定的 content_input 会在执行时报错
+
+    const object = await getContentObject(projectId, boundId, prisma)
+    if (!object) {
+      return NextResponse.json(
+        { error: "内容输入节点绑定的内容对象不存在或已删除,请重新绑定" },
+        { status: 422 },
+      )
+    }
+    const path = typeof node.config?.selectorPath === "string" ? node.config.selectorPath : ""
+    const iterate = node.config?.iterate === true
+    const index = iterate ? parsed.data.itemIndex ?? 0 : undefined
+    contentSlices[node.id] = selectDataAtPath(object.data, path, index) ?? null
+    // 主来源留痕(取第一个绑定的);多来源的完整消费在 __content map 里
+    if (!contentObjectId) {
+      contentObjectId = object.id
+      itemSelector = { path, index: index ?? null }
+    }
+  }
+  if (Object.keys(contentSlices).length > 0) {
+    inputParams[CONTENT_SLICE_KEY] = contentSlices
+  }
+
   const run = await prisma.workflowRun.create({
     data: {
       workflowDefinitionId: workflow.id,
       projectId,
       status: "queued",
-      inputParams: { topic: parsed.data.topic ?? "" },
+      inputParams: inputParams as Prisma.InputJsonValue,
       graphSnapshot: graph.data as Prisma.InputJsonValue,
+      contentObjectId,
+      ...(itemSelector !== undefined ? { itemSelector } : {}),
       createdById: session.user.id,
     },
     select: { id: true },

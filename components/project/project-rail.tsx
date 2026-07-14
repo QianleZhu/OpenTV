@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   MessagesSquare,
   BookOpen,
+  Library,
   Plug,
   Workflow,
   FolderOpen,
@@ -21,6 +22,7 @@ import {
 const tabs = [
   { seg: "", label: "概览", icon: LayoutDashboard },
   { seg: "chat", label: "Agent 对话", icon: MessagesSquare },
+  { seg: "content", label: "内容库", icon: Library },
   { seg: "workflow", label: "工作流", icon: Workflow },
   { seg: "knowledge", label: "知识库", icon: BookOpen },
   { seg: "mcp", label: "MCP", icon: Plug },

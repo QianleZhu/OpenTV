@@ -2,7 +2,7 @@
 
 > 本文记录**当前代码里实际有什么**,以及**接下来要做什么**。
 > 产品「为什么这样设计」见 [../doc/product.md](../doc/product.md);本文只谈现状与待办。
-> 最后更新:2026-06-28
+> 最后更新:2026-07-14
 
 ---
 
@@ -13,7 +13,8 @@
 - ✅ 所有**页面、布局、交互、流程**都已经搭出来,能点、能看、能走通整条产品动线。
 - ✅ 登录/注册、服务端会话、个人资料、密码安全、邮件 OTP、Redis 限流和 OSS 头像已接入真实后端。
 - ✅ **项目数据已真实化**:workspace 列表/新建、项目概览(身份+统计)走 PostgreSQL;内容引擎 5 张表已落库。
-- ⚠️ 项目子页面(chat/workflow/knowledge/assets 等)、市场、计费仍读取 `lib/*-data.ts` 的 mock;真实 AI 与工作流引擎尚未接入。
+- ✅ **制作层(工作流)已端到端打通**:自研 DAG 引擎 + ComfyUI 式节点系统(`lib/workflow/`)+ 真实 AI(Evolink,`lib/ai/`)+ React Flow 画布(搭建/运行/观测);一个项目多工作流、逐节点选模型、提示词注入、结构化(JSON schema)输出、SSE 实时进度。
+- ⚠️ **策划层(chat Agent)、知识库、MCP、assets/team、市场、计费**仍读取 `lib/*-data.ts` 的 mock;工作流里 `compose`(剪辑合成)/`publish`(发布)两节点仍为桩。
 
 ---
 
@@ -151,12 +152,12 @@ projects/[id] —— 单个项目工作区(共享项目导航)
 |---|---|---|---|
 | `chat` | 🟢 | 与策划 Agent 对话;消息含**思考步骤**(回顾讲过谁、核对史实、找钩子)与**产出的灵感卡**(集号/角色/角度);可「送进工作流」 | **策划层**(有记忆、留钩子) |
 | `knowledge` | 🟢 | 知识库文档列表,状态(ready/processing/failed)、范围(shared/private) | 策划层的工具/知识库 |
-| `workflow` | 🟢 | 制作工作流**无限画布**:节点(触发/Agent/工具)+ 连线;节点内部展示调用什么工具、在想什么、上游产物、进度、产出的图片/视频。流水线:灵感入口 → 文案 → 配图 → 配音 → 运镜剪辑 → 成片 → 发布 | **制作层**(确定性流水线,节点可为 Agent) |
+| `workflow` | 🟢 **已真实化** | ComfyUI 式画布:类型化端口连线、节点选择器、配置抽屉、自动保存、撤销/重做;**一个项目多工作流**(右上角切换,`?w=` 在 URL);手动点击运行 → DAG 引擎执行 → SSE 实时进度 + 节点着色 + Agent 循环活动时间线;运行历史。数据走 PostgreSQL(`workflow_definition`/`workflow_run`/`run_step`) | **制作层**(确定性流水线,节点可为 Agent) |
 | `assets` | 🟢 | 资产库:脚本/图片/音频/成片 | 灵感库的产物 |
 | `mcp` | 🟢 | MCP 工具连接,状态(connected/disconnected/error) | 工具层 |
 | `team` | 🟢 | 成员与权限(owner/admin/editor/viewer) | 协作 |
 
-- 数据:`lib/project-data.ts`、`lib/workflow-data.ts`。
+- 数据:`workflow` 走 PostgreSQL(引擎 + 图 + 运行);其余子页仍读 `lib/project-data.ts`。
 
 ### 5. 市场 `/market` — 🟢
 - 五个可发布维度:内容线 / 风格预设 / 知识库 / MCP 工具 / 工作流模板。
@@ -190,21 +191,27 @@ projects/[id] —— 单个项目工作区(共享项目导航)
 - [ ] MCP 工具真实连接
 - [ ] **聊天 → 工作流固化**:Agent 回看对话用过的节点,按端口类型自动连成工作流图(可自然语言/手动再编辑)
 
-### P1 · 制作层(工作流范式)
-- [x] **工作流引擎 MVP**(自研 DAG 调度器,不用 LangGraph——它留给后续 Agent 层):
+### P1 · 制作层(工作流范式)—— 已端到端打通
+- [x] **工作流引擎**(自研 DAG 调度器,不用 LangGraph——留给后续 Agent 层):
       波次推进、扇出并行、失败级联、断点续跑、取消、环检测;进程内执行 + SSE 实时进度;
-      画布运行观测(节点状态/运行结果/编辑锁定);节点执行仍为**桩**,待接真 AI adapter
-- [x] **节点目录(Node Catalog)实现**:结构 + 功能 + 扩展(Interface/Agent)三类 11 节点,含描述与配置字段规格
-- [x] 端口类型系统:`text/image/audio/video/structured`,连线实时校验类型匹配 + 扇入=1(扇出无限)
-- [x] **工作流画布真实化**(ComfyUI 式):React Flow 编辑器、类型化端口连线、节点选择器(分类+搜索)、
-      节点配置抽屉(提示词/温度/尺寸等)、自动保存(PUT + validateGraph 兜底)、撤销/重做;
-      单默认工作流 get-or-create,graph 落 `workflow_definition` 表
-- [~] 各功能节点真实实现:**文案(chat)与生图(gpt-image-2/Nano Banana/Seedream)已接真**,
-      配音 → 生视频 → 剪辑合成仍为桩(Evolink 同一套任务模式,机械复制)
-- [ ] 中间产物落盘(产物转存 OSS)、单节点重跑 UI(引擎已支持断点续跑)
-- [x] 可替换 **adapter 层**:`AiGateway` 能力接口(lib/ai/gateway.ts),执行器只依赖接口;
-      Evolink 客户端为第一个实现,节点级模型选择(生图三模型/文案自由填)已通
-- [ ] 制作页:从灵感库选集、调整顺序、触发制作、观测进度(画布已真实化,待接执行引擎)
+      画布运行观测(节点状态/运行结果/编辑锁定);**已接真实节点执行**(不再是桩)
+- [x] **节点系统(ComfyUI 范式)**:`lib/workflow/node-spec.ts` 规范——一个节点 = 声明 + `execute` 一体,
+      在 `nodes/registry.ts` 登记;结构 + 功能 + 扩展(Interface/Agent)三类共 12 节点;
+      结构化输出端口声明字段 schema(静态或配置驱动),下游据此感知
+- [x] 端口类型系统:`text/image/audio/video/structured`,连线实时校验类型匹配 + 扇入=1(扇出无限);
+      端口条件显隐(`showWhen`,如 Agent 结构化/文本输出二选一)
+- [x] **工作流画布真实化**(ComfyUI 式):React Flow 编辑器、类型化端口连线、节点选择器、
+      配置抽屉、自动保存(PUT + validateGraph 兜底)、撤销/重做;**一个项目多工作流**(切换器,`?w=` 在 URL);
+      运行历史;Agent 循环活动时间线
+- [x] **产物转存 OSS**(模板收口,只碰媒体端口);产物公开可读(资产库真实化后改私有+签名)
+- [x] 可替换 **adapter 层**:`AiGateway` 能力接口(`lib/ai/gateway.ts`),执行器只依赖接口;
+      Evolink 客户端为第一个实现;**模型注册表**(`lib/ai/model-registry.ts`)维护规范 ID→供应商 ID,节点级选模型
+- [x] **Agent 节点**(Vercel AI SDK):挂载工具的代理循环、JSON schema 结构化输出、
+      提示词模板注入(`{{input.字段}}`/`{{topic}}`)、循环活动实时上报
+- [~] 各功能节点真实实现:**文案 / 生图 / 生视频 / 配音 / Agent / Interface / 字段提取 / 过滤已接真**;
+      `compose`(剪辑合成,需 ffmpeg)与 `publish`(发布)仍为桩
+- [ ] 单节点重跑 UI(引擎已支持断点续跑)、知识库工具挂载(待知识库真实化)、MCP 工具经 AI SDK 接入
+- [ ] 制作页:从灵感库选集、调整顺序、触发制作(画布与引擎已就绪,待策划层灵感卡真实化)
 
 ### P2 · 周边
 - [ ] 市场真实化:发布 / star / fork / 血缘
@@ -225,4 +232,7 @@ projects/[id] —— 单个项目工作区(共享项目导航)
 
 1. **中文字体不要走 `next/font/google`**。Turbopack 解析不了 CJK 字体的 `src`,且依赖外网,会导致 `dev`/`build` 崩溃。CJK 由 `app/globals.css` 的系统字体栈兜底(宋体/黑体),Latin 才用 Fraunces / Geist。详见 `CLAUDE.md`。
 2. **只用 npm**,不要混用 pnpm(锁文件只保留 `package-lock.json`)。
-3. 所有业务数据现在都是 `lib/*.ts` 的 mock,**不是**真实接口。
+3. **工作流(制作层)已真实化,走 PostgreSQL**;其余业务数据(市场、计费、chat/knowledge/assets 等子页)仍是 `lib/*-data.ts` 的 mock。
+4. **新增工作流节点**:在 `lib/workflow/nodes/` 建一个文件导出 `WorkflowNodeDefinition`(声明 + `execute` 一体),在 `nodes/registry.ts` 登记;结构化输出端口要声明字段 schema。规范见 `lib/workflow/node-spec.ts`。
+5. **别把重依赖打进客户端包**:`node-catalog.ts` 被画布组件引用;节点里的 `ai` SDK、工具实现要在 `execute()` 内**惰性 import**,不要放模块顶层(`import type` 除外)。
+6. **工作流图是数据库里的运行时数据**,不进 git;改图的 JSON 不需要 Prisma 迁移(改这些表的 schema 才需要)。

@@ -4,6 +4,7 @@ import type { AiGateway } from "@/lib/ai/gateway"
 import type { NodeActivity, NodeRuntimeContext } from "../node-spec"
 import { getWorkflowNode, WORKFLOW_NODES } from "./registry"
 import { buildAgentOutputSchema, renderPromptTemplate } from "./agent"
+import { CONTENT_SLICE_KEY } from "./content-input"
 
 // 局部替换 generateText(agent 节点的代理循环入口),其余 ai 导出(tool/stepCountIs)保持原样
 vi.mock("ai", async (importOriginal) => ({
@@ -567,6 +568,50 @@ describe("buildAgentOutputSchema", () => {
 })
 
 /* ---------------- 字段提取 extract(纯节点) ---------------- */
+
+describe("content_input", () => {
+  it("throws when no content object is bound", async () => {
+    await expect(
+      node("content_input").execute(ctx({ config: {}, nodeId: "c1" })),
+    ).rejects.toThrow("未绑定")
+  })
+
+  it("outputs this node's resolved slice (keyed by nodeId)", async () => {
+    const out = await node("content_input").execute(
+      ctx({
+        config: { contentObjectId: "obj1" },
+        nodeId: "c1",
+        inputParams: {
+          [CONTENT_SLICE_KEY]: { c1: { title: "第一章" }, c2: { title: "别的" } },
+        },
+      }),
+    )
+    expect(out.output).toEqual({ title: "第一章" }) // 只拿自己那份,不串到 c2
+  })
+
+  it("passes through a null slice honestly instead of a fabricated stub", async () => {
+    const out = await node("content_input").execute(
+      ctx({
+        config: { contentObjectId: "obj1" },
+        nodeId: "c1",
+        inputParams: { [CONTENT_SLICE_KEY]: { c1: null } },
+      }),
+    )
+    expect(out.output).toBeNull()
+  })
+
+  it("throws when bound but its slice was not resolved (e.g. object deleted)", async () => {
+    await expect(
+      node("content_input").execute(
+        ctx({
+          config: { contentObjectId: "obj1" },
+          nodeId: "c1",
+          inputParams: { [CONTENT_SLICE_KEY]: {} },
+        }),
+      ),
+    ).rejects.toThrow("未解析")
+  })
+})
 
 describe("extract", () => {
   const data = {

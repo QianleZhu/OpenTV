@@ -54,7 +54,7 @@ model User {
   projectMemberships ProjectMember[]
   auditLogs          AuditLog[]
 
-  createdInspirations        Inspiration[]
+  createdContentObjects      ContentObject[]
   createdWorkflowDefinitions WorkflowDefinition[]
   createdWorkflowRuns        WorkflowRun[]
   createdAssets              Asset[]
@@ -346,7 +346,7 @@ model Project {
   deletedAt DateTime?
 
   members             ProjectMember[]
-  inspirations        Inspiration[]
+  contentObjects      ContentObject[]
   workflowDefinitions WorkflowDefinition[]
   workflowRuns        WorkflowRun[]
   assets              Asset[]
@@ -427,12 +427,12 @@ model AuditLog {
   @@map("audit_log")
 }
 
-// ─────────────── 内容引擎（灵感卡 / 工作流 / 资产）───────────────
+// ─────────────── 内容引擎（内容库 / 工作流 / 资产）───────────────
 
-/// 灵感卡 / 可复用输入包。
-/// 内容的最小单元，也是喂给一次运行的输入。一次性内容可直接用 WorkflowRun.inputParams 内联，
-/// 不必建卡；连续内容（系列短剧）用 Inspiration 并靠 hookIn/hookOut 串成系列。
-model Inspiration {
+/// 内容对象 / 共享产物（泛化自旧 Inspiration，见 docs/specs/2026-07-14-content-library-design.md）。
+/// 一份带声明式 schema 的结构化文档：小说/剧本/知识库/图片集/视频系列都是它，只是 schema 与 kind 不同。
+/// 工作流经可选的 content_input 节点消费它;视频系列的连续性(hookIn/hookOut)落在 data 的字段里。
+model ContentObject {
   /// CUID 主键
   id String @id @default(cuid())
 
@@ -441,41 +441,20 @@ model Inspiration {
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
-  /// 集号，可空（弱连续内容如单条短视频为 null）
-  episodeNumber Int?
+  /// 可选类型标签（如 "novel"/"screenplay"/"series"）：认领了走专属渲染器，否则走 schema 驱动的通用渲染
+  kind String?
 
-  /// 同项目内排序序号
-  orderIndex Int?
+  /// 名称（如《赤壁夜火》）
+  name String
 
-  /// 标题或主题句
-  title String
+  /// 描述
+  description String?
 
-  /// 主题（如"曹操赤壁决策"）
-  theme String?
+  /// 字段结构（SchemaFieldRow 树，与节点输出 schema 同一套类型）
+  schema Json
 
-  /// 切入角度（如"从谋士视角"）
-  angle String?
-
-  /// 涉及角色列表（JSON 数组）
-  characters Json?
-
-  /// 承接上集的呼应（强连续内容使用，弱连续为 null）
-  hookIn String?
-
-  /// 留给下集的钩子（强连续内容使用，弱连续为 null）
-  hookOut String?
-
-  /// Agent 或用户的额外说明
-  notes String?
-
-  /// 状态：draft（草稿）| ready（就绪可生产）| archived（归档）
-  status String @default("draft")
-
-  /// 来源：agent_chat（对话产出）| user_manual（手动创建）| batch_plan（批量规划）
-  source String @default("agent_chat")
-
-  /// 软引用产出它的对话消息 ID（聊天表见独立 spec，此处不建外键）
-  chatMessageId String?
+  /// 符合 schema 的内容数据；媒体字段存 Asset 引用而非内联 blob
+  data Json
 
   /// 创建人用户 ID
   createdById String
@@ -494,10 +473,9 @@ model Inspiration {
   runs   WorkflowRun[]
   assets Asset[]
 
-  @@index([projectId, episodeNumber])
-  @@index([projectId, status])
+  @@index([projectId, deletedAt])
   @@index([createdById])
-  @@map("inspiration")
+  @@map("content_object")
 }
 
 /// 工作流定义。
@@ -559,10 +537,13 @@ model WorkflowRun {
 
   workflowDefinition WorkflowDefinition @relation(fields: [workflowDefinitionId], references: [id], onDelete: Cascade)
 
-  /// 绑定的灵感卡 ID，可空（支持纯参数触发）
-  inspirationId String?
+  /// 绑定的内容对象 ID，可空（支持纯参数触发）；本次运行消费了哪个对象的留痕
+  contentObjectId String?
 
-  inspiration Inspiration? @relation(fields: [inspirationId], references: [id])
+  contentObject ContentObject? @relation(fields: [contentObjectId], references: [id])
+
+  /// 本次运行选的切片（如 { path: "chapters", index: 2 }），系列生产按集迭代;纯参数触发为 null
+  itemSelector Json?
 
   /// 所属项目 ID（冗余，便于按项目查）
   projectId String
@@ -606,7 +587,7 @@ model WorkflowRun {
 
   @@index([workflowDefinitionId])
   @@index([projectId, status])
-  @@index([inspirationId])
+  @@index([contentObjectId])
   @@index([createdById])
   @@map("workflow_run")
 }
@@ -676,10 +657,10 @@ model Asset {
   /// 来源：upload（用户上传）| promoted（从运行提升）
   source String
 
-  /// 关联灵感卡 ID，便于按集查产物
-  inspirationId String?
+  /// 关联内容对象 ID，便于按来源/集号查产物
+  contentObjectId String?
 
-  inspiration Inspiration? @relation(fields: [inspirationId], references: [id])
+  contentObject ContentObject? @relation(fields: [contentObjectId], references: [id])
 
   /// 提升来源运行 ID（source=promoted 时）
   promotedFromRunId String?
@@ -719,6 +700,6 @@ model Asset {
   deletedAt DateTime?
 
   @@index([projectId, kind])
-  @@index([inspirationId])
+  @@index([contentObjectId])
   @@map("asset")
 }

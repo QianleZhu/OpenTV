@@ -29,7 +29,7 @@ export default async function ProjectOverview({
 
   // 项目身份与统计走真实数据(访问权已在 layout 校验);
   // 知识库/MCP 入口的计数仍为演示 mock,与对应子页面保持一致。
-  const [project, episodeCount, draftCount, assets] = await Promise.all([
+  const [project, episodeCount, contentCount, assets] = await Promise.all([
     prisma.project.findFirst({
       where: { id, deletedAt: null },
       select: {
@@ -42,12 +42,8 @@ export default async function ProjectOverview({
       },
     }),
     prisma.workflowRun.count({ where: { projectId: id, status: "succeeded" } }),
-    prisma.inspiration.count({
-      where: {
-        projectId: id,
-        status: { in: ["draft", "ready"] },
-        deletedAt: null,
-      },
+    prisma.contentObject.count({
+      where: { projectId: id, deletedAt: null },
     }),
     prisma.asset.findMany({
       where: { projectId: id, deletedAt: null },
@@ -115,7 +111,7 @@ export default async function ProjectOverview({
       <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
           { label: "已成片", value: episodeCount, unit: "集" },
-          { label: "草稿灵感", value: draftCount, unit: "条" },
+          { label: "内容库", value: contentCount, unit: "项" },
           { label: "资产", value: assets.length, unit: "项" },
           { label: "最近更新", value: formatRelativeTime(project.updatedAt), unit: "" },
         ].map((s) => (

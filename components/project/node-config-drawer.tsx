@@ -5,9 +5,9 @@
 // 值写进节点 data.config,由编辑器的自动保存统一落库。
 
 /* eslint-disable @next/next/no-img-element -- 运行产物预览的 URL 来自供应商/OSS,域名不固定 */
-import { useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { AnimatePresence, motion } from "motion/react"
-import { AlertTriangle, Check, CircleAlert, Plus, Trash2, X } from "lucide-react"
+import { AlertTriangle, Check, CircleAlert, Trash2, X } from "lucide-react"
 import {
   effectiveOptions,
   getNodeType,
@@ -20,6 +20,8 @@ import {
   validateTemplate,
   type TemplateContext,
 } from "@/lib/workflow/template-vars"
+import { selectSchemaAtPath } from "@/lib/content/select"
+import { SchemaFieldsEditor, SCHEMA_TYPE_OPTIONS } from "./schema-fields-editor"
 import type { EditorNode } from "./workflow-node"
 import type { StepState } from "./use-run-events"
 import { Select } from "@/components/ui/select"
@@ -28,142 +30,6 @@ import { Select } from "@/components/ui/select"
 
 const inputCls =
   "w-full h-9 rounded-md border border-border bg-background px-3 text-sm text-ink outline-none transition-colors placeholder:text-muted-foreground/50 hover:border-foreground/25 focus:border-foreground/40"
-
-/* ---------------- schemaFields:结构化输出的字段定义编辑器 ---------------- */
-
-const SCHEMA_TYPE_OPTIONS = [
-  { value: "string", label: "文本" },
-  { value: "number", label: "数字" },
-  { value: "boolean", label: "布尔" },
-  { value: "array", label: "数组" },
-  { value: "object", label: "对象" },
-  { value: "json", label: "任意 JSON" },
-]
-
-const emptyRow = (): SchemaFieldRow => ({ key: "", type: "string", description: "" })
-
-const miniInputCls =
-  "h-8 min-w-0 rounded-md border border-border bg-card px-2.5 text-xs text-ink outline-none transition-colors placeholder:text-muted-foreground/50 hover:border-foreground/25 focus:border-foreground/40"
-
-// 描述行:无边框、透明底,读作卡片内的说明文字(hover/聚焦才浮现边框),减少「框套框」的割裂感
-const descInputCls =
-  "mt-1 h-7 w-full rounded-md border border-transparent bg-transparent px-2.5 text-xs text-foreground/65 outline-none transition-colors placeholder:text-muted-foreground/40 hover:border-border focus:border-foreground/40 focus:bg-card"
-
-/// 类型专属子结构(递归):对象展开子字段,数组展开元素定义;标量与任意 JSON 无子结构。
-function SchemaTypeBody({
-  node,
-  onChange,
-}: {
-  node: SchemaFieldRow
-  onChange: (node: SchemaFieldRow) => void
-}) {
-  if (node.type === "object") {
-    return (
-      <div className="mt-1.5 border-l-2 border-border pl-2.5">
-        <SchemaFieldList
-          rows={node.fields ?? []}
-          onChange={(fields) => onChange({ ...node, fields })}
-        />
-      </div>
-    )
-  }
-  if (node.type === "array") {
-    const item = node.items ?? emptyRow()
-    return (
-      <div className="mt-1.5 rounded-md border border-dashed border-border p-2">
-        <div className="flex items-center gap-2">
-          <span className="shrink-0 text-[11px] text-muted-foreground">元素类型</span>
-          <div className="w-28">
-            <Select
-              value={item.type}
-              options={SCHEMA_TYPE_OPTIONS}
-              onChange={(v) =>
-                onChange({ ...node, items: { ...item, type: v as SchemaFieldRow["type"] } })
-              }
-            />
-          </div>
-        </div>
-        {/* 元素本身若是对象/数组,继续向下递归 */}
-        <SchemaTypeBody node={item} onChange={(items) => onChange({ ...node, items })} />
-      </div>
-    )
-  }
-  return null
-}
-
-/// 一组具名字段(顶层与对象的子字段共用);每行 = 键名 + 类型 + 含义,按类型递归展开。
-function SchemaFieldList({
-  rows,
-  onChange,
-}: {
-  rows: SchemaFieldRow[]
-  onChange: (rows: SchemaFieldRow[]) => void
-}) {
-  const update = (i: number, next: SchemaFieldRow) =>
-    onChange(rows.map((row, idx) => (idx === i ? next : row)))
-  const remove = (i: number) => onChange(rows.filter((_, idx) => idx !== i))
-
-  return (
-    <div className="flex flex-col gap-1.5">
-      {rows.length === 0 && (
-        <p className="rounded-md border border-dashed border-border px-3 py-2.5 text-center text-xs text-muted-foreground">
-          还没有字段
-        </p>
-      )}
-      {rows.map((row, i) => (
-        <div key={i} className="rounded-md border border-border bg-background p-2">
-          <div className="flex items-center gap-1.5">
-            <input
-              value={row.key}
-              onChange={(e) => update(i, { ...row, key: e.target.value })}
-              placeholder="字段名"
-              className={`${miniInputCls} flex-1 font-mono`}
-            />
-            <div className="w-24 shrink-0">
-              <Select
-                value={row.type}
-                options={SCHEMA_TYPE_OPTIONS}
-                onChange={(v) => update(i, { ...row, type: v as SchemaFieldRow["type"] })}
-              />
-            </div>
-            <button
-              onClick={() => remove(i)}
-              aria-label="删除字段"
-              className="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-vermilion"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <input
-            value={row.description}
-            onChange={(e) => update(i, { ...row, description: e.target.value })}
-            placeholder="含义说明(引导模型如何填这个字段)"
-            className={descInputCls}
-          />
-          <SchemaTypeBody node={row} onChange={(next) => update(i, next)} />
-        </div>
-      ))}
-      <button
-        onClick={() => onChange([...rows, emptyRow()])}
-        className="inline-flex items-center justify-center gap-1.5 rounded-md border border-dashed border-border py-1.5 text-xs text-foreground/70 transition-colors hover:border-foreground/30 hover:text-ink"
-      >
-        <Plus className="h-3.5 w-3.5" />
-        添加字段
-      </button>
-    </div>
-  )
-}
-
-/// schemaFields 字段的入口:顶层就是一组具名字段(输出对象的属性)。
-function SchemaFieldsEditor({
-  rows,
-  onChange,
-}: {
-  rows: SchemaFieldRow[]
-  onChange: (rows: SchemaFieldRow[]) => void
-}) {
-  return <SchemaFieldList rows={rows} onChange={onChange} />
-}
 
 /* ---------------- 可注入模板文本框(变量提示 + 语法检查) ---------------- */
 
@@ -247,6 +113,122 @@ function TemplateTextarea({
           </p>
         )
       })}
+    </div>
+  )
+}
+
+/* ---------------- contentRef:绑定内容库对象(content_input 用) ---------------- */
+
+type ContentPick = { id: string; name: string; kind: string | null }
+
+/// 选内容对象 + 路径 + 是否迭代;选定后把所选切片的 schema 快照进 config.outputSchema,
+/// 下游据此感知字段。写入 contentObjectId / selectorPath / iterate / outputSchema 四个键。
+function ContentRefControl({
+  projectId,
+  config,
+  onSet,
+}: {
+  projectId: string
+  config: Record<string, unknown>
+  onSet: (name: string, value: unknown) => void
+}) {
+  const contentObjectId = typeof config.contentObjectId === "string" ? config.contentObjectId : ""
+  const selectorPath = typeof config.selectorPath === "string" ? config.selectorPath : ""
+  const iterate = config.iterate === true
+
+  const [items, setItems] = useState<ContentPick[]>([])
+  const [schema, setSchema] = useState<SchemaFieldRow[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  // 内容库列表
+  useEffect(() => {
+    let alive = true
+    fetch(`/api/projects/${projectId}/content`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error())))
+      .then((p: { items: ContentPick[] }) => alive && setItems(p.items))
+      .catch(() => alive && setError("内容库加载失败"))
+    return () => {
+      alive = false
+    }
+  }, [projectId])
+
+  // 绑定对象的 schema:对象变化时取一次,并按当前 path/iterate 快照 outputSchema
+  useEffect(() => {
+    if (!contentObjectId) return // 未绑定时不设 state;path/iterate UI 已隐藏,残留 schema 不被使用
+    let alive = true
+    fetch(`/api/projects/${projectId}/content/${contentObjectId}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error())))
+      .then((p: { item: { schema: SchemaFieldRow[] } }) => {
+        if (!alive) return
+        setSchema(p.item.schema)
+        onSet("outputSchema", selectSchemaAtPath(p.item.schema, selectorPath, iterate))
+      })
+      .catch(() => alive && setError("内容 schema 加载失败"))
+    return () => {
+      alive = false
+    }
+    // 仅在对象变化时重取 schema;path/iterate 变化用缓存 schema 重算(下方 handler)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, contentObjectId])
+
+  const setPath = (path: string) => {
+    onSet("selectorPath", path)
+    onSet("outputSchema", schema ? selectSchemaAtPath(schema, path, iterate) : [])
+  }
+  const setIterate = (iter: boolean) => {
+    onSet("iterate", iter)
+    onSet("outputSchema", schema ? selectSchemaAtPath(schema, selectorPath, iter) : [])
+  }
+
+  const fieldCount = schema ? selectSchemaAtPath(schema, selectorPath, iterate).length : 0
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Select
+        value={contentObjectId || undefined}
+        options={items.map((i) => ({
+          value: i.id,
+          label: i.kind ? `${i.name} · ${i.kind}` : i.name,
+        }))}
+        onChange={(v) => {
+          // 换对象时重置路径与迭代——旧路径对新对象通常不成立;
+          // outputSchema 由 schema 加载 effect 按重置后的 path/iterate 重新快照
+          onSet("contentObjectId", v || undefined)
+          onSet("selectorPath", "")
+          onSet("iterate", false)
+        }}
+      />
+      {items.length === 0 && !error && (
+        <p className="text-[11px] text-muted-foreground">内容库还没有内容对象,先去内容库新建</p>
+      )}
+      {error && <p className="text-[11px] text-vermilion">{error}</p>}
+
+      {contentObjectId && (
+        <>
+          <input
+            value={selectorPath}
+            onChange={(e) => setPath(e.target.value)}
+            placeholder="选择路径,如 chapters(留空取整份)"
+            className={inputCls}
+          />
+          <label className="flex items-center justify-between py-0.5">
+            <span className="text-[13px] text-ink">逐项迭代(数组按运行参数取一项)</span>
+            <button
+              onClick={() => setIterate(!iterate)}
+              role="switch"
+              aria-checked={iterate}
+              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${iterate ? "bg-ink" : "bg-muted"}`}
+            >
+              <span
+                className={`absolute top-0.5 h-4 w-4 rounded-full bg-paper shadow-sm transition-all ${iterate ? "left-[18px]" : "left-0.5"}`}
+              />
+            </button>
+          </label>
+          <p className="text-[11px] text-muted-foreground">
+            输出结构:{fieldCount > 0 ? `${fieldCount} 个字段(下游可注入)` : "无字段提示(标量/整体)"}
+          </p>
+        </>
+      )}
     </div>
   )
 }
@@ -548,6 +530,7 @@ function StepResult({ step }: { step: StepState }) {
 
 export function NodeConfigDrawer({
   node,
+  projectId,
   step,
   templateCtx,
   onClose,
@@ -555,6 +538,7 @@ export function NodeConfigDrawer({
   onDelete,
 }: {
   node: EditorNode | null
+  projectId: string
   step?: StepState | null
   templateCtx?: TemplateContext | null
   onClose: () => void
@@ -628,30 +612,34 @@ export function NodeConfigDrawer({
                           <span className="text-[10px] text-vermilion">必填</span>
                         )}
                       </span>
-                      <FieldControl
-                        field={field}
-                        value={value}
-                        config={node.data.config ?? {}}
-                        templateCtx={templateCtx}
-                        onChange={(v) => {
-                          onConfigChange(node.id, field.name, v)
-                          // 联动重置:父字段变化时,依赖它的字段若当前值不在新档位里,
-                          // 重置为新档位的第一项(约定为默认值)
-                          for (const dependent of fields) {
-                            if (dependent.dependsOn !== field.name) continue
-                            const options =
-                              dependent.optionsByValue?.[String(v)] ?? []
-                            const current = node.data.config?.[dependent.name]
-                            if (!options.some((o) => o.value === current)) {
-                              onConfigChange(
-                                node.id,
-                                dependent.name,
-                                options[0]?.value,
-                              )
+                      {field.kind === "contentRef" ? (
+                        <ContentRefControl
+                          projectId={projectId}
+                          config={node.data.config ?? {}}
+                          onSet={(name, v) => onConfigChange(node.id, name, v)}
+                        />
+                      ) : (
+                        <FieldControl
+                          field={field}
+                          value={value}
+                          config={node.data.config ?? {}}
+                          templateCtx={templateCtx}
+                          onChange={(v) => {
+                            onConfigChange(node.id, field.name, v)
+                            // 联动重置:父字段变化时,依赖它的字段若当前值不在新档位里,
+                            // 重置为新档位的第一项(约定为默认值)
+                            for (const dependent of fields) {
+                              if (dependent.dependsOn !== field.name) continue
+                              const options =
+                                dependent.optionsByValue?.[String(v)] ?? []
+                              const current = node.data.config?.[dependent.name]
+                              if (!options.some((o) => o.value === current)) {
+                                onConfigChange(node.id, dependent.name, options[0]?.value)
+                              }
                             }
-                          }
-                        }}
-                      />
+                          }}
+                        />
+                      )}
                     </label>
                   )
                 })}

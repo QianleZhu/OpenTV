@@ -597,6 +597,7 @@ function Editor({
       />
       <NodeConfigDrawer
         node={selectedNode}
+        projectId={projectId}
         step={selectedId ? steps[selectedId] ?? null : null}
         templateCtx={templateCtx}
         onClose={() => setSelectedId(null)}

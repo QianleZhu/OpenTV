@@ -145,6 +145,8 @@ export type ConfigField = {
     | "multiselect"
     | "schemaFields"
     | "assetRef"
+    /// 绑定项目内的内容对象:选对象 + 路径 + 迭代,并把所选切片的 schema 快照进 config.outputSchema
+    | "contentRef"
   required?: boolean
   /// 支持 {{}} 模板注入:配置抽屉会给这类字段挂上变量提示与语法检查(仅 textarea/text 有意义)
   templated?: boolean
@@ -228,6 +230,8 @@ export type NodeRuntimeContext = ExecutionContext & {
   agentModel: ((modelId?: string) => LanguageModel) | null
   /// 汇报一步内部活动(引擎注入并转发到 SSE);无运行上下文(如测试)时为 undefined
   emitActivity?: (activity: NodeActivity) => void
+  /// 当前节点在图中的 id(引擎注入);按节点取各自的输入切片时用(如 content_input)
+  nodeId?: string
 }
 
 /// 节点定义 = 声明 + 执行,一个文件一个节点(ComfyUI 范式)

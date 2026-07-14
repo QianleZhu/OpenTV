@@ -11,8 +11,14 @@ into a publishable short video. Product vision: [doc/product.md](doc/product.md)
 
 **Current state:** authentication, server sessions, personal profiles, password
 security, PostgreSQL/Prisma, Redis rate limits, email OTP, and OSS avatar uploads are
-implemented. Product/workflow content still uses mock data in `lib/*.ts`; AI and the
-workflow engine are not connected. Full inventory: [docs/features-and-todo.md](docs/features-and-todo.md).
+real. The **production (workflow) layer is now built end-to-end**: a self-written DAG
+engine, a ComfyUI-style node system (`lib/workflow/`), real AI via Evolink (`lib/ai/`),
+and a React Flow canvas to author/run/observe — multiple workflows per project, per-node
+model selection, prompt-template injection, structured (JSON-schema) outputs, live run
+progress over SSE. Still mock: the **planning (chat) Agent**, knowledge base, MCP, the
+assets/team pages, market, and billing (`lib/app-data.ts` / `market-data.ts` /
+`project-data.ts`; `workflow-data.ts` now only feeds the landing showcase).
+Full inventory: [docs/features-and-todo.md](docs/features-and-todo.md).
 
 ## Commands (npm only)
 
@@ -53,7 +59,12 @@ components/
 lib/
   auth.ts  redis.ts  email.ts  avatar.ts  server infrastructure
   storage/                         OSS/S3 storage helpers
-  app-data.ts  project-data.ts  workflow-data.ts  market-data.ts   ← ALL mock data
+  workflow/                        production layer (real):
+    node-spec.ts  nodes/           node development spec + 12 nodes (ComfyUI-style registry)
+    engine/                        DAG scheduler, SSE events, artifact persistence
+    graph.ts  project-workflows.ts  template-vars.ts   validation, multi-workflow, {{}} injection
+  ai/                              AiGateway + Evolink client, model registry, agent model
+  app-data.ts  project-data.ts  market-data.ts  workflow-data.ts   ← remaining mock data
   utils.ts     (cn helper)
 prisma/                   PostgreSQL schema and migrations
 doc/product.md            product vision ("why")
@@ -81,6 +92,21 @@ Mapping to the product's two layers: `projects/[id]/chat` = planning layer (Agen
   3D gallery is lazy-loaded with `dynamic(..., { ssr: false })`. Keep it that way.
 - Type errors fail the production build. Remote avatar hosts must be explicitly
   allowed in `next.config.mjs`; do not disable Next image optimization globally.
+- **Workflow nodes follow a spec.** A new node = one file in `lib/workflow/nodes/`
+  exporting a `WorkflowNodeDefinition` (declaration + `execute` unified), registered in
+  `nodes/registry.ts`. A `structured` output port must declare its field schema (static
+  `schema`, or config-driven `schemaFromConfig`) so downstream nodes can perceive it.
+  See the spec comment in `lib/workflow/node-spec.ts`.
+- **Keep heavy deps out of the client bundle.** `node-catalog.ts` (the client-safe
+  façade) is imported by canvas components, so node files must **lazy-import**
+  runtime-heavy deps (the `ai` SDK, tool implementations) inside `execute()`, not at
+  module top. Type-only `ai` imports are fine statically.
+- **Artifact persistence only touches media ports** (image/video/audio); generated
+  media is uploaded **public-read** (a deliberate deviation from the private+signed-URL
+  norm for project assets — revisit when the asset library is real). Model IDs in graphs
+  are **canonical** (`lib/ai/model-registry.ts`) and resolve to provider IDs at run time;
+  don't hardcode provider IDs. Workflow **graphs are runtime data in the DB** — editing a
+  graph's JSON needs no Prisma migration.
 
 ## Working agreements
 

@@ -245,8 +245,12 @@ export const agentNode: WorkflowNodeDefinition = {
     const maxTurns = Math.min(8, Math.max(1, Number.isFinite(rawTurns) ? rawTurns : 4))
     const tools = pickAgentTools(context.config.tools)
 
-    // user 消息:有模板则按 {{}} 注入上游数据;留空则整体(JSON)喂进去
-    const scope = { input: context.inputs.input ?? null, params: context.inputParams }
+    // user 消息:有模板则按 {{}} 注入上游数据;留空则整体(JSON)喂进去。
+    // 过滤掉引擎内部键(__ 前缀,如 content_input 的切片 map),不泄进提示词。
+    const params = Object.fromEntries(
+      Object.entries(context.inputParams).filter(([k]) => !k.startsWith("__")),
+    )
+    const scope = { input: context.inputs.input ?? null, params }
     const userTemplate =
       typeof context.config.userPrompt === "string" ? context.config.userPrompt.trim() : ""
     const userMessage = userTemplate

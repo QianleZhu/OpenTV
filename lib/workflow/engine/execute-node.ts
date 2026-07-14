@@ -63,7 +63,7 @@ export async function executeNode(
         emitRunEvent(meta.runId, { type: "activity", nodeId: meta.nodeId, activity })
     : undefined
 
-  let outputs = await node.execute({ ...context, ai, agentModel, emitActivity })
+  let outputs = await node.execute({ ...context, ai, agentModel, emitActivity, nodeId: meta?.nodeId })
 
   if (meta && isOssConfigured()) {
     // 只对媒体端口做转存;结构化/文本端口(可能含普通 url 字段)不碰
