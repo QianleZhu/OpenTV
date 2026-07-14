@@ -49,7 +49,7 @@ function JsonLeaf({ value, onChange }: { value: unknown; onChange: (v: unknown) 
         rows={3}
         className={`${inputCls} resize-y font-mono text-xs`}
       />
-      {bad && <p className="mt-0.5 text-[11px] text-vermilion">JSON 格式不合法,暂未保存该字段</p>}
+      {bad && <p className="mt-0.5 text-[11px] text-destructive">JSON 格式不合法,暂未保存该字段</p>}
     </div>
   )
 }
@@ -57,18 +57,22 @@ function JsonLeaf({ value, onChange }: { value: unknown; onChange: (v: unknown) 
 function ArrayField({
   item,
   value,
+  label,
   onChange,
 }: {
   item: SchemaFieldRow | undefined
   value: unknown[]
+  /// 所属字段名(如「章节」),用于友好的「添加一章/一项」按钮文案
+  label?: string
   onChange: (v: unknown[]) => void
 }) {
   const elemType = item?.type ?? "string"
+  const noun = label?.trim() ? `「${label.trim()}」` : "项"
   return (
     <div className="flex flex-col gap-1.5">
       {value.length === 0 && (
         <p className="rounded-md border border-dashed border-border px-2.5 py-2 text-center text-xs text-muted-foreground">
-          空列表
+          还没有{noun},点下面添加
         </p>
       )}
       {value.map((el, i) => (
@@ -78,7 +82,7 @@ function ArrayField({
             <button
               onClick={() => onChange(value.filter((_, idx) => idx !== i))}
               aria-label="删除该项"
-              className="rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-vermilion"
+              className="rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-destructive"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>
@@ -99,7 +103,7 @@ function ArrayField({
         className="inline-flex items-center justify-center gap-1.5 rounded-md border border-dashed border-border py-1.5 text-xs text-foreground/70 transition-colors hover:border-foreground/30 hover:text-ink"
       >
         <Plus className="h-3.5 w-3.5" />
-        添加项
+        添加{noun}
       </button>
     </div>
   )
@@ -153,6 +157,7 @@ function FieldValue({
         <ArrayField
           item={field.items}
           value={Array.isArray(value) ? value : []}
+          label={field.key}
           onChange={onChange}
         />
       )
