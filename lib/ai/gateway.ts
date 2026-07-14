@@ -38,6 +38,11 @@ export type AiGateway = {
     durationSec?: number
     quality?: string
     aspectRatio?: string
+    /// 参考图生视频模型专属:参考视频 / 背景音乐
+    videoUrls?: string[]
+    audioUrls?: string[]
+    /// 是否让模型生成同步音频(音效/配乐)
+    generateAudio?: boolean
   }): Promise<string>
 
   /// 轮询任务直到完成,返回结果 URL 列表

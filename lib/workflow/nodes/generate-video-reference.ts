@@ -1,0 +1,143 @@
+import { resolveModelId, videoModelOptions } from "@/lib/ai/model-registry"
+import type { WorkflowNodeDefinition } from "../node-spec"
+
+/// 参考图生视频:用参考图(指导主体/风格)+ 可选参考视频/背景音乐生成片段。
+/// 参考图允许多张,故吃 image[] 数组端口(上游用「图片聚合」节点收多张为一);
+/// 参考视频/音频同理走 video[]/audio[]。模型下拉仅 ref 子类。无 AI 时返回占位引用。
+export const generateVideoReferenceNode: WorkflowNodeDefinition = {
+  type: "generate_video_reference",
+  category: "functional",
+  label: "参考图生视频",
+  description:
+    "用参考图(指导主体/风格,可多张)加可选的参考视频/背景音乐生成片段,输出成片与封面。参考图经「图片聚合」节点收成数组后接入;时长可在本节点设定,也可由上游经 duration 输入覆盖。",
+  inputs: [
+    { name: "prompt", type: "text" },
+    // 可选:上游算出的总时长,连上就覆盖节点配置里的时长
+    { name: "duration", type: "text" },
+    // 参考图(多张):经「图片聚合」节点收成 image[] 后接入
+    { name: "images", type: "image[]" },
+    // 可选:参考视频 / 背景音乐(经对应聚合节点收成数组)
+    { name: "videos", type: "video[]" },
+    { name: "audios", type: "audio[]" },
+  ],
+  outputs: [
+    { name: "video", type: "video" },
+    { name: "cover", type: "image" },
+  ],
+  configFields: [
+    {
+      // 规范模型 ID(仅 ref 子类),执行时经注册表解析为供应商模型
+      name: "model",
+      label: "视频模型",
+      kind: "select",
+      default: "seedance-ref",
+      options: videoModelOptions("ref"),
+    },
+    {
+      name: "resolution",
+      label: "分辨率",
+      kind: "select",
+      default: "1080p",
+      options: [
+        { value: "1080p", label: "1080p" },
+        { value: "720p", label: "720p" },
+        { value: "480p", label: "480p" },
+        { value: "4k", label: "4K" },
+      ],
+    },
+    {
+      name: "aspectRatio",
+      label: "画幅",
+      kind: "select",
+      default: "adaptive",
+      options: [
+        { value: "adaptive", label: "跟随首图" },
+        { value: "9:16", label: "9:16 竖屏" },
+        { value: "16:9", label: "16:9 横屏" },
+        { value: "1:1", label: "1:1 方形" },
+      ],
+    },
+    // 是否让模型生成同步音频(音效 / 配乐);也可从 audios 输入接背景音乐
+    { name: "generateAudio", label: "生成音频(音效/配乐)", kind: "boolean", default: true },
+    // Seedance 约束:4-15 秒;连了 duration 输入则以上游为准
+    { name: "duration", label: "时长(秒·可被上游覆盖)", kind: "number", default: 5, min: 4, max: 15, step: 1 },
+    // 生成任务轮询超时(秒);视频较慢,默认放宽到 600
+    { name: "timeout", label: "生成超时(秒)", kind: "number", default: 600, min: 60, max: 1800, step: 30 },
+  ],
+
+  async execute(context) {
+    // 从数组端口取各自的公网 URL
+    const toUrl = (v: unknown) =>
+      v && typeof v === "object" ? (v as { url?: unknown }).url : undefined
+    const asArray = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
+    const httpsUrls = (values: unknown[]) =>
+      values.map(toUrl).filter((u): u is string => typeof u === "string" && /^https?:\/\//.test(u))
+
+    const images = asArray(context.inputs.images)
+    const imageUrls = httpsUrls(images)
+    const videoUrls = httpsUrls(asArray(context.inputs.videos))
+    const audioUrls = httpsUrls(asArray(context.inputs.audios))
+
+    if (!context.ai) {
+      return {
+        video: {
+          url: "stub://video/reference.mp4",
+          durationSec: Number(context.config.duration ?? 5),
+          stub: true,
+        },
+        cover: images[0] ?? { url: "/project-covers/cyber-commute.png", stub: true },
+      }
+    }
+
+    if (imageUrls.length === 0) {
+      throw new Error("参考图生视频节点缺少参考图输入(需至少一张可公网访问的参考图)")
+    }
+    const prompt = context.inputs.prompt
+    if (typeof prompt !== "string" || prompt.trim().length === 0) {
+      throw new Error("参考图生视频节点缺少提示词输入(prompt 为空,应由上游节点给入)")
+    }
+
+    // 规范 ID → 当前供应商的真实模型 ID。
+    // 缺配置时回落到本节点子类的默认(ref),而非 resolveModelId 的能力级默认(第一条=i2v)——
+    // 否则丢了 model 配置的图会静默调成图生视频模型。
+    const canonicalModel =
+      typeof context.config.model === "string" && context.config.model
+        ? context.config.model
+        : "seedance-ref"
+    const model = resolveModelId("video", canonicalModel)
+    // 时长优先级:上游 duration 输入 > 节点配置 > 默认
+    const durationInput = (() => {
+      const v = context.inputs.duration
+      const n = typeof v === "string" ? Number(v.trim()) : typeof v === "number" ? v : NaN
+      return Number.isFinite(n) ? n : undefined
+    })()
+    const rawDuration = durationInput ?? Number(context.config.duration ?? 5)
+    // Seedance 约束 4-15 秒(供应商硬限制,钳一下防越界)
+    const duration = Math.min(15, Math.max(4, Number.isFinite(rawDuration) ? rawDuration : 5))
+    const resolution =
+      typeof context.config.resolution === "string" ? context.config.resolution : "1080p"
+    const aspectRatio =
+      typeof context.config.aspectRatio === "string" ? context.config.aspectRatio : "adaptive"
+
+    const taskId = await context.ai.createVideoTask({
+      prompt: prompt.trim(),
+      imageUrls,
+      model,
+      durationSec: duration,
+      quality: resolution,
+      aspectRatio,
+      ...(videoUrls.length > 0 ? { videoUrls } : {}),
+      ...(audioUrls.length > 0 ? { audioUrls } : {}),
+      generateAudio: context.config.generateAudio !== false,
+    })
+    // 视频生成比图片慢,轮询超时可在节点上配置(默认 600s)
+    const timeoutSec = Number(context.config.timeout)
+    const timeoutMs = (Number.isFinite(timeoutSec) && timeoutSec > 0 ? timeoutSec : 600) * 1000
+    const [url] = await context.ai.pollTask(taskId, { timeoutMs })
+    return {
+      video: { url, durationSec: duration, model },
+      // 封面尽力而为:取第一张参考图
+      cover: images[0],
+    }
+  },
+}

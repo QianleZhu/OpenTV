@@ -8,11 +8,17 @@ import { assetInputNode } from "./asset-input"
 import { publishNode } from "./publish"
 import { scriptNode } from "./script"
 import { generateImageNode } from "./generate-image"
-import { generateVideoNode } from "./generate-video"
+import { generateVideoFramesNode } from "./generate-video-frames"
+import { generateVideoReferenceNode } from "./generate-video-reference"
 import { ttsNode } from "./tts"
 import { extractNode } from "./extract"
 import { filterNode } from "./filter"
 import { composeNode } from "./compose"
+import {
+  aggregateImageNode,
+  aggregateAudioNode,
+  aggregateVideoNode,
+} from "./aggregate"
 import { interfaceNode } from "./interface"
 import { agentNode } from "./agent"
 
@@ -25,11 +31,16 @@ export const WORKFLOW_NODES: WorkflowNodeDefinition[] = [
   // 功能节点(固定库):稳定、可观测的标准能力
   scriptNode,
   generateImageNode,
-  generateVideoNode,
+  generateVideoFramesNode,
+  generateVideoReferenceNode,
   ttsNode,
   extractNode,
   filterNode,
   composeNode,
+  // 媒体聚合:多个标量媒体 → 一个数组端口(喂给参考图生视频等多输入节点)
+  aggregateImageNode,
+  aggregateAudioNode,
+  aggregateVideoNode,
   // 扩展节点(逃生口):在固定库之上保留无限扩展性
   interfaceNode,
   agentNode,

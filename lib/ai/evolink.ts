@@ -148,16 +148,24 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
       durationSec?: number
       quality?: string
       aspectRatio?: string
+      /// 参考图生视频模型专属:参考视频 / 参考音频(背景音乐)
+      videoUrls?: string[]
+      audioUrls?: string[]
+      /// 是否让模型生成同步音频(音效/配乐)
+      generateAudio?: boolean
     }): Promise<string> {
       const body = (await request("/v1/videos/generations", {
         method: "POST",
         body: JSON.stringify({
-          model: params.model ?? "seedance-2.0-mini-image-to-video",
+          model: params.model ?? "seedance-2.0-image-to-video",
           prompt: params.prompt,
           image_urls: params.imageUrls,
+          ...(params.videoUrls && params.videoUrls.length > 0 ? { video_urls: params.videoUrls } : {}),
+          ...(params.audioUrls && params.audioUrls.length > 0 ? { audio_urls: params.audioUrls } : {}),
           ...(params.durationSec !== undefined ? { duration: params.durationSec } : {}),
           ...(params.quality ? { quality: params.quality } : {}),
           ...(params.aspectRatio ? { aspect_ratio: params.aspectRatio } : {}),
+          ...(params.generateAudio !== undefined ? { generate_audio: params.generateAudio } : {}),
         }),
       })) as { id?: string }
 

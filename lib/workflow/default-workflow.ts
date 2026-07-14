@@ -16,7 +16,7 @@ export function buildDefaultGraph(): WorkflowGraph {
       { id: "script", type: "script", position: { x: 280, y: 220 } },
       { id: "image", type: "generate_image", position: { x: 560, y: 80 } },
       { id: "tts", type: "tts", position: { x: 560, y: 380 } },
-      { id: "video", type: "generate_video", position: { x: 840, y: 80 } },
+      { id: "video", type: "generate_video_frames", position: { x: 840, y: 80 } },
       { id: "compose", type: "compose", position: { x: 1120, y: 220 } },
       { id: "publish", type: "publish", position: { x: 1400, y: 220 } },
     ],

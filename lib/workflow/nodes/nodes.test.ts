@@ -89,8 +89,14 @@ describe("demo fallback (no AI configured)", () => {
     expect(out.text as string).toContain("赤壁之战")
   })
 
-  it("generate_video emits both video and cover ports", async () => {
-    const out = await node("generate_video").execute(ctx())
+  it("generate_video_frames emits both video and cover ports", async () => {
+    const out = await node("generate_video_frames").execute(ctx())
+    expect(out.video).toBeDefined()
+    expect(out.cover).toBeDefined()
+  })
+
+  it("generate_video_reference emits both video and cover ports", async () => {
+    const out = await node("generate_video_reference").execute(ctx())
     expect(out.video).toBeDefined()
     expect(out.cover).toBeDefined()
   })
@@ -118,6 +124,57 @@ describe("demo fallback (no AI configured)", () => {
     )
     expect(Object.keys(out.output as object)).toEqual(["title"])
     expect(out.text).toBeUndefined()
+  })
+})
+
+/* ---------------- 媒体聚合 aggregate_* ---------------- */
+
+describe("aggregate nodes", () => {
+  it("collects connected image inputs in port order into an array", async () => {
+    const out = await node("aggregate_image").execute(
+      ctx({
+        inputs: {
+          image1: { url: "https://oss.test/a.png" },
+          image3: { url: "https://oss.test/c.png" },
+          image5: { url: "https://oss.test/e.png" },
+        },
+      }),
+    )
+    // 按 image1→image5 顺序收集,跳过未连接的 image2/image4
+    expect(out.images).toEqual([
+      { url: "https://oss.test/a.png" },
+      { url: "https://oss.test/c.png" },
+      { url: "https://oss.test/e.png" },
+    ])
+  })
+
+  it("returns an empty array when nothing is connected", async () => {
+    const out = await node("aggregate_image").execute(ctx())
+    expect(out.images).toEqual([])
+  })
+
+  it("audio and video aggregates output their own array ports", async () => {
+    const audio = await node("aggregate_audio").execute(
+      ctx({ inputs: { audio1: { url: "https://oss.test/a.mp3" } } }),
+    )
+    expect(audio.audios).toEqual([{ url: "https://oss.test/a.mp3" }])
+
+    const video = await node("aggregate_video").execute(
+      ctx({ inputs: { video2: { url: "https://oss.test/b.mp4" } } }),
+    )
+    expect(video.videos).toEqual([{ url: "https://oss.test/b.mp4" }])
+  })
+
+  it("declares five typed inputs and one array output", () => {
+    const def = node("aggregate_image")
+    expect(def.inputs.map((p) => [p.name, p.type])).toEqual([
+      ["image1", "image"],
+      ["image2", "image"],
+      ["image3", "image"],
+      ["image4", "image"],
+      ["image5", "image"],
+    ])
+    expect(def.outputs).toEqual([{ name: "images", type: "image[]" }])
   })
 })
 
@@ -264,10 +321,10 @@ describe("tts (real)", () => {
   })
 })
 
-/* ---------------- 生视频 generate_video ---------------- */
+/* ---------------- 首尾帧图片生视频 generate_video_frames ---------------- */
 
-describe("generate_video (real)", () => {
-  it("feeds the upstream image and motion prompt, passes cover through", async () => {
+describe("generate_video_frames (real)", () => {
+  it("feeds first (+optional last) frame + prompt, uses the i2v model, passes cover through", async () => {
     const createVideoTask = vi.fn(
       async (params: {
         prompt: string
@@ -275,36 +332,49 @@ describe("generate_video (real)", () => {
         model?: string
         durationSec?: number
         aspectRatio?: string
+        videoUrls?: string[]
+        audioUrls?: string[]
       }) => {
-        expect(params.imageUrls).toEqual(["https://oss.test/frame.png"])
+        // image = 首帧,image2 = 尾帧,按位置进 imageUrls
+        expect(params.imageUrls).toEqual([
+          "https://oss.test/first.png",
+          "https://oss.test/last.png",
+        ])
         expect(params.prompt).toContain("推进")
-        expect(params.model).toBe("seedance-2.0-mini-image-to-video")
+        expect(params.model).toBe("seedance-2.0-image-to-video")
         expect(params.durationSec).toBe(8)
         expect(params.aspectRatio).toBe("adaptive")
+        // 首尾帧节点不涉及参考视频/音频
+        expect(params.videoUrls).toBeUndefined()
+        expect(params.audioUrls).toBeUndefined()
         return "task-v9"
       },
     )
     const pollTask = vi.fn(async () => ["https://cdn.evolink.ai/clip.mp4"])
 
-    const out = await node("generate_video").execute(
+    const out = await node("generate_video_frames").execute(
       ctx({
-        inputs: { image: { url: "https://oss.test/frame.png" } },
+        inputs: {
+          prompt: "镜头缓慢推进,气泡自然上升",
+          image: { url: "https://oss.test/first.png" },
+          image2: { url: "https://oss.test/last.png" },
+        },
         config: { duration: 8 },
         ai: fakeGateway({ createVideoTask, pollTask }),
       }),
     )
     expect(out.video).toMatchObject({ url: "https://cdn.evolink.ai/clip.mp4" })
-    expect(out.cover).toMatchObject({ url: "https://oss.test/frame.png" })
+    expect(out.cover).toMatchObject({ url: "https://oss.test/first.png" })
   })
 
   it("clamps duration into the provider's 4-15s range", async () => {
     const createVideoTask = vi.fn(async (params: { durationSec?: number }) => {
-      expect(params.durationSec).toBe(4) // 旧图里的 duration:2 被钳到下限
+      expect(params.durationSec).toBe(4) // 配置里的 duration:2 被钳到下限
       return "task-v2"
     })
-    await node("generate_video").execute(
+    await node("generate_video_frames").execute(
       ctx({
-        inputs: { image: { url: "https://oss.test/f.png" } },
+        inputs: { prompt: "缓慢推进", image: { url: "https://oss.test/f.png" } },
         config: { duration: 2 },
         ai: fakeGateway({ createVideoTask }),
       }),
@@ -312,10 +382,65 @@ describe("generate_video (real)", () => {
     expect(createVideoTask).toHaveBeenCalledTimes(1)
   })
 
-  it("rejects when the image input is missing", async () => {
+  it("rejects when the first-frame image input is missing", async () => {
     await expect(
-      node("generate_video").execute(ctx({ ai: fakeGateway() })),
+      node("generate_video_frames").execute(
+        ctx({ inputs: { prompt: "x" }, ai: fakeGateway() }),
+      ),
     ).rejects.toThrow("图片")
+  })
+})
+
+/* ---------------- 参考图生视频 generate_video_reference ---------------- */
+
+describe("generate_video_reference (real)", () => {
+  it("feeds an image[] array + reference video/audio, uses the ref model", async () => {
+    const createVideoTask = vi.fn(
+      async (params: {
+        prompt: string
+        imageUrls: string[]
+        model?: string
+        videoUrls?: string[]
+        audioUrls?: string[]
+      }) => {
+        expect(params.imageUrls).toEqual([
+          "https://oss.test/ref-a.png",
+          "https://oss.test/ref-b.png",
+        ])
+        expect(params.model).toBe("seedance-2.0-reference-to-video")
+        expect(params.videoUrls).toEqual(["https://oss.test/ref.mp4"])
+        expect(params.audioUrls).toEqual(["https://oss.test/bgm.mp3"])
+        return "task-r1"
+      },
+    )
+    const pollTask = vi.fn(async () => ["https://cdn.evolink.ai/ref-clip.mp4"])
+
+    const out = await node("generate_video_reference").execute(
+      ctx({
+        inputs: {
+          prompt: "以参考图的主体与画风生成",
+          images: [
+            { url: "https://oss.test/ref-a.png" },
+            { url: "https://oss.test/ref-b.png" },
+          ],
+          videos: [{ url: "https://oss.test/ref.mp4" }],
+          audios: [{ url: "https://oss.test/bgm.mp3" }],
+        },
+        config: {},
+        ai: fakeGateway({ createVideoTask, pollTask }),
+      }),
+    )
+    expect(out.video).toMatchObject({ url: "https://cdn.evolink.ai/ref-clip.mp4" })
+    // cover 尽力而为:取第一张参考图
+    expect(out.cover).toMatchObject({ url: "https://oss.test/ref-a.png" })
+  })
+
+  it("rejects when no reference image is provided", async () => {
+    await expect(
+      node("generate_video_reference").execute(
+        ctx({ inputs: { prompt: "x", images: [] }, ai: fakeGateway() }),
+      ),
+    ).rejects.toThrow("参考图")
   })
 })
 

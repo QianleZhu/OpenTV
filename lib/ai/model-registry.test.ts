@@ -4,6 +4,7 @@ import {
   MODEL_REGISTRY,
   modelOptions,
   resolveModelId,
+  videoModelOptions,
 } from "./model-registry"
 
 describe("model registry", () => {
@@ -19,7 +20,17 @@ describe("model registry", () => {
     expect(chat).toContain("gpt-5.1")
     expect(chat).toContain("deepseek-v4-flash")
     expect(modelOptions("image").map((o) => o.value)).toContain("nano-banana-2")
-    expect(modelOptions("video").map((o) => o.value)).toContain("seedance-mini")
+    expect(modelOptions("video").map((o) => o.value)).toContain("seedance-i2v")
+  })
+
+  it("filters video options by sub-kind (i2v vs reference)", () => {
+    const i2v = videoModelOptions("i2v").map((o) => o.value)
+    expect(i2v).toContain("seedance-i2v")
+    expect(i2v).not.toContain("seedance-ref")
+
+    const ref = videoModelOptions("ref").map((o) => o.value)
+    expect(ref).toContain("seedance-ref")
+    expect(ref).not.toContain("seedance-i2v")
   })
 
   it("resolves canonical ids to provider-specific ids", () => {
@@ -28,8 +39,11 @@ describe("model registry", () => {
     expect(resolveModelId("image", "nano-banana-2")).toBe(
       "gemini-3.1-flash-image-preview",
     )
-    expect(resolveModelId("video", "seedance-mini")).toBe(
-      "seedance-2.0-mini-image-to-video",
+    expect(resolveModelId("video", "seedance-i2v")).toBe(
+      "seedance-2.0-image-to-video",
+    )
+    expect(resolveModelId("video", "seedance-ref")).toBe(
+      "seedance-2.0-reference-to-video",
     )
   })
 

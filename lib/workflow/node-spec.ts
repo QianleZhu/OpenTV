@@ -19,6 +19,11 @@ export const PORT_TYPES = [
   "audio",
   "video",
   "structured",
+  // 媒体数组:聚合节点把多个标量媒体收成一个数组端口(如多张参考图 → image[])。
+  // 与标量严格区分(canConnect 走相等):image 不能直连 image[],必须过聚合节点。
+  "image[]",
+  "audio[]",
+  "video[]",
 ] as const
 
 /// 端口类型:在工作流图的边上流动的数据类型

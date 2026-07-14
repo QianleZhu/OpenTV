@@ -105,6 +105,51 @@ describe("validateGraph", () => {
     }
   })
 
+  it("accepts an image[] → image[] edge (aggregate into reference-to-video)", () => {
+    const result = validateGraph(
+      graph({
+        nodes: [
+          { id: "agg", type: "aggregate_image" },
+          { id: "ref", type: "generate_video_reference" },
+        ],
+        edges: [
+          {
+            id: "e1",
+            source: "agg",
+            sourcePort: "images",
+            target: "ref",
+            targetPort: "images",
+          },
+        ],
+      }),
+    )
+    expect(result).toEqual({ ok: true })
+  })
+
+  it("rejects a scalar image → image[] edge (must go through the aggregate node)", () => {
+    const result = validateGraph(
+      graph({
+        nodes: [
+          { id: "img", type: "generate_image" },
+          { id: "ref", type: "generate_video_reference" },
+        ],
+        edges: [
+          {
+            id: "e1",
+            source: "img",
+            sourcePort: "image",
+            target: "ref",
+            targetPort: "images",
+          },
+        ],
+      }),
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.errors.some((e) => e.includes("image → image[]"))).toBe(true)
+    }
+  })
+
   it("rejects an edge referencing a missing node", () => {
     const result = validateGraph(
       graph({

@@ -15,18 +15,22 @@ import {
 } from "./node-catalog"
 
 describe("port types", () => {
-  it("exposes exactly the five port types", () => {
+  it("exposes the scalar types plus the media array types", () => {
     expect([...PORT_TYPES]).toEqual([
       "text",
       "image",
       "audio",
       "video",
       "structured",
+      "image[]",
+      "audio[]",
+      "video[]",
     ])
   })
 
   it("guards unknown values", () => {
     expect(isPortType("image")).toBe(true)
+    expect(isPortType("image[]")).toBe(true)
     expect(isPortType("gif")).toBe(false)
     expect(isPortType(42)).toBe(false)
   })
@@ -35,10 +39,14 @@ describe("port types", () => {
 describe("canConnect", () => {
   it("accepts matching port types", () => {
     expect(canConnect("image", "image")).toBe(true)
+    expect(canConnect("image[]", "image[]")).toBe(true)
   })
 
   it("rejects mismatched port types", () => {
     expect(canConnect("image", "video")).toBe(false)
+    // 标量与数组严格区分:单张图不能直连数组端口,必须过聚合节点
+    expect(canConnect("image", "image[]")).toBe(false)
+    expect(canConnect("image[]", "image")).toBe(false)
   })
 })
 
@@ -133,7 +141,7 @@ describe("getNodeType", () => {
 
   it("supports nodes with multiple typed outputs", () => {
     // 多类型多端口是一等公民:生视频同时输出 video(成片)和 image(首帧封面)
-    const outputs = getNodeType("generate_video")?.outputs ?? []
+    const outputs = getNodeType("generate_video_frames")?.outputs ?? []
     expect(outputs.map((p) => [p.name, p.type])).toEqual([
       ["video", "video"],
       ["cover", "image"],

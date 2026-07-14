@@ -22,6 +22,10 @@ export const PORT_COLOR: Record<PortType, string> = {
   image: "oklch(0.62 0.17 40)",
   audio: "oklch(0.58 0.13 155)",
   video: "oklch(0.55 0.16 300)",
+  // 数组端口沿用对应标量的同色系(聚合节点的输出、参考图节点的输入)
+  "image[]": "oklch(0.62 0.17 40)",
+  "audio[]": "oklch(0.58 0.13 155)",
+  "video[]": "oklch(0.55 0.16 300)",
 }
 
 export const PORT_LABEL: Record<PortType, string> = {
@@ -30,6 +34,9 @@ export const PORT_LABEL: Record<PortType, string> = {
   image: "图片",
   audio: "音频",
   video: "视频",
+  "image[]": "图片·组",
+  "audio[]": "音频·组",
+  "video[]": "视频·组",
 }
 
 export const CATEGORY_LABEL: Record<NodeCategory, string> = {

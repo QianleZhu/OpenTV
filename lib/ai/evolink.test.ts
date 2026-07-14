@@ -108,7 +108,7 @@ describe("createVideoTask", () => {
       expect(url).toBe("https://api.test/v1/videos/generations")
       const body = JSON.parse(String(init?.body))
       expect(body).toMatchObject({
-        model: "seedance-2.0-mini-image-to-video",
+        model: "seedance-2.0-image-to-video",
         prompt: "镜头缓慢推进",
         image_urls: ["https://oss.test/frame.png"],
         duration: 8,
