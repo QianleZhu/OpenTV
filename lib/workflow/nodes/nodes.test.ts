@@ -5,6 +5,7 @@ import type { NodeActivity, NodeRuntimeContext } from "../node-spec"
 import { getWorkflowNode, WORKFLOW_NODES } from "./registry"
 import { buildAgentOutputSchema, renderPromptTemplate } from "./agent"
 import { CONTENT_SLICE_KEY } from "./content-input"
+import { ASSET_SLICE_KEY } from "./asset-ref"
 
 // 局部替换 generateText(agent 节点的代理循环入口),其余 ai 导出(tool/stepCountIs)保持原样
 vi.mock("ai", async (importOriginal) => ({
@@ -318,6 +319,23 @@ describe("tts (real)", () => {
 
   it("rejects when text input is missing", async () => {
     await expect(node("tts").execute(ctx({ ai: fakeGateway() }))).rejects.toThrow("文案")
+  })
+
+  it("resolves the canonical voice id and passes the provider voice through", async () => {
+    const { resolveVoiceId } = await import("@/lib/ai/voice-registry")
+    const createSpeechTask = vi.fn(async (params: { voice?: string }) => {
+      // 节点存规范音色 ID(如角色.音色),执行时经注册表解析为供应商音色
+      expect(params.voice).toBe(resolveVoiceId("laozhe-male-1"))
+      return "task-s10"
+    })
+    await node("tts").execute(
+      ctx({
+        inputs: { text: "小家伙,你的斗气有点意思" },
+        config: { voice: "laozhe-male-1" },
+        ai: fakeGateway({ createSpeechTask }),
+      }),
+    )
+    expect(createSpeechTask).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -682,6 +700,18 @@ describe("buildAgentOutputSchema", () => {
     })
   })
 
+  it("maps media fields to a {url} object schema (single shape with port values)", () => {
+    const schema = buildAgentOutputSchema([
+      { key: "参考图", type: "image", description: "定妆照" },
+    ])
+    const props = schema.properties as Record<string, Record<string, unknown>>
+    expect(props["参考图"]).toMatchObject({
+      type: "object",
+      properties: { url: { type: "string" } },
+      required: ["url"],
+    })
+  })
+
   it("treats an array with no item spec as an array of anything", () => {
     const schema = buildAgentOutputSchema([
       { key: "list", type: "array", description: "任意列表" },
@@ -735,6 +765,72 @@ describe("content_input", () => {
         }),
       ),
     ).rejects.toThrow("未解析")
+  })
+})
+
+/* ---------------- 引用素材 asset_image / asset_audio / asset_video ---------------- */
+
+describe("asset reference nodes", () => {
+  it("outputs this node's resolved asset slice, keyed by nodeId", async () => {
+    const out = await node("asset_image").execute(
+      ctx({
+        config: { assetId: "a1" },
+        nodeId: "n1",
+        inputParams: {
+          [ASSET_SLICE_KEY]: {
+            n1: { url: "https://oss.test/hero.png", assetId: "a1", kind: "image" },
+            n2: { url: "https://oss.test/other.png", assetId: "a2", kind: "image" },
+          },
+        },
+      }),
+    )
+    // 只拿自己那份,不串到 n2
+    expect(out.image).toEqual({ url: "https://oss.test/hero.png", assetId: "a1", kind: "image" })
+  })
+
+  it("throws when no asset is bound", async () => {
+    await expect(
+      node("asset_image").execute(ctx({ config: {}, nodeId: "n1" })),
+    ).rejects.toThrow("未绑定")
+  })
+
+  it("throws when bound but its slice was not resolved (e.g. asset deleted)", async () => {
+    await expect(
+      node("asset_image").execute(
+        ctx({
+          config: { assetId: "a1" },
+          nodeId: "n1",
+          inputParams: { [ASSET_SLICE_KEY]: { n1: null } },
+        }),
+      ),
+    ).rejects.toThrow("未解析")
+  })
+
+  it("audio and video variants output their own typed ports", async () => {
+    const audio = await node("asset_audio").execute(
+      ctx({
+        config: { assetId: "a1" },
+        nodeId: "n1",
+        inputParams: { [ASSET_SLICE_KEY]: { n1: { url: "https://oss.test/v.mp3", assetId: "a1", kind: "audio" } } },
+      }),
+    )
+    expect(audio.audio).toMatchObject({ url: "https://oss.test/v.mp3" })
+
+    const video = await node("asset_video").execute(
+      ctx({
+        config: { assetId: "a2" },
+        nodeId: "n1",
+        inputParams: { [ASSET_SLICE_KEY]: { n1: { url: "https://oss.test/v.mp4", assetId: "a2", kind: "video" } } },
+      }),
+    )
+    expect(video.video).toMatchObject({ url: "https://oss.test/v.mp4" })
+  })
+
+  it("declares one typed output and no inputs per kind", () => {
+    expect(node("asset_image").inputs).toEqual([])
+    expect(node("asset_image").outputs).toEqual([{ name: "image", type: "image" }])
+    expect(node("asset_audio").outputs).toEqual([{ name: "audio", type: "audio" }])
+    expect(node("asset_video").outputs).toEqual([{ name: "video", type: "video" }])
   })
 })
 

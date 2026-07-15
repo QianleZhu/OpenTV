@@ -14,6 +14,10 @@ export const SCHEMA_TYPE_OPTIONS = [
   { value: "array", label: "数组" },
   { value: "object", label: "对象" },
   { value: "json", label: "任意 JSON" },
+  // 媒体字段:值 = { url, ... } 对象(与工作流媒体产物同形),通常由生产写回
+  { value: "image", label: "图片" },
+  { value: "audio", label: "音频" },
+  { value: "video", label: "视频" },
 ]
 
 const emptyRow = (): SchemaFieldRow => ({ key: "", type: "string", description: "" })

@@ -121,6 +121,8 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
     /// 提交 TTS 任务(doubao-seed-audio,内置默认音色),返回 taskId
     async createSpeechTask(params: {
       prompt: string
+      /// 供应商真实音色 ID(经音色注册表解析);缺省不传,用供应商默认音色
+      voice?: string
       speechRate?: number
       format?: string
     }): Promise<string> {
@@ -129,6 +131,7 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
         body: JSON.stringify({
           model: "doubao-seed-audio-1-0",
           prompt: params.prompt,
+          ...(params.voice ? { voice: params.voice } : {}),
           ...(params.speechRate !== undefined
             ? { speech_rate: params.speechRate }
             : {}),

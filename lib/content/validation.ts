@@ -5,7 +5,7 @@ import { z } from "zod"
 const schemaFieldRow: z.ZodType = z.lazy(() =>
   z.object({
     key: z.string(),
-    type: z.enum(["string", "number", "boolean", "array", "object", "json"]),
+    type: z.enum(["string", "number", "boolean", "array", "object", "json", "image", "audio", "video"]),
     description: z.string(),
     fields: z.array(schemaFieldRow).optional(),
     items: schemaFieldRow.optional(),

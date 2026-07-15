@@ -90,6 +90,7 @@ describe("createSpeechTask", () => {
         prompt: "要合成的文案",
         speech_rate: 1.2,
         format: "mp3",
+        voice: "provider-voice-x",
       })
       return jsonResponse({ id: "task-a1", status: "pending" })
     })
@@ -97,8 +98,19 @@ describe("createSpeechTask", () => {
     const taskId = await client(fetchImpl).createSpeechTask({
       prompt: "要合成的文案",
       speechRate: 1.2,
+      voice: "provider-voice-x",
     })
     expect(taskId).toBe("task-a1")
+  })
+
+  it("omits voice from the body when not given (provider default)", async () => {
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body))
+      expect("voice" in body).toBe(false)
+      return jsonResponse({ id: "task-a2", status: "pending" })
+    })
+    await client(fetchImpl).createSpeechTask({ prompt: "文案" })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 })
 

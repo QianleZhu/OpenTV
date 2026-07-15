@@ -145,6 +145,25 @@ function renderValue(type: string, data: unknown, fieldSchema: SchemaFieldRow): 
       )
     }
 
+    case "image":
+    case "audio":
+    case "video": {
+      // 媒体字段:值 = { url, ... } 对象。人工确认内容库的关键——定妆照/成片要看得见。
+      const url =
+        data && typeof data === "object" && typeof (data as { url?: unknown }).url === "string"
+          ? (data as { url: string }).url
+          : ""
+      if (!url) return <span className="text-sm text-muted-foreground/50">尚未生产</span>
+      if (type === "image") {
+        // eslint-disable-next-line @next/next/no-img-element
+        return <img src={url} alt={fieldSchema.key} className="mt-1 max-h-48 w-fit rounded-lg border border-border object-cover shadow-sm" />
+      }
+      if (type === "video") {
+        return <video src={url} controls className="mt-1 max-h-56 w-fit rounded-lg border border-border shadow-sm" />
+      }
+      return <audio src={url} controls className="mt-1 w-full max-w-sm" />
+    }
+
     case "json":
     default:
       return (

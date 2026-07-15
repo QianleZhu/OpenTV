@@ -7,7 +7,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import { AnimatePresence, motion } from "motion/react"
-import { AlertTriangle, Check, CircleAlert, Trash2, X } from "lucide-react"
+import { AlertTriangle, Check, CircleAlert, Film, Music, Trash2, X } from "lucide-react"
 import {
   effectiveOptions,
   getNodeType,
@@ -227,6 +227,115 @@ function ContentRefControl({
   )
 }
 
+/* ---------------- assetRef:绑定素材库素材(素材节点用) ---------------- */
+
+type AssetPick = { id: string; kind: string; url: string | null; source: string; createdAt: string }
+
+const ASSET_KIND_LABEL: Record<"image" | "audio" | "video", string> = {
+  image: "图片",
+  audio: "音频",
+  video: "视频",
+}
+
+/// 从素材库选一件素材(按 assetKind 过滤)。图片项带缩略图,音/视频项文字。写入 config.assetId。
+function AssetRefControl({
+  projectId,
+  assetKind,
+  config,
+  onSet,
+}: {
+  projectId: string
+  assetKind: "image" | "audio" | "video"
+  config: Record<string, unknown>
+  onSet: (name: string, value: unknown) => void
+}) {
+  const selectedId = typeof config.assetId === "string" ? config.assetId : ""
+  const [items, setItems] = useState<AssetPick[]>([])
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    fetch(`/api/projects/${projectId}/assets`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error())))
+      .then((p: { items: AssetPick[] }) => alive && setItems(p.items.filter((a) => a.kind === assetKind)))
+      .catch(() => alive && setError("素材库加载失败"))
+    return () => {
+      alive = false
+    }
+  }, [projectId, assetKind])
+
+  const label = ASSET_KIND_LABEL[assetKind]
+
+  if (error) return <p className="text-[11px] text-destructive">{error}</p>
+  if (items.length === 0) {
+    return (
+      <p className="text-[11px] text-muted-foreground">
+        素材库暂无{label}素材——先在工作流生成后「保存到素材库」
+      </p>
+    )
+  }
+
+  return (
+    <div className="max-h-56 overflow-y-auto rounded-md border border-border bg-background p-1.5">
+      {assetKind === "image" ? (
+        <div className="grid grid-cols-3 gap-1.5">
+          {items.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => onSet("assetId", a.id)}
+              title={`${a.source} · ${a.createdAt.slice(0, 10)}`}
+              className={`relative aspect-square overflow-hidden rounded-md border-2 transition-colors ${
+                a.id === selectedId ? "border-vermilion" : "border-transparent hover:border-foreground/20"
+              }`}
+            >
+              {a.url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={a.url} alt="" className="h-full w-full object-cover" />
+              ) : (
+                <span className="flex h-full w-full items-center justify-center text-[9px] text-muted-foreground">
+                  无预览
+                </span>
+              )}
+              {a.id === selectedId && (
+                <span className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-vermilion text-paper">
+                  <Check className="h-2.5 w-2.5" />
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <ul className="flex flex-col gap-1">
+          {items.map((a) => (
+            <li key={a.id}>
+              <button
+                type="button"
+                onClick={() => onSet("assetId", a.id)}
+                className={`flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs transition-colors ${
+                  a.id === selectedId
+                    ? "border-vermilion bg-vermilion/5 text-ink"
+                    : "border-border text-foreground/80 hover:border-foreground/20"
+                }`}
+              >
+                {assetKind === "audio" ? (
+                  <Music className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <Film className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span className="min-w-0 flex-1 truncate">
+                  {label} · {a.source} · {a.createdAt.slice(0, 10)}
+                </span>
+                {a.id === selectedId && <Check className="h-3.5 w-3.5 shrink-0 text-vermilion" />}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function FieldControl({
   field,
   value,
@@ -370,7 +479,6 @@ function FieldControl({
       )
 
     case "text":
-    case "assetRef":
     default:
       return (
         <input
@@ -510,6 +618,13 @@ export function NodeConfigDialog({
                         {field.kind === "contentRef" ? (
                           <ContentRefControl
                             projectId={projectId}
+                            config={node.data.config ?? {}}
+                            onSet={(name, v) => onConfigChange(node.id, name, v)}
+                          />
+                        ) : field.kind === "assetRef" ? (
+                          <AssetRefControl
+                            projectId={projectId}
+                            assetKind={field.assetKind ?? "image"}
                             config={node.data.config ?? {}}
                             onSet={(name, v) => onConfigChange(node.id, name, v)}
                           />

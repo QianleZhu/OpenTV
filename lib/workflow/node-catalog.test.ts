@@ -107,7 +107,9 @@ describe("NODE_CATALOG", () => {
   it("includes the structural, functional and extension nodes", () => {
     const types = NODE_CATALOG.map((n) => n.type)
     expect(types).toContain("inspiration_input")
-    expect(types).toContain("asset_input")
+    expect(types).toContain("asset_image")
+    expect(types).toContain("asset_audio")
+    expect(types).toContain("asset_video")
     expect(types).toContain("publish")
     expect(types).toContain("generate_image")
     expect(types).toContain("interface")
@@ -171,8 +173,11 @@ describe("buildInitialConfig", () => {
     })
   })
 
-  it("gives asset_input a default kind so its port type resolves", () => {
-    expect(buildInitialConfig("asset_input")).toMatchObject({ kind: "image" })
+  it("asset reference nodes carry an assetRef field bound to their media kind", () => {
+    const field = getNodeType("asset_image")?.configFields?.[0]
+    expect(field).toMatchObject({ name: "assetId", kind: "assetRef", assetKind: "image" })
+    // assetId 无默认值(必选,由用户从素材库选),故初始 config 为空
+    expect(buildInitialConfig("asset_image")).toEqual({})
   })
 
   it("returns empty config for nodes without fields", () => {

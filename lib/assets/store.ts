@@ -9,10 +9,13 @@ export type AssetItem = {
   createdAt: Date
 }
 
+/// 素材节点在运行触发时解析绑定用的最小投影(url 可能为空)
+export type AssetRef = { id: string; kind: string; url: string | null }
+
 export type AssetStoreDatabase = {
   asset: {
     findMany(args: unknown): Promise<AssetItem[]>
-    findFirst(args: unknown): Promise<{ id: string } | null>
+    findFirst(args: unknown): Promise<{ id: string } | AssetRef | null>
     create(args: unknown): Promise<{ id: string }>
     update(args: unknown): Promise<{ id: string }>
   }
@@ -29,6 +32,18 @@ export function listProjectAssets(
     take: 100,
     select: { id: true, kind: true, url: true, source: true, createdAt: true },
   })
+}
+
+/// 按项目 + id 取单个素材(素材节点运行触发解析用);跨项目/已删返回 null
+export function getProjectAsset(
+  projectId: string,
+  id: string,
+  db: AssetStoreDatabase,
+): Promise<AssetRef | null> {
+  return db.asset.findFirst({
+    where: { id, projectId, deletedAt: null },
+    select: { id: true, kind: true, url: true },
+  }) as Promise<AssetRef | null>
 }
 
 /// 把一次运行某节点的产物提升为资产(人工点「保存到素材库」)

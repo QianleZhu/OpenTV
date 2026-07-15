@@ -116,7 +116,10 @@ export function resolveOutputSchema(
 
 export type ConfigFieldOption = { value: string; label: string }
 
-/// 结构化输出支持的字段类型:标量、数组、嵌套对象,以及任意 JSON(逃生口)
+/// 结构化输出支持的字段类型:标量、数组、嵌套对象,以及任意 JSON(逃生口)。
+/// 媒体类型(image/audio/video)用于内容文档的媒体字段(如角色.参考图、分镜.视频):
+/// 值形状 = { url, assetId?, ... } 对象,与工作流媒体边上的产物同形——
+/// 内容切片喂下游节点无需转换,生产写回原样落入。
 export type SchemaFieldType =
   | "string"
   | "number"
@@ -124,6 +127,9 @@ export type SchemaFieldType =
   | "array"
   | "object"
   | "json"
+  | "image"
+  | "audio"
+  | "video"
 
 /// schemaFields 编辑器的一行 = 结构化输出里的一个字段,可递归嵌套:
 /// - object 用 fields 展开子字段
@@ -161,6 +167,8 @@ export type ConfigField = {
   showWhen?: { field: string; equals: string | number | boolean }
   /// 新建节点时的初始值(multiselect 为字符串数组)
   default?: string | number | boolean | readonly string[]
+  /// kind=assetRef 专用:素材选择器按此类型过滤素材库(素材节点各自绑定一类)
+  assetKind?: "image" | "audio" | "video"
   /// kind=select 的可选项
   options?: ConfigFieldOption[]
   /// 联动字段:可选项随另一个 config 字段的值切换(如 quality 档位随生图模型变)

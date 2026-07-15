@@ -7,8 +7,10 @@ import { validateGraph, workflowGraphSchema } from "@/lib/workflow/graph"
 import { findAccessibleProject } from "@/lib/workflow/project-access"
 import { resolveWorkflowId } from "@/lib/workflow/project-workflows"
 import { getContentObject } from "@/lib/content/store"
+import { getProjectAsset } from "@/lib/assets/store"
 import { selectDataAtPath } from "@/lib/content/select"
 import { CONTENT_SLICE_KEY } from "@/lib/workflow/nodes/content-input"
+import { ASSET_SLICE_KEY, resolveAssetSlices } from "@/lib/workflow/nodes/asset-ref"
 import { executeRun } from "@/lib/workflow/engine/executor"
 
 const runInputSchema = z.object({
@@ -110,6 +112,22 @@ export async function POST(
   }
   if (Object.keys(contentSlices).length > 0) {
     inputParams[CONTENT_SLICE_KEY] = contentSlices
+  }
+
+  /* 素材绑定:解析每个素材节点绑定的素材成 URL,按 nodeId 塞进 inputParams。
+     绑定的素材缺失(被删/无 URL)则直接拒绝,避免运行到一半才炸。 */
+  const { slices: assetSlices, missing: missingAssets } = await resolveAssetSlices(
+    graph.data.nodes,
+    (assetId) => getProjectAsset(projectId, assetId, prisma),
+  )
+  if (missingAssets.length > 0) {
+    return NextResponse.json(
+      { error: "素材节点绑定的素材不存在或已删除,请重新选择素材" },
+      { status: 422 },
+    )
+  }
+  if (Object.keys(assetSlices).length > 0) {
+    inputParams[ASSET_SLICE_KEY] = assetSlices
   }
 
   const run = await prisma.workflowRun.create({

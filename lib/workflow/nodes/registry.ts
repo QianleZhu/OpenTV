@@ -4,7 +4,7 @@
 import type { WorkflowNodeDefinition } from "../node-spec"
 import { inspirationInputNode } from "./inspiration-input"
 import { contentInputNode } from "./content-input"
-import { assetInputNode } from "./asset-input"
+import { assetImageNode, assetAudioNode, assetVideoNode } from "./asset-ref"
 import { publishNode } from "./publish"
 import { scriptNode } from "./script"
 import { generateImageNode } from "./generate-image"
@@ -26,7 +26,10 @@ export const WORKFLOW_NODES: WorkflowNodeDefinition[] = [
   // 结构节点:图的起点与终点
   inspirationInputNode,
   contentInputNode,
-  assetInputNode,
+  // 引用素材:三个显式来源节点(图片/音频/视频),从素材库选素材喂进管线
+  assetImageNode,
+  assetAudioNode,
+  assetVideoNode,
   publishNode,
   // 功能节点(固定库):稳定、可观测的标准能力
   scriptNode,

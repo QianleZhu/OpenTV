@@ -22,9 +22,50 @@ function defaultFor(type: SchemaFieldType): unknown {
       return []
     case "object":
       return {}
+    case "image":
+    case "audio":
+    case "video":
+      return null // 媒体字段:null = 尚未生产(通常由工作流写回)
     default:
       return "" // string;json 从 null 起手也可,这里用 "" 让文本框可编辑
   }
+}
+
+/// 媒体叶子:值 = { url, ... } 对象(与工作流媒体产物同形)。
+/// v1 手动录入 URL + 图片预览;素材选择器接入与生产写回是后续切片。
+function MediaLeaf({
+  type,
+  value,
+  onChange,
+}: {
+  type: "image" | "audio" | "video"
+  value: unknown
+  onChange: (v: unknown) => void
+}) {
+  const url =
+    value && typeof value === "object" && typeof (value as { url?: unknown }).url === "string"
+      ? (value as { url: string }).url
+      : ""
+  return (
+    <div className="flex flex-col gap-1.5">
+      <input
+        value={url}
+        onChange={(e) => {
+          const next = e.target.value.trim()
+          // 保留既有溯源字段(assetId 等),只改 url;清空 = 回到「尚未生产」
+          const prev = value && typeof value === "object" ? (value as Record<string, unknown>) : {}
+          onChange(next ? { ...prev, url: next } : null)
+        }}
+        placeholder="媒体 URL(通常由生产工作流写回,也可手动粘贴)"
+        className={inputCls}
+      />
+      {type === "image" && /^(https?:\/\/|\/)/.test(url) && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={url} alt="" className="max-h-32 w-fit rounded-md border border-border object-cover" />
+      )}
+      {!url && <p className="text-[11px] text-muted-foreground">尚未生产(由工作流写回)</p>}
+    </div>
+  )
 }
 
 /// json 叶子:保留本地文本以允许中间态非法输入,合法时回传解析值
@@ -161,6 +202,10 @@ function FieldValue({
           onChange={onChange}
         />
       )
+    case "image":
+    case "audio":
+    case "video":
+      return <MediaLeaf type={field.type} value={value} onChange={onChange} />
     case "json":
       return <JsonLeaf value={value} onChange={onChange} />
     default:

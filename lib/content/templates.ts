@@ -30,6 +30,21 @@ function objectList(key: string, fields: SchemaFieldRow[], description = ""): Sc
 const str = (key: string, description = ""): SchemaFieldRow => ({ key, type: "string", description })
 const num = (key: string, description = ""): SchemaFieldRow => ({ key, type: "number", description })
 
+/// 字符串数组字段(如「出场角色」= 一组角色名)
+const strList = (key: string, description = ""): SchemaFieldRow => ({
+  key,
+  type: "array",
+  description,
+  items: { key: "", type: "string", description: "" },
+})
+
+/// 媒体字段:值 = { url, ... } 对象(与工作流媒体产物同形),通常由生产写回
+const media = (
+  key: string,
+  type: "image" | "audio" | "video",
+  description = "",
+): SchemaFieldRow => ({ key, type, description })
+
 export const CONTENT_TEMPLATES: ContentTemplate[] = [
   {
     id: "novel",
@@ -70,6 +85,40 @@ export const CONTENT_TEMPLATES: ContentTemplate[] = [
     description: "一镜一镜的画面、时长、台词",
     schema: [
       objectList("镜头", [str("画面描述"), num("时长秒"), str("台词")]),
+    ],
+  },
+  {
+    // 漫剧/连续剧:Agent 与工作流共享的「活文档」合同。
+    // 引用关系:分镜.出场角色(名字) → 角色.名字;解析器在触发生产时按名字 JOIN,
+    // 取出角色.参考图(人物一致)与角色.音色(声音一致),连同画风拍平成自包含分镜切片。
+    // 写回字段(初始空,由生产工作流填):角色.参考图、分镜.视频、章节.成片。
+    // 详见 docs/specs/2026-07-15-comic-drama-content-model-design.md。
+    id: "comic_drama",
+    name: "漫剧 / 连续剧",
+    icon: "film",
+    description: "角色、章节、分镜,带人物/声音一致性的锚",
+    schema: [
+      str("标题"),
+      str("画风", "全剧统一的视觉风格,注入每个画面提示词"),
+      objectList("角色", [
+        str("名字", "分镜的「出场角色」按这个名字引用"),
+        str("简介"),
+        str("外貌", "生成定妆照的提示词素材"),
+        media("参考图", "image", "定妆照,由角色工作流生成写回;人物一致性锚"),
+        str("音色", "音色 ID(音色注册表),决定这个角色的声音"),
+      ]),
+      objectList("章节", [
+        str("标题"),
+        str("梗概"),
+        objectList("分镜", [
+          str("画面描述"),
+          str("台词"),
+          strList("出场角色", "本镜出场的角色名,须与「角色.名字」一致"),
+          num("时长秒"),
+          media("视频", "video", "本镜成片,由生产写回"),
+        ]),
+        media("成片", "video", "整章拼接成片,由生产写回"),
+      ]),
     ],
   },
   {

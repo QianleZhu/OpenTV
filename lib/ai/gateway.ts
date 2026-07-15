@@ -26,6 +26,8 @@ export type AiGateway = {
   /// 提交 TTS 任务,返回 taskId
   createSpeechTask(params: {
     prompt: string
+    /// 供应商真实音色 ID(节点存规范 ID,经音色注册表解析后传入);缺省用供应商默认
+    voice?: string
     speechRate?: number
     format?: string
   }): Promise<string>

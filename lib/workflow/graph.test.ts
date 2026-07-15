@@ -232,29 +232,25 @@ describe("validateGraph", () => {
     }
   })
 
-  it("resolves a config-driven port type for the asset input node", () => {
+  it("rejects a typed asset source edge whose type mismatches the target", () => {
     const result = validateGraph(
       graph({
         nodes: [
-          {
-            id: "n1",
-            type: "asset_input",
-            config: { assetId: "a1", kind: "audio" },
-          },
+          { id: "n1", type: "asset_audio", config: { assetId: "a1" } },
           { id: "n2", type: "tts" },
         ],
         edges: [
           {
             id: "e1",
             source: "n1",
-            sourcePort: "asset",
+            sourcePort: "audio",
             target: "n2",
             targetPort: "text",
           },
         ],
       }),
     )
-    // asset 按 kind 输出 audio，tts.text 期望 text → 不匹配
+    // 素材音频输出 audio,tts.text 期望 text → 不匹配
     expect(result.ok).toBe(false)
   })
 

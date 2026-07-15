@@ -64,6 +64,19 @@ function fieldSchema(node: SchemaFieldRow): JSONSchema7 {
       )
     case "object":
       return withDescription(objectSchema(node.fields ?? []), node)
+    case "image":
+    case "audio":
+    case "video":
+      // 媒体字段:与工作流媒体产物同形的 {url} 对象(通常媒体由生产写回,Agent 很少直接产)
+      return withDescription(
+        {
+          type: "object",
+          properties: { url: { type: "string" } },
+          required: ["url"],
+          additionalProperties: true,
+        },
+        node,
+      )
     case "json":
     default:
       // 任意结构:不加 type 约束,靠 description 引导
