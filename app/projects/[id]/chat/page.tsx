@@ -5,11 +5,13 @@
 // 新对话/Markdown 渲染;消息 = 文本气泡 + 工具卡片(todo/内容/工作流/运行)。
 // 历史从 GET 端点载入(含工具轨迹),刷新可回放。
 
-import { use, useEffect, useRef, useState } from "react"
+import { memo, use, useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { useChat } from "@ai-sdk/react"
+import { AnimatePresence, motion } from "motion/react"
+import { gsap } from "gsap"
 import { DefaultChatTransport } from "ai"
 import type { FileUIPart, UIMessage } from "ai"
 import {
@@ -40,6 +42,96 @@ const CHAT_MODELS = modelOptions("chat")
 
 type Attachment = FileUIPart & { uploading?: boolean }
 
+/// 贴底跟随(可复用):内容增高即时贴底;仅当用户主动上滑(滚轮/触摸/键盘)才断开跟随,
+/// 增高与程序化滚动绝不误清 pin;用户滚回底部自动续上。主消息区与思考块内部滚动都用它。
+/// scrollerRef 挂到滚动容器,contentRef 挂到内容包裹层;事件与 ResizeObserver 都收在内部。
+function useStickToBottom<S extends HTMLElement, C extends HTMLElement>() {
+  const scrollerRef = useRef<S>(null)
+  const contentRef = useRef<C>(null)
+  const pinnedRef = useRef(true)
+  const boundRef = useRef<{ s: S | null; c: C | null }>({ s: null, c: null })
+  const cleanupRef = useRef<(() => void) | null>(null)
+  const isProgrammaticRef = useRef(false)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const doProgrammaticScroll = useCallback((el: S) => {
+    isProgrammaticRef.current = true
+    el.scrollTop = el.scrollHeight
+    clearTimeout(timerRef.current ?? undefined)
+    timerRef.current = setTimeout(() => {
+      isProgrammaticRef.current = false
+    }, 150)
+  }, [])
+
+  const scrollToBottom = useCallback(() => {
+    pinnedRef.current = true
+    if (scrollerRef.current) doProgrammaticScroll(scrollerRef.current)
+  }, [doProgrammaticScroll])
+
+  useEffect(() => {
+    const scroller = scrollerRef.current
+    const content = contentRef.current
+    if (boundRef.current.s === scroller && boundRef.current.c === content) return
+
+    cleanupRef.current?.()
+    cleanupRef.current = null
+    boundRef.current = { s: scroller, c: content }
+    if (!scroller || !content) return
+
+    const ro = new ResizeObserver(() => {
+      if (pinnedRef.current) {
+        doProgrammaticScroll(scroller)
+      }
+    })
+    ro.observe(content)
+
+    const onScroll = () => {
+      const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24
+      if (atBottom) {
+        pinnedRef.current = true
+      } else if (!isProgrammaticRef.current) {
+        pinnedRef.current = false
+      }
+    }
+    scroller.addEventListener("scroll", onScroll, { passive: true })
+
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaY < 0) pinnedRef.current = false
+    }
+    let touchY = 0
+    const onTouchStart = (e: TouchEvent) => {
+      touchY = e.touches[0].clientY
+    }
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches[0].clientY > touchY) pinnedRef.current = false // 手指下移=向上滚
+      touchY = e.touches[0].clientY
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "PageUp" || e.key === "ArrowUp" || e.key === "Home") pinnedRef.current = false
+    }
+    scroller.addEventListener("wheel", onWheel, { passive: true })
+    scroller.addEventListener("touchstart", onTouchStart, { passive: true })
+    scroller.addEventListener("touchmove", onTouchMove, { passive: true })
+    scroller.addEventListener("keydown", onKeyDown)
+
+    cleanupRef.current = () => {
+      ro.disconnect()
+      scroller.removeEventListener("scroll", onScroll)
+      scroller.removeEventListener("wheel", onWheel)
+      scroller.removeEventListener("touchstart", onTouchStart)
+      scroller.removeEventListener("touchmove", onTouchMove)
+      scroller.removeEventListener("keydown", onKeyDown)
+    }
+  })
+
+  useEffect(() => () => {
+    cleanupRef.current?.()
+    clearTimeout(timerRef.current ?? undefined)
+  }, [])
+
+  return { scrollerRef, contentRef, scrollToBottom }
+}
+
 export default function AgentChatPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
   const [input, setInput] = useState("")
@@ -48,8 +140,9 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
   const [model, setModel] = useState(CHAT_MODELS[0]?.value ?? "gpt-5.1")
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [uploadError, setUploadError] = useState<string | null>(null)
-  const scrollRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  // 贴底跟随:主消息滚动区 → scrollerRef(容器)/ contentRef(内容);逻辑全在 useStickToBottom 内
+  const { scrollerRef, contentRef, scrollToBottom } = useStickToBottom<HTMLDivElement, HTMLDivElement>()
 
   const { data: session } = useSession()
   const { messages, sendMessage, status, setMessages, stop, regenerate } = useChat({
@@ -85,10 +178,6 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
-
-  useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })
-  }, [messages, status])
 
   const busy = status === "submitted" || status === "streaming"
   const uploading = attachments.some((a) => a.uploading)
@@ -133,6 +222,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
       .map(({ type, url, mediaType, filename }) => ({ type, url, mediaType, filename }))
     setInput("")
     setAttachments([])
+    scrollToBottom() // 主动发消息时重新贴底,即使此前上滑过也把视图拉回最新
     void sendMessage({ text: text || "(见附件)", files }, { body: { model, thinking } })
   }
 
@@ -167,8 +257,8 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
         </div>
 
         {/* messages(唯一滚动区;min-h-0 让 flex 子项能收缩并内部滚动) */}
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
-          <div className="mx-auto max-w-2xl space-y-6">
+        <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+          <div ref={contentRef} className="mx-auto max-w-2xl space-y-6">
             {messages.length === 0 && (
               <div className="flex flex-col items-center gap-3 py-16 text-center">
                 <Sparkles className="h-6 w-6 text-vermilion" />
@@ -481,13 +571,28 @@ function MessageRow({
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         {message.parts.map((part, i) => {
           if (part.type === "reasoning") {
-            const reasoning = part as { text?: string; state?: string }
-            if (!reasoning.text?.trim()) return null
-            return <ReasoningBlock key={i} text={reasoning.text} streaming={reasoning.state === "streaming"} />
+            const reasoning = part as {
+              text?: string
+              state?: string
+              providerMetadata?: { anthropic?: { signature?: string } }
+            }
+            // 有思考正文(DeepSeek V4 Pro / Gemini 3.1 Pro):正常折叠展示
+            if (reasoning.text?.trim()) {
+              return <ReasoningBlock key={i} text={reasoning.text} streaming={reasoning.state === "streaming"} />
+            }
+            // 无正文但带签名:Claude 经 Evolink 只回思考签名(signature)、不回思考文本——
+            // 模型确实深度思考了(签名可证),是供应商剥离了正文,不是没思考。诚实提示,别静默留空。
+            const hasSignature = typeof reasoning.providerMetadata?.anthropic?.signature === "string"
+            // 流式刚起步、正文可能马上到(DeepSeek/Gemini):先不显示,避免闪一下
+            if (reasoning.state === "streaming" && !hasSignature) return null
+            return <ReasoningWithheld key={i} />
           }
           if (part.type === "text") {
             if (!part.text.trim()) return null
-            return <Markdown key={i} text={part.text} />
+            // 该文本片段是否仍在流式:优先信任 part.state(逐片段准确),缺失则退回「最后一条 + 忙」
+            const st = (part as { state?: string }).state
+            const streamingText = st ? st === "streaming" : isLastAssistant && busy
+            return <Markdown key={i} text={part.text} streaming={streamingText} />
           }
           if (part.type.startsWith("tool-")) {
             return <ToolCard key={i} part={part as unknown as ToolPart} projectId={projectId} />
@@ -508,36 +613,183 @@ function MessageRow({
   )
 }
 
-/// 思考过程(Claude 式):流式时自动展开+呼吸提示,结束后折叠成一行,点击可展开回看
+/// 折叠态的一句摘要:取思考正文首行、截断到约 40 字;取不到退回固定文案
+function reasoningSummary(text: string): string {
+  const trimmed = text.trim()
+  if (!trimmed) return "思考过程"
+  const firstLine = trimmed.split("\n")[0].trim()
+  if (!firstLine) return "思考过程"
+  if (firstLine.length > 40) return firstLine.slice(0, 40) + "…"
+  return trimmed.length > firstLine.length ? firstLine + "…" : firstLine
+}
+
+/// 思考过程(Claude 式):去掉笨重卡片,时间线观感——流式时自动展开+呼吸提示,
+/// 结束后折叠成一行摘要,点击展开看全文(左侧细竖线 + 缩进次级灰,弹性高度动画)。
 function ReasoningBlock({ text, streaming }: { text: string; streaming: boolean }) {
+  // 无手动干预时,展开状态跟随 streaming:思考中展开、结束后折叠
   const [toggled, setToggled] = useState<boolean | null>(null)
-  const open = toggled ?? streaming
+  const isOpen = toggled ?? streaming
+  // 思考流式时其内部滚动容器也贴底跟随(用户上滑可脱离,滚回底部续上)
+  const { scrollerRef, contentRef } = useStickToBottom<HTMLDivElement, HTMLDivElement>()
+
   return (
-    <div className="max-w-[92%] rounded-xl border border-border bg-card/60">
+    <div className="my-3 max-w-[92%]">
       <button
-        onClick={() => setToggled(!open)}
-        className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-[11px] uppercase tracking-wider text-muted-foreground transition-colors hover:text-ink"
+        onClick={() => setToggled(!isOpen)}
+        className="group flex w-full items-center gap-2 py-1 text-[13px] font-medium text-muted-foreground transition-colors hover:text-ink focus:outline-none"
       >
-        <Brain className={`h-3 w-3 ${streaming ? "animate-pulse text-vermilion" : ""}`} />
-        {streaming ? "思考中…" : "思考过程"}
-        <ChevronRight className={`ml-auto h-3 w-3 transition-transform ${open ? "rotate-90" : ""}`} />
+        <Brain className={`h-4 w-4 shrink-0 ${streaming ? "animate-pulse text-vermilion" : ""}`} />
+        <span className="truncate text-left">{streaming ? "思考中…" : reasoningSummary(text)}</span>
+        <ChevronRight
+          className={`h-3.5 w-3.5 shrink-0 transition-transform duration-300 ease-out ${
+            isOpen ? "rotate-90 opacity-100" : "opacity-50 group-hover:opacity-100"
+          }`}
+        />
       </button>
-      {open && (
-        <div className="max-h-64 overflow-y-auto whitespace-pre-wrap border-t border-border/60 px-3 py-2 text-xs leading-relaxed text-foreground/70">
-          {text}
-        </div>
-      )}
+
+      <AnimatePresence initial={false}>
+        {isOpen && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ type: "spring", stiffness: 400, damping: 30 }}
+            className="overflow-hidden"
+          >
+            {/* 左侧细竖线 ml-[7px] 对齐上方 16px 图标中心;缩进 + 次级灰,营造时间线感;内部贴底跟随 */}
+            <div
+              ref={scrollerRef}
+              className="ml-[7px] mt-1.5 max-h-[60vh] overflow-y-auto whitespace-pre-wrap border-l-2 border-border py-1 pl-4 text-[13px] leading-relaxed text-muted-foreground"
+            >
+              <div ref={contentRef}>{text}</div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
 
-/// assistant 文本:Markdown 渲染(表格/列表/代码,GFM)
-function Markdown({ text }: { text: string }) {
+/// 思考已发生但供应商未透传正文(如 Claude 经 Evolink 只回签名):一行安静的诚实提示,悬浮看详情
+function ReasoningWithheld() {
   return (
-    <div className="max-w-[92%] text-sm leading-relaxed text-ink [&_a]:text-vermilion [&_a]:underline [&_code]:rounded [&_code]:bg-accent [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[12px] [&_h1]:mb-2 [&_h1]:mt-3 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-3 [&_h2]:text-[15px] [&_h2]:font-semibold [&_h3]:mb-1.5 [&_h3]:mt-2 [&_h3]:font-medium [&_li]:my-0.5 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1.5 [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-border [&_pre]:bg-background [&_pre]:p-3 [&_strong]:font-semibold [&_table]:my-2 [&_table]:w-full [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:bg-accent/60 [&_th]:px-2 [&_th]:py-1 [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5">
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+    <div
+      title="模型已启用深度思考(思考签名可证),但当前供应商未返回思考正文。想查看完整思考过程,可切换到 DeepSeek V4 Pro 或 Gemini 3.1 Pro。"
+      className="my-3 flex w-fit cursor-help items-center gap-2 py-1 text-[13px] font-medium text-muted-foreground transition-colors hover:text-ink"
+    >
+      <Brain className="h-4 w-4 shrink-0 opacity-80" />
+      <span>已深度思考 · 该模型不返回思考正文</span>
     </div>
   )
+}
+
+// 正文 Markdown 排版 className(流式两层与非流式共用)
+const MARKDOWN_PROSE =
+  "max-w-[92%] text-sm leading-relaxed text-ink [&_a]:text-vermilion [&_a]:underline [&_code]:rounded [&_code]:bg-accent [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[12px] [&_h1]:mb-2 [&_h1]:mt-3 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-3 [&_h2]:text-[15px] [&_h2]:font-semibold [&_h3]:mb-1.5 [&_h3]:mt-2 [&_h3]:font-medium [&_li]:my-0.5 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1.5 [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-border [&_pre]:bg-background [&_pre]:p-3 [&_strong]:font-semibold [&_table]:my-2 [&_table]:w-full [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:bg-accent/60 [&_th]:px-2 [&_th]:py-1 [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5"
+
+const REMARK = [remarkGfm]
+const STREAM_REVEAL_MS = 600
+
+/// 已定格内容:干净 Markdown。记忆化——内容前缀不变则不重解析(流式每 token 重渲时避免重复 parse)。
+const SettledMarkdown = memo(function SettledMarkdown({ content }: { content: string }) {
+  return <ReactMarkdown remarkPlugins={REMARK}>{content}</ReactMarkdown>
+})
+
+/// assistant 正文:真实 SSE 仍逐字进入,但可见 Markdown 每 300ms 批量刷新一次。
+/// 这样隐藏部分不显示,显示出来的始终是 ReactMarkdown,不会出现 span → Markdown 的闪烁替换。
+function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
+  const [visibleText, setVisibleText] = useState(text)
+  const latestTextRef = useRef(text)
+  const visibleTextRef = useRef(text)
+  const markdownRef = useRef<HTMLDivElement>(null)
+  const lastAnimatedTextRef = useRef(text)
+  const seenElementsRef = useRef(new WeakSet<HTMLElement>())
+
+  useEffect(() => {
+    latestTextRef.current = text
+  }, [text])
+
+  useEffect(() => {
+    if (!streaming) return
+
+    const timer = setInterval(() => {
+      const next = latestTextRef.current
+      if (next === visibleTextRef.current) return
+      visibleTextRef.current = next
+      setVisibleText(next)
+    }, STREAM_REVEAL_MS)
+
+    return () => clearInterval(timer)
+  }, [streaming])
+
+  const renderedText = streaming && text.startsWith(visibleText) ? visibleText : text
+
+  useEffect(() => {
+    const el = markdownRef.current
+    const previousText = lastAnimatedTextRef.current
+    const nextText = renderedText
+
+    if (!el || !streaming || nextText.length <= previousText.length || !nextText.startsWith(previousText)) {
+      lastAnimatedTextRef.current = nextText
+      if (el) {
+        for (const item of markdownAnimationTargets(el)) {
+          seenElementsRef.current.add(item)
+        }
+      }
+      return
+    }
+
+    const blocks = markdownAnimationTargets(el)
+    const freshBlocks = blocks.filter((item) => !seenElementsRef.current.has(item))
+
+    if (freshBlocks.length > 0) {
+      gsap.killTweensOf(freshBlocks)
+      gsap.fromTo(
+        freshBlocks,
+        { autoAlpha: 0, y: 8 },
+        {
+          autoAlpha: 1,
+          y: 0,
+          duration: 0.34,
+          ease: "power3.out",
+          overwrite: "auto",
+          stagger: 0.035,
+          clearProps: "opacity,visibility,transform",
+        },
+      )
+    } else {
+      const lastBlock = blocks.at(-1)
+      if (lastBlock) {
+        gsap.killTweensOf(lastBlock)
+        gsap.fromTo(
+          lastBlock,
+          { autoAlpha: 0.92 },
+          {
+            autoAlpha: 1,
+            duration: 0.18,
+            ease: "power1.out",
+            overwrite: "auto",
+            clearProps: "opacity,visibility",
+          },
+        )
+      }
+    }
+
+    for (const item of blocks) {
+      seenElementsRef.current.add(item)
+    }
+    lastAnimatedTextRef.current = nextText
+  }, [renderedText, streaming])
+
+  return (
+    <div ref={markdownRef} className={MARKDOWN_PROSE}>
+      <SettledMarkdown content={renderedText} />
+    </div>
+  )
+}
+
+function markdownAnimationTargets(root: HTMLElement) {
+  return Array.from(root.querySelectorAll<HTMLElement>("p, li, pre, table, blockquote, h1, h2, h3"))
 }
 
 type ToolPart = {
