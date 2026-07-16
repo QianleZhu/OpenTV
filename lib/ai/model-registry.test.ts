@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest"
 import {
   activeProvider,
+  chatModelReasoning,
   MODEL_REGISTRY,
   modelOptions,
+  resolveChatModel,
   resolveModelId,
   videoModelOptions,
 } from "./model-registry"
@@ -21,6 +23,25 @@ describe("model registry", () => {
     expect(chat).toContain("deepseek-v4-flash")
     expect(modelOptions("image").map((o) => o.value)).toContain("nano-banana-2")
     expect(modelOptions("video").map((o) => o.value)).toContain("seedance-i2v")
+  })
+
+  it("declares chat reasoning capability: DeepSeek/Claude/Gemini-pro 可选,GPT none", () => {
+    expect(chatModelReasoning("deepseek-v4-pro")).toBe("optional")
+    expect(chatModelReasoning("claude-opus-4-8")).toBe("optional")
+    expect(chatModelReasoning("gemini-3.1-pro")).toBe("optional")
+    expect(chatModelReasoning("gpt-5.1")).toBe("none")
+    expect(chatModelReasoning("gemini-3.5-flash")).toBe("none")
+    // 未知/空 → none(不误报开关)
+    expect(chatModelReasoning("no-such")).toBe("none")
+    expect(chatModelReasoning(undefined)).toBe("none")
+  })
+
+  it("resolveChatModel 解析出供应商真实 ID + 模型族(分派 SDK 用)", () => {
+    expect(resolveChatModel("gpt-5.1")).toMatchObject({ providerModelId: "gpt-5.1-chat", family: "openai" })
+    expect(resolveChatModel("claude-opus-4-8")).toMatchObject({ providerModelId: "claude-opus-4-8", family: "anthropic", reasoning: "optional" })
+    expect(resolveChatModel("gemini-3.1-pro")).toMatchObject({ providerModelId: "gemini-3.1-pro-preview", family: "google" })
+    // 未知回落默认(第一条 chat 模型)
+    expect(resolveChatModel("no-such").providerModelId).toBe("gpt-5.1-chat")
   })
 
   it("filters video options by sub-kind (i2v vs reference)", () => {

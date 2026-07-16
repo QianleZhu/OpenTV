@@ -5,7 +5,7 @@
 //   4. 产物转存:输出里的临时 URL 统一下载 → 传 OSS → 换成自家地址
 // 引擎、节点、供应商三层互不认识:引擎只认注册表,节点只认 ctx.ai 接口。
 
-import { getEvolinkClient, isEvolinkConfigured } from "@/lib/ai/evolink"
+import { getConfiguredProvider } from "@/lib/ai/providers/registry"
 import type { AiGateway } from "@/lib/ai/gateway"
 import { resolvePortType, type ExecutionContext, type NodeActivity } from "../node-spec"
 import { emitRunEvent } from "./events"
@@ -22,7 +22,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const MEDIA_PORT_TYPES = new Set(["image", "video", "audio"])
 
 function resolveAi(): AiGateway | null {
-  return isEvolinkConfigured() ? getEvolinkClient() : null
+  // 当前供应商(经注册表选出)已配置则真跑,否则返回 null → 节点降级到演示桩
+  return getConfiguredProvider()?.gateway() ?? null
 }
 
 function isOssConfigured(): boolean {

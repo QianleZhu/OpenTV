@@ -1,5 +1,5 @@
 import type { JSONSchema7 } from "ai"
-import { modelOptions, resolveModelId } from "@/lib/ai/model-registry"
+import { modelOptions } from "@/lib/ai/model-registry"
 import type { NodeActivity, SchemaFieldRow, WorkflowNodeDefinition } from "../node-spec"
 // 只静态引入「声明用」的轻量数据(工具选项);ai SDK 与工具实现在 execute 里惰性引入,
 // 避免客户端(经 node-catalog)把整个 AI SDK 打进包里。
@@ -248,8 +248,8 @@ export const agentNode: WorkflowNodeDefinition = {
     const { generateText, jsonSchema, Output, stepCountIs } = await import("ai")
     const { pickAgentTools } = await import("../agent-tools")
 
-    // 规范 ID → 当前供应商的真实模型 ID
-    const modelId = resolveModelId("chat", context.config.model)
+    // 规范模型 ID 直接交给 agentModel(内部按模型族解析 + 分派 SDK)
+    const modelId = typeof context.config.model === "string" ? context.config.model : undefined
     const temperature =
       typeof context.config.temperature === "number" && context.config.temperature !== 1
         ? context.config.temperature

@@ -350,11 +350,67 @@ model Project {
   workflowDefinitions WorkflowDefinition[]
   workflowRuns        WorkflowRun[]
   assets              Asset[]
+  chatSessions        ChatSession[]
 
   @@unique([organizationId, slug])
   @@index([organizationId, deletedAt])
   @@index([createdById])
   @@map("project")
+}
+
+/// 规划 Agent 的聊天会话。v1 每项目一个默认会话(取最新,没有则建);多会话管理留后续。
+/// 会话绑定项目——Agent 的一切产出(内容对象/工作流)都落在该项目名下。
+model ChatSession {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属项目 ID
+  projectId String
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  /// 会话标题(如"默认会话";多会话时可由首条消息自动命名)
+  title String @default("默认会话")
+
+  /// 创建人用户 ID
+  createdById String
+
+  /// 创建时间
+  createdAt DateTime @default(now())
+
+  /// 最后活动时间(新消息时更新)
+  updatedAt DateTime @updatedAt
+
+  messages ChatMessage[]
+
+  @@index([projectId, updatedAt])
+  @@map("chat_session")
+}
+
+/// 聊天消息。parts 存 AI SDK UIMessage 的 parts(含工具调用轨迹),刷新/回放不丢过程。
+model ChatMessage {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属会话 ID
+  sessionId String
+
+  session ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  /// 角色:user | assistant
+  role String
+
+  /// 纯文本内容(展示与检索用;assistant 消息为各文本片段拼接)
+  content String
+
+  /// AI SDK UIMessage parts(文本/工具调用/工具结果),原样回放用
+  parts Json?
+
+  /// 创建时间
+  createdAt DateTime @default(now())
+
+  @@index([sessionId, createdAt])
+  @@map("chat_message")
 }
 
 /// 项目成员关系。

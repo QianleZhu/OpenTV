@@ -1,14 +1,33 @@
 // 模型注册表:节点配置里存「规范模型 ID」,执行时按当前供应商解析成真实模型 ID。
-// 多供应商扩展 = 给条目的 providers 多填一列 + activeProvider() 加切换逻辑;
-// 节点、画布、已存的图全都不用动——这就是维护这套映射的意义。
+// 多供应商扩展 = ①ProviderName 加成员 + ②给条目的 providers 多填一列(该供应商的真实 ID)
+// + ③写一个 ProviderAdapter(lib/ai/providers)并注册;供应商切换由 AI_PROVIDER env 决定。
+// 节点、画布、引擎、Agent、已存的图全都不用动——这就是维护这套映射 + 适配器层的意义。
 
+/// 已接入的供应商标识。新增供应商 = 这里加一个成员 + 写一个 ProviderAdapter(lib/ai/providers)
+/// + 给相关模型条目的 providers 映射补该供应商的真实 ID。
 export type ProviderName = "evolink"
+
+/// 全部已知供应商名(运行时校验 AI_PROVIDER env 用;与 ProviderName 联合保持同步)
+const KNOWN_PROVIDERS: readonly ProviderName[] = ["evolink"]
 
 export type ModelCapability = "chat" | "image" | "video"
 
 /// 生视频子类型:图(首/尾帧)生视频 vs 参考图生视频。两类语义/端口不同,拆成两个节点,
 /// 各自的模型下拉按此过滤(见 videoModelOptions)。仅 capability=video 的条目需要。
 export type VideoKind = "i2v" | "ref"
+
+/// 聊天模型的「思考」能力(仅 capability=chat):
+///   optional — 支持思考且思考内容可见,可开可关(DeepSeek V4:thinking 参数,默认开)
+///   none     — 无可见思考内容(GPT 系只返回 token 计数;Gemini/Claude 需换端点,暂不接)
+/// 决定聊天页是否显示「深度思考」开关,以及后端是否下发 thinking 参数。
+export type ChatReasoning = "optional" | "none"
+
+/// 聊天模型的「模型族」= 走哪种原生 API/SDK(仅 capability=chat):
+///   openai    — OpenAI 兼容 /v1/chat/completions(GPT、DeepSeek、Gemini-flash 兼容口)
+///   anthropic — Claude 原生 /v1/messages(@ai-sdk/anthropic)
+///   google    — Gemini 原生 /v1beta generateContent(@ai-sdk/google)
+/// 供应商适配器据此分派到对应 SDK。缺省视为 openai。
+export type ChatFamily = "openai" | "anthropic" | "google"
 
 export type ModelEntry = {
   /// 规范 ID:节点 config 里存的值,跨供应商稳定
@@ -18,6 +37,10 @@ export type ModelEntry = {
   capability: ModelCapability
   /// 生视频子类型(仅 video 条目):区分首尾帧生视频与参考图生视频
   videoKind?: VideoKind
+  /// 聊天模型的思考能力(缺省视为 none)
+  reasoning?: ChatReasoning
+  /// 聊天模型族:决定用哪个原生 SDK(缺省 openai 兼容)
+  family?: ChatFamily
   /// 供应商 → 该供应商的真实模型 ID
   providers: Partial<Record<ProviderName, string>>
 }
@@ -25,11 +48,17 @@ export type ModelEntry = {
 /// 每个能力的第一条 = 该能力的默认模型
 export const MODEL_REGISTRY: ModelEntry[] = [
   // ── 文本(chat completions,OpenAI 兼容)──
-  { id: "gpt-5.1", label: "GPT-5.1", capability: "chat", providers: { evolink: "gpt-5.1-chat" } },
-  { id: "gpt-5.6", label: "GPT-5.6", capability: "chat", providers: { evolink: "gpt-5.6-sol" } },
-  { id: "deepseek-v4-flash", label: "DeepSeek V4 Flash", capability: "chat", providers: { evolink: "deepseek-v4-flash" } },
-  { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro(深度推理)", capability: "chat", providers: { evolink: "deepseek-v4-pro" } },
-  { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", capability: "chat", providers: { evolink: "gemini-3.5-flash" } },
+  // OpenAI 族(OpenAI 兼容口):GPT 无可见思考;DeepSeek 思考内容走 reasoning_content 可见可关
+  { id: "gpt-5.1", label: "GPT-5.1", capability: "chat", family: "openai", reasoning: "none", providers: { evolink: "gpt-5.1-chat" } },
+  { id: "gpt-5.6", label: "GPT-5.6", capability: "chat", family: "openai", reasoning: "none", providers: { evolink: "gpt-5.6-sol" } },
+  { id: "deepseek-v4-flash", label: "DeepSeek V4 Flash", capability: "chat", family: "openai", reasoning: "optional", providers: { evolink: "deepseek-v4-flash" } },
+  { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro(深度推理)", capability: "chat", family: "openai", reasoning: "optional", providers: { evolink: "deepseek-v4-pro" } },
+  { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", capability: "chat", family: "openai", reasoning: "none", providers: { evolink: "gemini-3.5-flash" } },
+  // Anthropic 族(Claude 原生 /v1/messages):extended thinking
+  { id: "claude-opus-4-8", label: "Claude Opus 4.8", capability: "chat", family: "anthropic", reasoning: "optional", providers: { evolink: "claude-opus-4-8" } },
+  { id: "claude-sonnet-5", label: "Claude Sonnet 5", capability: "chat", family: "anthropic", reasoning: "optional", providers: { evolink: "claude-sonnet-5" } },
+  // Google 族(Gemini 原生 /v1beta):thinkingConfig
+  { id: "gemini-3.1-pro", label: "Gemini 3.1 Pro", capability: "chat", family: "google", reasoning: "optional", providers: { evolink: "gemini-3.1-pro-preview" } },
 
   // ── 生图 ──
   { id: "gpt-image-2", label: "GPT Image 2", capability: "image", providers: { evolink: "gpt-image-2" } },
@@ -43,9 +72,15 @@ export const MODEL_REGISTRY: ModelEntry[] = [
   { id: "seedance-ref", label: "Seedance 2.0 参考图生视频", capability: "video", videoKind: "ref", providers: { evolink: "seedance-2.0-reference-to-video" } },
 ]
 
-/// 当前供应商。未来:按环境配置/可用性探测自动切换,调用方无感
+/// 当前供应商:由 AI_PROVIDER env 决定(未设/未知回落默认)。返回的是「名字」——
+/// 模型 ID 解析、任务网关、流式 LLM 三者都据此选同一供应商,保持自洽。
+/// 具体适配器(gateway/languageModel)在服务端的 lib/ai/providers 里按此名选取,
+/// 本函数保持客户端安全(不引服务端适配器/ai SDK)。
 export function activeProvider(): ProviderName {
-  return "evolink"
+  const configured = process.env.AI_PROVIDER
+  return (KNOWN_PROVIDERS as readonly string[]).includes(configured ?? "")
+    ? (configured as ProviderName)
+    : KNOWN_PROVIDERS[0]
 }
 
 /// 某能力的下拉选项(注册表的投影,供节点 configFields 使用)
@@ -54,6 +89,40 @@ export function modelOptions(capability: ModelCapability) {
     value: m.id,
     label: m.label,
   }))
+}
+
+/// 某聊天模型的思考能力(规范 ID → optional/none);未知/非 chat 一律 none
+export function chatModelReasoning(canonicalId: unknown): ChatReasoning {
+  const entry =
+    typeof canonicalId === "string"
+      ? MODEL_REGISTRY.find((m) => m.capability === "chat" && m.id === canonicalId)
+      : undefined
+  return entry?.reasoning ?? "none"
+}
+
+/// 解析聊天模型:规范 ID → { 供应商真实 ID, 模型族, 思考能力 }。
+/// 未知/为空回落到第一条 chat 模型(默认)。供应商适配器据 family 分派 SDK。
+export function resolveChatModel(canonicalId: unknown): {
+  providerModelId: string
+  family: ChatFamily
+  reasoning: ChatReasoning
+} {
+  const provider = activeProvider()
+  const entries = MODEL_REGISTRY.filter((m) => m.capability === "chat")
+  const match =
+    typeof canonicalId === "string" && canonicalId
+      ? entries.find((m) => m.id === canonicalId)
+      : undefined
+  const entry = match ?? entries[0]
+  const providerModelId = entry?.providers[provider]
+  if (!providerModelId) {
+    throw new Error(`模型注册表缺少 chat/${entry?.id} 在 ${provider} 的映射`)
+  }
+  return {
+    providerModelId,
+    family: entry.family ?? "openai",
+    reasoning: entry.reasoning ?? "none",
+  }
 }
 
 /// 生视频下拉选项,按子类型过滤:首尾帧节点只见 i2v 模型,参考图节点只见 ref 模型。
