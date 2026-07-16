@@ -407,6 +407,18 @@ describe("generate_video_frames (real)", () => {
       ),
     ).rejects.toThrow("图片")
   })
+
+  it("rejects when only the tail frame is connected — 尾帧不能顶替首帧", async () => {
+    // image_urls 按位置=帧:只连 image2 时若放行,尾帧会被当成首帧发给模型
+    await expect(
+      node("generate_video_frames").execute(
+        ctx({
+          inputs: { prompt: "x", image2: { url: "https://oss.test/last.png" } },
+          ai: fakeGateway(),
+        }),
+      ),
+    ).rejects.toThrow("首帧")
+  })
 })
 
 /* ---------------- 参考图生视频 generate_video_reference ---------------- */
@@ -500,6 +512,49 @@ describe("generate_video_reference (real)", () => {
       }),
     )
     expect(createVideoTask).toHaveBeenCalledTimes(1)
+  })
+
+  it("takes the cover from the filtered reference list, not the raw first element", async () => {
+    // 首元素 URL 非法会被过滤出下发列表;cover 必须与实际使用的参考一致
+    const out = await node("generate_video_reference").execute(
+      ctx({
+        inputs: {
+          prompt: "x",
+          images: [{ url: "stub://bad" }, { url: "https://oss.test/good.png", label: "萧炎" }],
+        },
+        ai: fakeGateway({
+          createVideoTask: vi.fn(async () => "task-r4"),
+          pollTask: vi.fn(async () => ["https://cdn.evolink.ai/c.mp4"]),
+        }),
+      }),
+    )
+    expect(out.cover).toMatchObject({ url: "https://oss.test/good.png" })
+  })
+
+  it("rejects when reference counts exceed Seedance hard limits (图≤9/视频≤3/音频≤3)", async () => {
+    const many = (n: number, ext: string) =>
+      Array.from({ length: n }, (_, i) => ({ url: `https://oss.test/${i}.${ext}` }))
+    await expect(
+      node("generate_video_reference").execute(
+        ctx({ inputs: { prompt: "x", images: many(10, "png") }, ai: fakeGateway() }),
+      ),
+    ).rejects.toThrow("9")
+    await expect(
+      node("generate_video_reference").execute(
+        ctx({
+          inputs: { prompt: "x", images: many(1, "png"), videos: many(4, "mp4") },
+          ai: fakeGateway(),
+        }),
+      ),
+    ).rejects.toThrow("视频")
+    await expect(
+      node("generate_video_reference").execute(
+        ctx({
+          inputs: { prompt: "x", images: many(1, "png"), audios: many(4, "mp3") },
+          ai: fakeGateway(),
+        }),
+      ),
+    ).rejects.toThrow("音频")
   })
 })
 

@@ -60,7 +60,7 @@ lib/
   auth.ts  redis.ts  email.ts  avatar.ts  server infrastructure
   storage/                         OSS/S3 storage helpers
   workflow/                        production layer (real):
-    node-spec.ts  nodes/           node development spec + 19 nodes (ComfyUI-style registry)
+    node-spec.ts  nodes/           node development spec + 20 nodes (ComfyUI-style registry)
     engine/                        DAG scheduler, SSE events, artifact persistence
     graph.ts  project-workflows.ts  template-vars.ts   validation, multi-workflow, {{}} injection
   ai/                              AiGateway + Evolink client, model registry, agent model

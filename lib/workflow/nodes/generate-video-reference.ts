@@ -75,9 +75,14 @@ export const generateVideoReferenceNode: WorkflowNodeDefinition = {
           if (!v || typeof v !== "object") return null
           const { url, label } = v as { url?: unknown; label?: unknown }
           if (typeof url !== "string" || !/^https?:\/\//.test(url)) return null
-          return { url, label: typeof label === "string" && label.trim() ? label.trim() : null }
+          return {
+            url,
+            label: typeof label === "string" && label.trim() ? label.trim() : null,
+            // 原始对象留作 cover 等透传(带 assetId 等溯源字段)
+            source: v as Record<string, unknown>,
+          }
         })
-        .filter((e): e is { url: string; label: string | null } => e !== null)
+        .filter((e): e is { url: string; label: string | null; source: Record<string, unknown> } => e !== null)
 
     const images = asArray(context.inputs.images)
     const imageEntries = entriesOf(images)
@@ -103,6 +108,9 @@ export const generateVideoReferenceNode: WorkflowNodeDefinition = {
     const withMapping = (prompt: string) =>
       mappings.length > 0 ? `参考素材映射:${mappings.join(";")}。\n${prompt}` : prompt
 
+    // cover 与实际下发的参考保持一致:取过滤后列表的第一项(原始对象,含溯源字段)
+    const cover = imageEntries[0]?.source ?? images[0] ?? { url: "/project-covers/cyber-commute.png", stub: true }
+
     if (!context.ai) {
       return {
         video: {
@@ -110,12 +118,23 @@ export const generateVideoReferenceNode: WorkflowNodeDefinition = {
           durationSec: Number(context.config.duration ?? 5),
           stub: true,
         },
-        cover: images[0] ?? { url: "/project-covers/cyber-commute.png", stub: true },
+        cover,
       }
     }
 
     if (imageUrls.length === 0) {
       throw new Error("参考图生视频节点缺少参考图输入(需至少一张可公网访问的参考图)")
+    }
+    // Seedance 参考素材硬上限(供应商约束,前置拦下,别等到供应商报晦涩错误):
+    // 图片 ≤9,视频 ≤3,音频 ≤3(音频还有合计 ≤15s 的时长约束,时长无法静态得知,由供应商把关)
+    if (imageUrls.length > 9) {
+      throw new Error(`参考图最多 9 张,当前 ${imageUrls.length} 张(Seedance 供应商硬限制)`)
+    }
+    if (videoUrls.length > 3) {
+      throw new Error(`参考视频最多 3 段,当前 ${videoUrls.length} 段(Seedance 供应商硬限制)`)
+    }
+    if (audioUrls.length > 3) {
+      throw new Error(`参考音频最多 3 段,当前 ${audioUrls.length} 段(且合计不超过 15 秒;Seedance 供应商硬限制)`)
     }
     const prompt = context.inputs.prompt
     if (typeof prompt !== "string" || prompt.trim().length === 0) {
@@ -161,8 +180,7 @@ export const generateVideoReferenceNode: WorkflowNodeDefinition = {
     const [url] = await context.ai.pollTask(taskId, { timeoutMs })
     return {
       video: { url, durationSec: duration, model },
-      // 封面尽力而为:取第一张参考图
-      cover: images[0],
+      cover,
     }
   },
 }

@@ -38,20 +38,23 @@
 
 | type | label | 输出端口 | 配置 |
 |---|---|---|---|
-| `asset_image` | 素材图片 | `image`(image) | `assetId`(assetRef, assetKind=image) |
-| `asset_video` | 素材视频 | `video`(video) | `assetId`(assetRef, assetKind=video) |
-| `asset_audio` | 素材音频 | `audio`(audio) | `assetId`(assetRef, assetKind=audio) |
+| `asset_image` | 素材图片 | `image`(image) | `assetId`(assetRef, assetKind=image) + `label`(提示词名称) |
+| `asset_video` | 素材视频 | `video`(video) | `assetId`(assetRef, assetKind=video) + `label`(提示词名称) |
+| `asset_audio` | 素材音频 | `audio`(audio) | `assetId`(assetRef, assetKind=audio) + `label`(提示词名称) |
 
 - category=structural，`inputs: []`。
 - `execute`：从 `inputParams[ASSET_SLICE_KEY][nodeId]` 读 `{url, assetId, kind}` → 输出对应端口。
   未绑定（无 assetId）或已解析为 null（素材被删）则报错，不编造占位（与 content_input 一致）。
+- `label`(提示词名称，后补)：随输出对象透传，下游参考图生视频据此机械生成
+  「名字=@图片N」映射行；语义只在绑定点写一次。
 
 ### 2. 选择器控件
 
 - `lib/workflow/node-spec.ts`：`ConfigField` 加可选 `assetKind?: "image" | "audio" | "video"`。
 - `components/project/node-config-dialog.tsx`：新增 `AssetRefControl`（照 `ContentRefControl`）：
-  fetch 素材列表 → 按 `assetKind` 客户端过滤 → 选中写 `config.assetId`。
-  图片项带缩略图（`<img>` 小图 + 来源/日期），音视频项文字（kind·来源·日期）。
+  fetch 素材列表 → 按 `assetKind` 客户端过滤 → 选中写 `config.assetId` + `config.assetUrl`
+  （url 快照供画布预览）。图片项缩略图网格；音/视频项自带试听/预览播放器；
+  顶部「已选素材」预览区。画布节点内直接渲染绑定素材（`AssetNodePreview`，ComfyUI 式）。
 - 新增 list API `GET /api/projects/[projectId]/assets` → `{ items: AssetItem[] }`（复用 `listProjectAssets`）。
 
 ### 3. 运行触发解析（`app/api/projects/[projectId]/workflow/run/route.ts`）
@@ -68,6 +71,8 @@
 - 实现时查真实 DB：有工作流图引用 `asset_input` 则原地迁移——按其 `config.kind`
   映射到 `asset_image/video/audio`，`assetId` 保留，输出端口名从 `asset` 改为对应端口
   （需同步改与该输出相连的边的 `sourcePort`）。若边指向不存在端口则报告、跳过人工处理。
+- **执行记录（2026-07-15）**：实现当日已对真实 DB 做一次性核查，全库 0 个工作流引用
+  `asset_input`（该节点此前只返回占位素材，从未被真实绑定），故无迁移脚本入库。
 
 ### 5. 产物转存
 

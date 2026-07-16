@@ -65,11 +65,14 @@ export const generateVideoFramesNode: WorkflowNodeDefinition = {
 
   async execute(context) {
     // 收集图片输入(取各自的公网 URL):image=首帧,image2=尾帧
-    const toUrl = (v: unknown) =>
-      v && typeof v === "object" ? (v as { url?: unknown }).url : undefined
-    const imageUrls = [context.inputs.image, context.inputs.image2]
-      .map(toUrl)
-      .filter((u): u is string => typeof u === "string" && /^https?:\/\//.test(u))
+    const toUrl = (v: unknown) => {
+      const url = v && typeof v === "object" ? (v as { url?: unknown }).url : undefined
+      return typeof url === "string" && /^https?:\/\//.test(url) ? url : undefined
+    }
+    const headUrl = toUrl(context.inputs.image)
+    const tailUrl = toUrl(context.inputs.image2)
+    // image_urls 按位置=帧:首帧必须来自 image 端口——只连尾帧若放行,尾帧会被当首帧
+    const imageUrls = headUrl ? [headUrl, ...(tailUrl ? [tailUrl] : [])] : []
 
     if (!context.ai) {
       return {
@@ -82,8 +85,10 @@ export const generateVideoFramesNode: WorkflowNodeDefinition = {
       }
     }
 
-    if (imageUrls.length === 0) {
-      throw new Error("首尾帧生视频节点缺少图片输入(至少需要首帧,且为可公网访问的 URL)")
+    if (!headUrl) {
+      throw new Error(
+        "首尾帧生视频节点缺少首帧图片输入(image 端口必须连接,且为可公网访问的 URL;只连尾帧不行)",
+      )
     }
     const prompt = context.inputs.prompt
     if (typeof prompt !== "string" || prompt.trim().length === 0) {

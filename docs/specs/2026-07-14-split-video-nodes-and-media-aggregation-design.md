@@ -89,7 +89,10 @@
 
 ### 8. AI 网关 / Evolink
 
-零改动。`createVideoTask` 早已支持 `imageUrls[]` / `audioUrls[]` / `videoUrls[]`。
+小改动（与本设计同一提交落地）：`createVideoTask` 的 gateway 接口与 Evolink 请求体
+增加 `videoUrls[]` / `audioUrls[]` / `generateAudio` 参数（`video_urls`/`audio_urls`/
+`generate_audio`），支撑参考图节点的参考视频/背景音乐路径,并把默认模型从
+mini 档改为 `seedance-2.0-image-to-video`。引擎与产物转存零改动。
 
 ## 测试
 
