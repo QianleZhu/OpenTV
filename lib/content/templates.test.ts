@@ -15,11 +15,12 @@ describe("comic_drama template (漫剧内容模型合同)", () => {
     expect(keys).toEqual(["标题", "画风", "角色", "场景", "章节"])
   })
 
-  it("角色 carries the reference key 名字, the anchors 参考图(image) and 音色(string)", () => {
+  it("角色 carries the reference key 名字, the anchors 参考图(image)/音色(string)/音色样本(audio)", () => {
     const roleFields = field(template.schema, "角色")?.items?.fields
     expect(field(roleFields, "名字")?.type).toBe("string")
     expect(field(roleFields, "参考图")?.type).toBe("image") // 人物一致性锚(三视图),生产写回
     expect(field(roleFields, "音色")?.type).toBe("string") // 规范音色 ID,声音一致性锚
+    expect(field(roleFields, "音色样本")?.type).toBe("audio") // 该角色的音色样本(@音频N 参考),生产写回
   })
 
   it("场景 carries 名字(引用键) and a 参考图(image) anchor", () => {
@@ -34,6 +35,7 @@ describe("comic_drama template (漫剧内容模型合同)", () => {
     const groupFields = field(chapterFields, "分镜组")?.items?.fields
     expect(field(groupFields, "时长秒")?.type).toBe("number") // 单次调用总时长 4-15s
     expect(field(groupFields, "前情承接")?.type).toBe("string") // 剧情连贯性:上一组结束时的局面
+    expect(field(groupFields, "场景")?.type).toBe("string") // 引用 → 场景.名字(一组≈一个场景语境)
     expect(field(groupFields, "视频")?.type).toBe("video") // 本组成片,生产写回
 
     const shotFields = field(groupFields, "分镜")?.items?.fields

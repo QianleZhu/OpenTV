@@ -19,6 +19,7 @@ import {
   aggregateAudioNode,
   aggregateVideoNode,
 } from "./aggregate"
+import { resolveRefsNode } from "./resolve-refs"
 import { interfaceNode } from "./interface"
 import { agentNode } from "./agent"
 
@@ -44,6 +45,8 @@ export const WORKFLOW_NODES: WorkflowNodeDefinition[] = [
   aggregateImageNode,
   aggregateAudioNode,
   aggregateVideoNode,
+  // 引用解析:通用名字 JOIN(内容文档是对应关系的唯一事实源;多个名录链式串联)
+  resolveRefsNode,
   // 扩展节点(逃生口):在固定库之上保留无限扩展性
   interfaceNode,
   agentNode,

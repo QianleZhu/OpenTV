@@ -763,6 +763,121 @@ describe("buildAgentOutputSchema", () => {
   })
 })
 
+/* ---------------- 引用解析 resolve_refs(通用名字 JOIN) ---------------- */
+
+describe("resolve_refs", () => {
+  const roles = [
+    {
+      名字: "萧炎",
+      参考图: { url: "https://oss.test/xy.png", assetId: "a1" },
+      音色样本: { url: "https://oss.test/xy.mp3" },
+    },
+    {
+      名字: "纳兰嫣然",
+      参考图: { url: "https://oss.test/ny.png" },
+      音色样本: { url: "https://oss.test/ny.mp3" },
+    },
+    { 名字: "药老", 参考图: null, 音色样本: null },
+  ]
+  const scenes = [{ 名字: "云岚宗大殿广场", 参考图: { url: "https://oss.test/sc.png" } }]
+  const group = {
+    时长秒: 15,
+    场景: "云岚宗大殿广场",
+    分镜: [
+      { 起止秒: "0-3s", 画面描述: "对峙", 出场角色: ["萧炎", "纳兰嫣然"] },
+      { 起止秒: "3-8s", 画面描述: "突进", 出场角色: ["纳兰嫣然"] },
+      { 起止秒: "8-15s", 画面描述: "对拳", 出场角色: ["萧炎", "纳兰嫣然"] },
+    ],
+  }
+  // 漫剧「出场角色」预设:沿路径遇数组自动展开,取参考图+音色样本
+  const castConfig = { refPath: "分镜.出场角色", imageField: "参考图", audioField: "音色样本" }
+
+  it("按配置路径 JOIN:数组自动展开、首次出场序、跨镜去重、label=名字", async () => {
+    const out = await node("resolve_refs").execute(
+      ctx({ inputs: { data: group, catalog: roles }, config: castConfig }),
+    )
+    expect(out.images).toEqual([
+      { url: "https://oss.test/xy.png", label: "萧炎", assetId: "a1" },
+      { url: "https://oss.test/ny.png", label: "纳兰嫣然" },
+    ])
+    expect(out.audios).toEqual([
+      { url: "https://oss.test/xy.mp3", label: "萧炎音色" },
+      { url: "https://oss.test/ny.mp3", label: "纳兰嫣然音色" },
+    ])
+  })
+
+  it("链式合并:透传上游 images/audios,本次解析追加在后(场景殿后)", async () => {
+    const upstream = await node("resolve_refs").execute(
+      ctx({ inputs: { data: group, catalog: roles }, config: castConfig }),
+    )
+    const out = await node("resolve_refs").execute(
+      ctx({
+        inputs: { data: group, catalog: scenes, images: upstream.images, audios: upstream.audios },
+        config: { refPath: "场景", imageField: "参考图" },
+      }),
+    )
+    expect((out.images as { label: string }[]).map((i) => i.label)).toEqual([
+      "萧炎",
+      "纳兰嫣然",
+      "云岚宗大殿广场",
+    ])
+    expect((out.audios as unknown[]).length).toBe(2) // 音频原样透传
+  })
+
+  it("通用于任意名录:产品表按「产品名」引用(键名可配置)", async () => {
+    const products = [{ 产品名: "青柠气泡水", 主图: { url: "https://oss.test/soda.png" } }]
+    const out = await node("resolve_refs").execute(
+      ctx({
+        inputs: { data: { 本期产品: ["青柠气泡水"] }, catalog: products },
+        config: { refPath: "本期产品", nameKey: "产品名", imageField: "主图" },
+      }),
+    )
+    expect(out.images).toEqual([{ url: "https://oss.test/soda.png", label: "青柠气泡水" }])
+  })
+
+  it("大声拦下:引用了名录里不存在的名字", async () => {
+    const bad = { 分镜: [{ 出场角色: ["美杜莎"] }] }
+    await expect(
+      node("resolve_refs").execute(
+        ctx({ inputs: { data: bad, catalog: roles }, config: castConfig }),
+      ),
+    ).rejects.toThrow("美杜莎")
+  })
+
+  it("大声拦下:条目存在但配置的图片字段未生产/未写回", async () => {
+    const bad = { 分镜: [{ 出场角色: ["药老"] }] }
+    await expect(
+      node("resolve_refs").execute(
+        ctx({ inputs: { data: bad, catalog: roles }, config: castConfig }),
+      ),
+    ).rejects.toThrow("药老")
+  })
+
+  it("音频字段缺失不致命:该条目只是不出现在 audios 里", async () => {
+    const noVoice = roles.map((r) => (r.名字 === "纳兰嫣然" ? { ...r, 音色样本: null } : r))
+    const out = await node("resolve_refs").execute(
+      ctx({ inputs: { data: group, catalog: noVoice }, config: castConfig }),
+    )
+    expect(out.audios).toEqual([{ url: "https://oss.test/xy.mp3", label: "萧炎音色" }])
+  })
+
+  it("引用路径解析为空(如组未指定场景)则只透传,不报错", async () => {
+    const out = await node("resolve_refs").execute(
+      ctx({
+        inputs: { data: { ...group, 场景: "" }, catalog: scenes, images: [{ url: "u", label: "x" }] },
+        config: { refPath: "场景", imageField: "参考图" },
+      }),
+    )
+    expect(out.images).toEqual([{ url: "u", label: "x" }])
+  })
+
+  it("未配置引用路径直接报错(配置错误要立刻暴露)", async () => {
+    await expect(
+      node("resolve_refs").execute(ctx({ inputs: { data: group, catalog: roles }, config: {} })),
+    ).rejects.toThrow("引用路径")
+  })
+})
+
 /* ---------------- 字段提取 extract(纯节点) ---------------- */
 
 describe("content_input", () => {
