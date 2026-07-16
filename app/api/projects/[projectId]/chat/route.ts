@@ -18,7 +18,13 @@ import { prisma } from "@/lib/db"
 import { findAccessibleProject } from "@/lib/workflow/project-access"
 import { getAgentModel } from "@/lib/ai/agent-model"
 import { chatModelReasoning } from "@/lib/ai/model-registry"
-import { getOrCreateDefaultSession, appendMessage, listMessages } from "@/lib/chat/store"
+import {
+  getOrCreateDefaultSession,
+  findSession,
+  autoTitleSession,
+  appendMessage,
+  listMessages,
+} from "@/lib/chat/store"
 import { buildAgentTools } from "@/lib/agent/tools"
 import { assembleSystemPrompt } from "@/lib/agent/system-prompt"
 import { buildProjectSummary } from "@/lib/agent/project-summary"
@@ -44,7 +50,11 @@ export async function GET(
   const project = await findAccessibleProject(projectId, session.user.id)
   if (!project) return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
 
-  const chat = await getOrCreateDefaultSession(projectId, session.user.id, prisma)
+  // sessionId 指定则加载该会话(校验属于本项目);缺省/无效回落到默认(最近)会话
+  const wanted = request.nextUrl.searchParams.get("sessionId")
+  const chat =
+    (wanted ? await findSession(wanted, projectId, prisma) : null) ??
+    (await getOrCreateDefaultSession(projectId, session.user.id, prisma))
   const rows = await listMessages(chat.id, prisma)
   const messages = rows.map((row) => ({
     id: row.id,
@@ -69,22 +79,27 @@ export async function POST(
   if (!project) return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
 
   const body = (await request.json().catch(() => null)) as
-    | { messages?: UIMessage[]; model?: string; thinking?: boolean }
+    | { messages?: UIMessage[]; model?: string; thinking?: boolean; sessionId?: string }
     | null
   const messages = body?.messages
   if (!Array.isArray(messages) || messages.length === 0) {
     return NextResponse.json({ error: "消息不能为空" }, { status: 400 })
   }
 
-  const chat = await getOrCreateDefaultSession(projectId, session.user.id, prisma)
+  // sessionId 指定则写入该会话(校验属于本项目);缺省/无效回落到默认会话
+  const chat =
+    (body?.sessionId ? await findSession(body.sessionId, projectId, prisma) : null) ??
+    (await getOrCreateDefaultSession(projectId, session.user.id, prisma))
 
-  // 持久化本轮 user 消息(历史消息此前已落库,只存最后一条)
+  // 持久化本轮 user 消息(历史消息此前已落库,只存最后一条),并在标题仍为默认时据首条消息自动命名
   const lastUser = [...messages].reverse().find((m) => m.role === "user")
   if (lastUser) {
+    const userText = textOf(lastUser)
     await appendMessage(
-      { sessionId: chat.id, role: "user", content: textOf(lastUser), parts: lastUser.parts },
+      { sessionId: chat.id, role: "user", content: userText, parts: lastUser.parts },
       prisma,
     )
+    await autoTitleSession(chat.id, chat.title, userText, prisma)
   }
 
   // system 装配:Skill(按最后一条用户消息选)+ 项目现状

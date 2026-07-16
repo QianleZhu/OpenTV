@@ -21,6 +21,13 @@ function fakeDb() {
           .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0]
         return hit ? { id: hit.id, title: hit.title } : null
       },
+      async findMany(args) {
+        const where = (args as { where: { projectId: string } }).where
+        return sessions
+          .filter((s) => s.projectId === where.projectId)
+          .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+          .map((s) => ({ id: s.id, title: s.title, updatedAt: s.updatedAt }))
+      },
       async create(args) {
         const data = (args as { data: { projectId: string; createdById: string; title?: string } }).data
         const row = { id: `s${++seq}`, projectId: data.projectId, title: data.title ?? "默认会话", updatedAt: new Date(Date.now() + seq) }
@@ -28,8 +35,9 @@ function fakeDb() {
         return { id: row.id, title: row.title }
       },
       async update(args) {
-        const { where } = args as { where: { id: string } }
+        const { where, data } = args as { where: { id: string }; data: { title?: string } }
         const hit = sessions.find((s) => s.id === where.id)!
+        if (data && typeof data.title === "string") hit.title = data.title
         hit.updatedAt = new Date(Date.now() + ++seq) // 保证递增
         return { id: hit.id }
       },

@@ -25,6 +25,7 @@ import {
   ExternalLink,
   ListChecks,
   Loader2,
+  MessagesSquare,
   Play,
   Plus,
   RotateCcw,
@@ -41,6 +42,7 @@ import { UserAvatar } from "@/components/auth/user-avatar"
 const CHAT_MODELS = modelOptions("chat")
 
 type Attachment = FileUIPart & { uploading?: boolean }
+type SessionItem = { id: string; title: string }
 
 /// 贴底跟随(可复用):内容增高即时贴底;仅当用户主动上滑(滚轮/触摸/键盘)才断开跟随,
 /// 增高与程序化滚动绝不误清 pin;用户滚回底部自动续上。主消息区与思考块内部滚动都用它。
@@ -144,6 +146,20 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
   // 贴底跟随:主消息滚动区 → scrollerRef(容器)/ contentRef(内容);逻辑全在 useStickToBottom 内
   const { scrollerRef, contentRef, scrollToBottom } = useStickToBottom<HTMLDivElement, HTMLDivElement>()
 
+  // 会话列表 + 当前会话:允许切换/新建
+  const [sessions, setSessions] = useState<SessionItem[]>([])
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
+  const refreshSessions = useCallback(async () => {
+    try {
+      const r = await fetch(`/api/projects/${id}/chat/sessions`)
+      if (!r.ok) return
+      const p = (await r.json()) as { sessions?: SessionItem[] }
+      setSessions(p.sessions ?? [])
+    } catch {
+      /* 会话列表拉取失败不阻塞对话 */
+    }
+  }, [id])
+
   const { data: session } = useSession()
   const { messages, sendMessage, status, setMessages, stop, regenerate } = useChat({
     transport: new DefaultChatTransport({ api: `/api/projects/${id}/chat` }),
@@ -164,20 +180,31 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
   // 深度思考开关:仅对支持思考的模型有意义,默认开(能力判断在 ModelMenu 内)
   const [thinking, setThinking] = useState(true)
 
-  // 载入历史(含工具轨迹 parts),仅首挂载一次
+  // 载入默认会话历史(含工具轨迹 parts)+ 会话列表,仅首挂载一次
   useEffect(() => {
     let alive = true
     fetch(`/api/projects/${id}/chat`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error())))
-      .then((p: { messages: UIMessage[] }) => {
-        if (alive && p.messages.length > 0) setMessages(p.messages)
+      .then((p: { sessionId: string; messages: UIMessage[] }) => {
+        if (!alive) return
+        setActiveSessionId(p.sessionId)
+        if (p.messages.length > 0) setMessages(p.messages)
       })
       .catch(() => {})
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 异步拉取,setState 在 promise 回调里,SSR 安全
+    void refreshSessions()
     return () => {
       alive = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
+
+  // 一轮对话结束后刷新会话列表(标题可能被自动命名、顺序按活跃变化)
+  const prevStatusRef = useRef(status)
+  useEffect(() => {
+    if (prevStatusRef.current !== "ready" && status === "ready") void refreshSessions()
+    prevStatusRef.current = status
+  }, [status, refreshSessions])
 
   const busy = status === "submitted" || status === "streaming"
   const uploading = attachments.some((a) => a.uploading)
@@ -223,13 +250,37 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
     setInput("")
     setAttachments([])
     scrollToBottom() // 主动发消息时重新贴底,即使此前上滑过也把视图拉回最新
-    void sendMessage({ text: text || "(见附件)", files }, { body: { model, thinking } })
+    void sendMessage({ text: text || "(见附件)", files }, { body: { model, thinking, sessionId: activeSessionId } })
   }
 
   async function newConversation() {
     if (busy) return
-    await fetch(`/api/projects/${id}/chat/sessions`, { method: "POST" }).catch(() => {})
+    try {
+      const r = await fetch(`/api/projects/${id}/chat/sessions`, { method: "POST" })
+      const p = (await r.json()) as { sessionId?: string }
+      if (p.sessionId) {
+        setActiveSessionId(p.sessionId)
+        setSessions((prev) => [{ id: p.sessionId as string, title: "默认会话" }, ...prev])
+      }
+    } catch {
+      /* 建会话失败:仍清空,可在默认会话开新话题 */
+    }
     setMessages([])
+  }
+
+  // 切换到某个历史会话:载入其消息(流式进行中不切,避免打断)
+  async function switchSession(sid: string) {
+    if (busy || sid === activeSessionId) return
+    setActiveSessionId(sid)
+    setMessages([])
+    try {
+      const r = await fetch(`/api/projects/${id}/chat?sessionId=${encodeURIComponent(sid)}`)
+      if (!r.ok) return
+      const p = (await r.json()) as { messages?: UIMessage[] }
+      setMessages(p.messages ?? [])
+    } catch {
+      /* 切换失败:保持空,用户可重试 */
+    }
   }
 
   return (
@@ -237,7 +288,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
     // overflow-hidden 兜底,只有中间消息区(min-h-0 flex-1 overflow-y-auto)内部滚动,
     // header 与输入框 shrink-0 固定,不随页面滑动。
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* header:标题 + 新对话 */}
+      {/* header:标题 + 会话切换 + 新对话 */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-6">
           <div className="min-w-0">
             <h1 className="font-heading text-lg font-semibold tracking-tight text-ink">规划 Agent</h1>
@@ -245,15 +296,23 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
               说出想法,Agent 会写好剧本、搭好工作流;内容确认后再进生产
             </p>
           </div>
-          <button
-            onClick={newConversation}
-            disabled={busy}
-            title="新对话"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:border-foreground/20 hover:text-ink disabled:opacity-40"
-          >
-            <SquarePen className="h-4 w-4" />
-            <span className="hidden sm:inline">新对话</span>
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <SessionMenu
+              sessions={sessions}
+              activeId={activeSessionId}
+              disabled={busy}
+              onSwitch={(sid) => void switchSession(sid)}
+            />
+            <button
+              onClick={newConversation}
+              disabled={busy}
+              title="新对话"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:border-foreground/20 hover:text-ink disabled:opacity-40"
+            >
+              <SquarePen className="h-4 w-4" />
+              <span className="hidden sm:inline">新对话</span>
+            </button>
+          </div>
         </div>
 
         {/* messages(唯一滚动区;min-h-0 让 flex 子项能收缩并内部滚动) */}
@@ -276,7 +335,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
                 userName={session?.user?.name ?? "我"}
                 isLastAssistant={message.role === "assistant" && index === messages.length - 1}
                 busy={busy}
-                onRegenerate={() => void regenerate({ body: { model, thinking } })}
+                onRegenerate={() => void regenerate({ body: { model, thinking, sessionId: activeSessionId } })}
               />
             ))}
             {status === "submitted" && (
@@ -402,6 +461,66 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
 
 /* ---------------- 模型选择(Claude 式):输入框内无边框文字触发,向上弹出;
    深度思考开关收进菜单底部(仅支持思考的模型显示),简洁 + 悬浮说明 ---------------- */
+
+/// 会话切换下拉:显示当前会话标题,点开列出全部会话,点选切换;流式进行中禁用
+function SessionMenu({
+  sessions,
+  activeId,
+  disabled,
+  onSwitch,
+}: {
+  sessions: SessionItem[]
+  activeId: string | null
+  disabled: boolean
+  onSwitch: (id: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const current = sessions.find((s) => s.id === activeId)
+  return (
+    <div className="relative">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        disabled={disabled}
+        title="切换会话"
+        className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:border-foreground/20 hover:text-ink disabled:opacity-40"
+      >
+        <MessagesSquare className="h-4 w-4" />
+        <span className="hidden max-w-[9rem] truncate sm:inline">{current?.title ?? "会话"}</span>
+        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <>
+          {/* 透明背板:点击外部收起 */}
+          <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
+          <div className="absolute right-0 z-40 mt-1.5 max-h-80 w-64 overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-md">
+            {sessions.length === 0 ? (
+              <p className="px-3 py-2 text-xs text-muted-foreground">暂无历史会话</p>
+            ) : (
+              sessions.map((s) => {
+                const active = s.id === activeId
+                return (
+                  <button
+                    key={s.id}
+                    onClick={() => {
+                      setOpen(false)
+                      onSwitch(s.id)
+                    }}
+                    className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                      active ? "bg-accent text-ink" : "text-foreground hover:bg-accent/60"
+                    }`}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{s.title}</span>
+                    {active && <Check className="h-3.5 w-3.5 shrink-0 text-vermilion" />}
+                  </button>
+                )
+              })
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
 
 function ModelMenu({
   value,

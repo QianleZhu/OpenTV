@@ -2,6 +2,10 @@
 // v1 每项目一个默认会话(取最新,没有则建)。生产传 prisma,测试注入假库。
 
 export type ChatSessionSummary = { id: string; title: string }
+export type ChatSessionListItem = { id: string; title: string; updatedAt: Date }
+
+/// 会话默认标题(与 schema default 一致);首条用户消息到达时据此自动命名
+export const DEFAULT_SESSION_TITLE = "默认会话"
 
 export type ChatMessageRow = {
   id: string
@@ -14,6 +18,7 @@ export type ChatMessageRow = {
 export type ChatStoreDatabase = {
   chatSession: {
     findFirst(args: unknown): Promise<ChatSessionSummary | null>
+    findMany(args: unknown): Promise<ChatSessionListItem[]>
     create(args: unknown): Promise<ChatSessionSummary>
     update(args: unknown): Promise<{ id: string }>
   }
@@ -33,6 +38,43 @@ export function createSession(
     data: { projectId, createdById },
     select: { id: true, title: true },
   })
+}
+
+/// 项目下的会话列表(按最近活跃排序,供切换)
+export function listSessions(
+  projectId: string,
+  db: ChatStoreDatabase,
+): Promise<ChatSessionListItem[]> {
+  return db.chatSession.findMany({
+    where: { projectId },
+    orderBy: { updatedAt: "desc" },
+    select: { id: true, title: true, updatedAt: true },
+  })
+}
+
+/// 取指定会话(校验属于该项目);不存在返回 null
+export function findSession(
+  sessionId: string,
+  projectId: string,
+  db: ChatStoreDatabase,
+): Promise<ChatSessionSummary | null> {
+  return db.chatSession.findFirst({
+    where: { id: sessionId, projectId },
+    select: { id: true, title: true },
+  })
+}
+
+/// 首条用户消息后自动命名会话:标题仍为默认时,用消息首行(截断)命名,便于会话列表辨识
+export async function autoTitleSession(
+  sessionId: string,
+  currentTitle: string,
+  firstUserText: string,
+  db: ChatStoreDatabase,
+): Promise<void> {
+  if (currentTitle !== DEFAULT_SESSION_TITLE) return
+  const title = firstUserText.replace(/\s+/g, " ").trim().slice(0, 24)
+  if (!title) return
+  await db.chatSession.update({ where: { id: sessionId }, data: { title } })
 }
 
 /// 取项目的默认会话(最新一个);没有则创建
