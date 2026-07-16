@@ -33,6 +33,15 @@ function makeAssetNode(kind: "image" | "audio" | "video"): WorkflowNodeDefinitio
         required: true,
         placeholder: `从素材库选择一件${label}`,
       },
+      {
+        // 提示词名称:这份素材在生成提示词里叫什么(如「萧炎」)。
+        // 随输出对象流过聚合,下游(参考图生视频)据此机械生成「萧炎=@图片N」映射行——
+        // 语义只在绑定点写一次,换绑/调序自动跟随,不用在 Agent 提示词里硬编码序号。
+        name: "label",
+        label: "提示词名称",
+        kind: "text",
+        placeholder: "这份素材在提示词里叫什么,如 萧炎 / 萧炎音色 / 云岚宗",
+      },
     ],
 
     async execute({ config, inputParams, nodeId }) {
@@ -49,7 +58,8 @@ function makeAssetNode(kind: "image" | "audio" | "video"): WorkflowNodeDefinitio
       if (!slice || typeof slice !== "object" || typeof (slice as { url?: unknown }).url !== "string") {
         throw new Error(`素材${label}未解析(可能已删除),请重新绑定后再运行`)
       }
-      return { [kind]: slice }
+      const promptLabel = typeof config.label === "string" ? config.label.trim() : ""
+      return { [kind]: promptLabel ? { ...slice, label: promptLabel } : slice }
     },
   }
 }

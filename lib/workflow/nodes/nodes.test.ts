@@ -460,6 +460,47 @@ describe("generate_video_reference (real)", () => {
       ),
     ).rejects.toThrow("参考图")
   })
+
+  it("prepends the @素材N mapping line derived from labelled references (Seedance 硬语法)", async () => {
+    const createVideoTask = vi.fn(async (params: { prompt: string; imageUrls: string[] }) => {
+      // 映射行由节点按 images/audios 的实际顺序机械生成——换绑/调序自动跟随,导演不用背序号
+      expect(params.prompt).toBe(
+        "参考素材映射:萧炎=@图片1,纳兰嫣然=@图片2;萧炎音色=@音频1。\n镜头:萧炎挥拳,纳兰嫣然挥剑",
+      )
+      expect(params.imageUrls).toEqual(["https://oss.test/xy.png", "https://oss.test/ny.png"])
+      return "task-r2"
+    })
+    const pollTask = vi.fn(async () => ["https://cdn.evolink.ai/clip.mp4"])
+
+    await node("generate_video_reference").execute(
+      ctx({
+        inputs: {
+          prompt: "镜头:萧炎挥拳,纳兰嫣然挥剑",
+          images: [
+            { url: "https://oss.test/xy.png", label: "萧炎" },
+            { url: "https://oss.test/ny.png", label: "纳兰嫣然" },
+          ],
+          audios: [{ url: "https://oss.test/xy.mp3", label: "萧炎音色" }],
+        },
+        ai: fakeGateway({ createVideoTask, pollTask }),
+      }),
+    )
+    expect(createVideoTask).toHaveBeenCalledTimes(1)
+  })
+
+  it("leaves the prompt untouched when no reference carries a label", async () => {
+    const createVideoTask = vi.fn(async (params: { prompt: string }) => {
+      expect(params.prompt).toBe("镜头:推进")
+      return "task-r3"
+    })
+    await node("generate_video_reference").execute(
+      ctx({
+        inputs: { prompt: "镜头:推进", images: [{ url: "https://oss.test/a.png" }] },
+        ai: fakeGateway({ createVideoTask }),
+      }),
+    )
+    expect(createVideoTask).toHaveBeenCalledTimes(1)
+  })
 })
 
 /* ---------------- Agent(代理循环,mock generateText) ---------------- */
@@ -831,6 +872,19 @@ describe("asset reference nodes", () => {
     expect(node("asset_image").outputs).toEqual([{ name: "image", type: "image" }])
     expect(node("asset_audio").outputs).toEqual([{ name: "audio", type: "audio" }])
     expect(node("asset_video").outputs).toEqual([{ name: "video", type: "video" }])
+  })
+
+  it("carries the prompt label (config.label) on the output so downstream can build @素材N mappings", async () => {
+    const out = await node("asset_image").execute(
+      ctx({
+        config: { assetId: "a1", label: "萧炎" },
+        nodeId: "n1",
+        inputParams: {
+          [ASSET_SLICE_KEY]: { n1: { url: "https://oss.test/xy.png", assetId: "a1", kind: "image" } },
+        },
+      }),
+    )
+    expect(out.image).toMatchObject({ url: "https://oss.test/xy.png", label: "萧炎" })
   })
 })
 

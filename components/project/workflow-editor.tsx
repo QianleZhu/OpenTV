@@ -495,28 +495,38 @@ function Editor({
 
       const node = (nodes as EditorNode[]).find((n) => n.id === nodeId)
       const def = node && getNodeType(node.data.nodeType)
-      const newConfig = { ...(node?.data.config ?? {}), [name]: value }
 
+      // config 合并必须在函数式更新内做:同一 tick 连续两次 onConfigChange
+      // (如素材选择器一次点击写 assetId + assetUrl)时,闭包里的 nodes 是旧状态,
+      // 在外面拼 newConfig 会让第二次写入冲掉第一次。
       setNodes((nds) =>
         nds.map((n) =>
           n.id === nodeId
-            ? { ...n, data: { ...n.data, config: newConfig } }
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  config: { ...(n.data.config ?? {}), [name]: value },
+                },
+              }
             : n,
         ),
       )
 
       // 配置改动可能让某个端口消失(如关掉 JSON 后结构化输出端口不存在了),
       // 清掉挂在这些端口上的残留连线,保持图与显示一致。
+      // 端口显隐只看本次改动的字段(showWhen 单字段开关),用闭包旧 config 叠加本次写入即可。
       if (def) {
+        const predictedConfig = { ...(node?.data.config ?? {}), [name]: value }
         setEdges((eds) =>
           eds.filter((e) => {
             if (e.source === nodeId) {
               const port = def.outputs.find((p) => p.name === e.sourceHandle)
-              if (port && !isPortVisible(port, newConfig)) return false
+              if (port && !isPortVisible(port, predictedConfig)) return false
             }
             if (e.target === nodeId) {
               const port = def.inputs.find((p) => p.name === e.targetHandle)
-              if (port && !isPortVisible(port, newConfig)) return false
+              if (port && !isPortVisible(port, predictedConfig)) return false
             }
             return true
           }),

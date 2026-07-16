@@ -129,6 +129,45 @@ function portDotStyle(type: PortType, emphasis: "normal" | "match" | "dim") {
   }
 }
 
+/// 素材节点的画布内预览(ComfyUI 式):绑定素材后直接在节点上渲染——
+/// 图片出图、音频/视频出播放器(挂 nodrag 免得和画布拖拽打架),未绑定给操作提示。
+/// url 来自绑定时快照进 config 的 assetUrl(运行时解析仍以 assetId 查库为准)。
+function AssetNodePreview({
+  nodeType,
+  config,
+}: {
+  nodeType: string
+  config?: Record<string, unknown>
+}) {
+  const url = typeof config?.assetUrl === "string" ? config.assetUrl : ""
+  // 提示词名称:下游据此生成「萧炎=@图片N」映射,也是画布上区分同类素材节点的标识
+  const label = typeof config?.label === "string" && config.label.trim() ? config.label.trim() : ""
+
+  const media = !url ? (
+    <p className="mx-3 mb-2 rounded-md border border-dashed border-border px-2 py-2 text-center text-[10px] text-muted-foreground">
+      未绑定素材 · 双击选择
+    </p>
+  ) : nodeType === "asset_image" ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={url} alt="素材预览" className="mx-3 mb-2 max-h-28 w-[calc(100%-1.5rem)] rounded-md border border-border object-cover" />
+  ) : nodeType === "asset_video" ? (
+    <video src={url} controls preload="none" className="nodrag mx-3 mb-2 max-h-28 w-[calc(100%-1.5rem)] rounded-md border border-border" />
+  ) : (
+    <audio src={url} controls preload="none" className="nodrag mx-3 mb-2 h-8 w-[calc(100%-1.5rem)]" />
+  )
+
+  return (
+    <>
+      {label && (
+        <p className="mx-3 mb-1.5 truncate rounded bg-accent/70 px-2 py-0.5 text-[11px] font-medium text-ink">
+          {label}
+        </p>
+      )}
+      {media}
+    </>
+  )
+}
+
 export const CatalogNode = memo(function CatalogNode({
   id,
   data,
@@ -220,6 +259,10 @@ export const CatalogNode = memo(function CatalogNode({
           )
         })}
       </div>
+      {/* 素材节点:在节点上直接渲染绑定的素材(图/播放器),不用双击进弹窗才知道绑的是啥 */}
+      {data.nodeType.startsWith("asset_") && (
+        <AssetNodePreview nodeType={data.nodeType} config={data.config} />
+      )}
     </div>
   )
 })

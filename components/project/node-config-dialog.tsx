@@ -237,7 +237,8 @@ const ASSET_KIND_LABEL: Record<"image" | "audio" | "video", string> = {
   video: "视频",
 }
 
-/// 从素材库选一件素材(按 assetKind 过滤)。图片项带缩略图,音/视频项文字。写入 config.assetId。
+/// 从素材库选一件素材(按 assetKind 过滤),写入 config.assetId。
+/// 选择即预览:图片=缩略图网格 + 已选大图;音/视频=每项自带播放器(不试听没法选音色)。
 function AssetRefControl({
   projectId,
   assetKind,
@@ -265,6 +266,19 @@ function AssetRefControl({
   }, [projectId, assetKind])
 
   const label = ASSET_KIND_LABEL[assetKind]
+  const selected = items.find((a) => a.id === selectedId)
+
+  // 选中即快照 url 进 config(assetUrl),画布节点据此直接渲染预览(与 contentRef 快照 outputSchema 同模式)。
+  // 运行时解析仍以 assetId 查库为准,assetUrl 只服务预览。
+  const pick = (a: AssetPick) => {
+    onSet("assetId", a.id)
+    onSet("assetUrl", a.url)
+  }
+  // 老图回填:已绑定但缺 assetUrl(该字段引入前绑的),打开弹窗时补上
+  useEffect(() => {
+    if (selected && config.assetUrl !== selected.url) onSet("assetUrl", selected.url)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.url])
 
   if (error) return <p className="text-[11px] text-destructive">{error}</p>
   if (items.length === 0) {
@@ -276,62 +290,90 @@ function AssetRefControl({
   }
 
   return (
-    <div className="max-h-56 overflow-y-auto rounded-md border border-border bg-background p-1.5">
-      {assetKind === "image" ? (
-        <div className="grid grid-cols-3 gap-1.5">
-          {items.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              onClick={() => onSet("assetId", a.id)}
-              title={`${a.source} · ${a.createdAt.slice(0, 10)}`}
-              className={`relative aspect-square overflow-hidden rounded-md border-2 transition-colors ${
-                a.id === selectedId ? "border-vermilion" : "border-transparent hover:border-foreground/20"
-              }`}
-            >
-              {a.url ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={a.url} alt="" className="h-full w-full object-cover" />
-              ) : (
-                <span className="flex h-full w-full items-center justify-center text-[9px] text-muted-foreground">
-                  无预览
-                </span>
-              )}
-              {a.id === selectedId && (
-                <span className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-vermilion text-paper">
-                  <Check className="h-2.5 w-2.5" />
-                </span>
-              )}
-            </button>
-          ))}
+    <div className="flex flex-col gap-2">
+      {/* 已选素材:渲染出来让人确认绑对了(图=大图,音=播放器,视频=播放器) */}
+      {selected?.url && (
+        <div className="rounded-md border border-vermilion/40 bg-vermilion/5 p-2">
+          <p className="mb-1.5 text-[10px] font-medium text-vermilion">已选{label}</p>
+          {assetKind === "image" ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={selected.url} alt="已选素材" className="max-h-40 w-fit rounded-md border border-border object-contain" />
+          ) : assetKind === "video" ? (
+            <video src={selected.url} controls preload="metadata" className="max-h-40 w-full rounded-md border border-border" />
+          ) : (
+            <audio src={selected.url} controls preload="metadata" className="h-8 w-full" />
+          )}
         </div>
-      ) : (
-        <ul className="flex flex-col gap-1">
-          {items.map((a) => (
-            <li key={a.id}>
+      )}
+
+      <div className="max-h-56 overflow-y-auto rounded-md border border-border bg-background p-1.5">
+        {assetKind === "image" ? (
+          <div className="grid grid-cols-3 gap-1.5">
+            {items.map((a) => (
               <button
+                key={a.id}
                 type="button"
-                onClick={() => onSet("assetId", a.id)}
-                className={`flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs transition-colors ${
-                  a.id === selectedId
-                    ? "border-vermilion bg-vermilion/5 text-ink"
-                    : "border-border text-foreground/80 hover:border-foreground/20"
+                onClick={() => pick(a)}
+                title={`${a.source} · ${a.createdAt.slice(0, 10)}`}
+                className={`relative aspect-square overflow-hidden rounded-md border-2 transition-colors ${
+                  a.id === selectedId ? "border-vermilion" : "border-transparent hover:border-foreground/20"
                 }`}
               >
-                {assetKind === "audio" ? (
-                  <Music className="h-3.5 w-3.5 shrink-0" />
+                {a.url ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={a.url} alt="" className="h-full w-full object-cover" />
                 ) : (
-                  <Film className="h-3.5 w-3.5 shrink-0" />
+                  <span className="flex h-full w-full items-center justify-center text-[9px] text-muted-foreground">
+                    无预览
+                  </span>
                 )}
-                <span className="min-w-0 flex-1 truncate">
-                  {label} · {a.source} · {a.createdAt.slice(0, 10)}
-                </span>
-                {a.id === selectedId && <Check className="h-3.5 w-3.5 shrink-0 text-vermilion" />}
+                {a.id === selectedId && (
+                  <span className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-vermilion text-paper">
+                    <Check className="h-2.5 w-2.5" />
+                  </span>
+                )}
               </button>
-            </li>
-          ))}
-        </ul>
-      )}
+            ))}
+          </div>
+        ) : (
+          <ul className="flex flex-col gap-1.5">
+            {items.map((a) => (
+              // 播放器不能嵌进按钮(交互套交互),行 = 选择按钮 + 独立播放器
+              <li
+                key={a.id}
+                className={`rounded-md border transition-colors ${
+                  a.id === selectedId ? "border-vermilion bg-vermilion/5" : "border-border hover:border-foreground/20"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => pick(a)}
+                  className={`flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs ${
+                    a.id === selectedId ? "text-ink" : "text-foreground/80"
+                  }`}
+                >
+                  {assetKind === "audio" ? (
+                    <Music className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <Film className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate">
+                    {label} · {a.source} · {a.createdAt.slice(0, 10)}
+                  </span>
+                  {a.id === selectedId && <Check className="h-3.5 w-3.5 shrink-0 text-vermilion" />}
+                </button>
+                {/* 试听/预览:不听怎么知道选哪个音色 */}
+                {a.url &&
+                  (assetKind === "audio" ? (
+                    <audio src={a.url} controls preload="none" className="h-8 w-full px-1.5 pb-1.5" />
+                  ) : (
+                    <video src={a.url} controls preload="none" className="max-h-28 w-full px-1.5 pb-1.5" />
+                  ))}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   )
 }

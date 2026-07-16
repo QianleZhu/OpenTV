@@ -66,17 +66,42 @@ export const generateVideoReferenceNode: WorkflowNodeDefinition = {
   ],
 
   async execute(context) {
-    // 从数组端口取各自的公网 URL
-    const toUrl = (v: unknown) =>
-      v && typeof v === "object" ? (v as { url?: unknown }).url : undefined
+    // 从数组端口取「URL + 提示词名称」;序号(@图片N/@音频N)= 过滤后数组里的位置,
+    // 与实际下发的 image_urls/audio_urls 严格同序——映射行由此机械生成。
     const asArray = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
-    const httpsUrls = (values: unknown[]) =>
-      values.map(toUrl).filter((u): u is string => typeof u === "string" && /^https?:\/\//.test(u))
+    const entriesOf = (values: unknown[]) =>
+      values
+        .map((v) => {
+          if (!v || typeof v !== "object") return null
+          const { url, label } = v as { url?: unknown; label?: unknown }
+          if (typeof url !== "string" || !/^https?:\/\//.test(url)) return null
+          return { url, label: typeof label === "string" && label.trim() ? label.trim() : null }
+        })
+        .filter((e): e is { url: string; label: string | null } => e !== null)
 
     const images = asArray(context.inputs.images)
-    const imageUrls = httpsUrls(images)
-    const videoUrls = httpsUrls(asArray(context.inputs.videos))
-    const audioUrls = httpsUrls(asArray(context.inputs.audios))
+    const imageEntries = entriesOf(images)
+    const videoEntries = entriesOf(asArray(context.inputs.videos))
+    const audioEntries = entriesOf(asArray(context.inputs.audios))
+    const imageUrls = imageEntries.map((e) => e.url)
+    const videoUrls = videoEntries.map((e) => e.url)
+    const audioUrls = audioEntries.map((e) => e.url)
+
+    // Seedance 硬语法:素材按上传顺序编号(@图片1~9/@音频1~3),模型听不懂裸角色名。
+    // 带 label 的素材自动生成映射行拼在提示词最前;上游(导演 Agent)只用名字写戏即可。
+    // 同类素材间用「,」,图/视频/音频组间用「;」。
+    const mappingGroup = (entries: { label: string | null }[], noun: string) =>
+      entries
+        .map((e, i) => (e.label ? `${e.label}=@${noun}${i + 1}` : null))
+        .filter((m): m is string => m !== null)
+        .join(",")
+    const mappings = [
+      mappingGroup(imageEntries, "图片"),
+      mappingGroup(videoEntries, "视频"),
+      mappingGroup(audioEntries, "音频"),
+    ].filter(Boolean)
+    const withMapping = (prompt: string) =>
+      mappings.length > 0 ? `参考素材映射:${mappings.join(";")}。\n${prompt}` : prompt
 
     if (!context.ai) {
       return {
@@ -120,7 +145,7 @@ export const generateVideoReferenceNode: WorkflowNodeDefinition = {
       typeof context.config.aspectRatio === "string" ? context.config.aspectRatio : "adaptive"
 
     const taskId = await context.ai.createVideoTask({
-      prompt: prompt.trim(),
+      prompt: withMapping(prompt.trim()),
       imageUrls,
       model,
       durationSec: duration,
