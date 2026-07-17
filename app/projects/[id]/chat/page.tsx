@@ -169,15 +169,34 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
     }
   }, [id])
 
-  // 载入/切换会话后跳到底部:双 rAF 等消息渲染+布局完成再滚(否则 scrollHeight 还是旧的)
-  const jumpToBottomSoon = useCallback(() => {
-    requestAnimationFrame(() => requestAnimationFrame(() => scrollToBottom()))
-  }, [scrollToBottom])
-
   const { data: session } = useSession()
   const { messages, sendMessage, status, setMessages, stop, regenerate } = useChat({
     transport: new DefaultChatTransport({ api: `/api/projects/${id}/chat` }),
   })
+
+  // 载入/切换会话:先隐藏容器(消息渲染进隐藏容器 → 无闪),双 rAF 后整体淡入+轻微上滑就位并滚到底
+  const presentConversation = useCallback(
+    (msgs: UIMessage[]) => {
+      if (contentRef.current) gsap.set(contentRef.current, { autoAlpha: 0 })
+      setMessages(msgs)
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (contentRef.current) {
+            gsap.to(contentRef.current, {
+              autoAlpha: 1,
+              y: 0,
+              duration: 0.4,
+              ease: "power2.out",
+              startAt: { y: 6 },
+              clearProps: "opacity,visibility,transform",
+            })
+          }
+          scrollToBottom()
+        }),
+      )
+    },
+    [contentRef, setMessages, scrollToBottom],
+  )
 
   // 挂载后恢复上次选的模型;放在 effect 里(而非惰性初始化)以保证 SSR 水合一致。
   useEffect(() => {
@@ -202,10 +221,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
       .then((p: { sessionId: string; messages: UIMessage[] }) => {
         if (!alive) return
         setActiveSessionId(p.sessionId)
-        if (p.messages.length > 0) {
-          setMessages(p.messages)
-          jumpToBottomSoon() // 进入页面即定位到最新一次对话的底部
-        }
+        if (p.messages.length > 0) presentConversation(p.messages) // 进入页面即淡入并定位到最新对话底部
       })
       .catch(() => {})
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 异步拉取,setState 在 promise 回调里,SSR 安全
@@ -268,6 +284,14 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
     setAttachments([])
     scrollToBottom() // 主动发消息时重新贴底,即使此前上滑过也把视图拉回最新
     void sendMessage({ text: text || "(见附件)", files }, { body: { model, thinking, sessionId: activeSessionId } })
+    // 新用户气泡从右侧轻微滑入
+    requestAnimationFrame(() => {
+      const bubbles = contentRef.current?.querySelectorAll<HTMLElement>('[data-msg="user"]')
+      const last = bubbles?.[bubbles.length - 1]
+      if (last) {
+        gsap.from(last, { autoAlpha: 0, x: 20, duration: 0.3, ease: "power2.out", clearProps: "opacity,visibility,transform" })
+      }
+    })
   }
 
   async function newConversation() {
@@ -289,15 +313,13 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
   async function switchSession(sid: string) {
     if (busy || sid === activeSessionId) return
     setActiveSessionId(sid)
-    setMessages([])
     try {
       const r = await fetch(`/api/projects/${id}/chat?sessionId=${encodeURIComponent(sid)}`)
       if (!r.ok) return
       const p = (await r.json()) as { messages?: UIMessage[] }
-      setMessages(p.messages ?? [])
-      jumpToBottomSoon() // 切换会话后同样定位到底部
+      presentConversation(p.messages ?? []) // 切换后淡入并定位到底部(旧内容淡出→新内容淡入)
     } catch {
-      /* 切换失败:保持空,用户可重试 */
+      /* 切换失败:保持原样,用户可重试 */
     }
   }
 
@@ -493,7 +515,20 @@ function SessionMenu({
   onSwitch: (id: string) => void
 }) {
   const [open, setOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement>(null)
   const current = sessions.find((s) => s.id === activeId)
+
+  // 打开时:从顶部轻微展开淡入(收起走即时卸载,不做退出动画)
+  useEffect(() => {
+    if (open && menuRef.current) {
+      gsap.fromTo(
+        menuRef.current,
+        { autoAlpha: 0, y: -6 },
+        { autoAlpha: 1, y: 0, duration: 0.16, ease: "power2.out", transformOrigin: "top right" },
+      )
+    }
+  }, [open])
+
   return (
     <div className="relative">
       <button
@@ -510,7 +545,10 @@ function SessionMenu({
         <>
           {/* 透明背板:点击外部收起 */}
           <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 z-40 mt-1.5 max-h-80 w-64 overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-md">
+          <div
+            ref={menuRef}
+            className="absolute right-0 z-40 mt-1.5 max-h-80 w-64 overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-md"
+          >
             {sessions.length === 0 ? (
               <p className="px-3 py-2 text-xs text-muted-foreground">暂无历史会话</p>
             ) : (
@@ -673,7 +711,7 @@ function MessageRow({
       .join("\n")
     const files = message.parts.filter((p): p is FileUIPart => p.type === "file")
     return (
-      <div className="flex justify-end gap-3">
+      <div data-msg="user" className="flex justify-end gap-3">
         <div className="flex min-w-0 flex-col items-end gap-2">
           {files.length > 0 && (
             <div className="flex flex-wrap justify-end gap-2">
@@ -947,7 +985,23 @@ const TOOL_LABEL: Record<string, string> = {
 }
 
 /// 工具调用 → 卡片:计划清单/内容对象/工作流/运行;失败红字(Agent 通常自愈重试);进行中转圈
-function ToolCard({ part, projectId }: { part: ToolPart; projectId: string }) {
+/// 工具卡外壳:出现时轻微入场(display:contents 不占布局,动画作用在真正的卡片上)
+function ToolCard(props: { part: ToolPart; projectId: string }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = ref.current?.firstElementChild
+    if (el) {
+      gsap.from(el, { autoAlpha: 0, y: 6, duration: 0.3, ease: "power2.out", clearProps: "opacity,visibility,transform" })
+    }
+  }, [])
+  return (
+    <div ref={ref} className="contents">
+      <ToolCardBody {...props} />
+    </div>
+  )
+}
+
+function ToolCardBody({ part, projectId }: { part: ToolPart; projectId: string }) {
   const name = part.type.replace(/^tool-/, "")
   const label = TOOL_LABEL[name] ?? name
   const running = part.state !== "output-available" && part.state !== "output-error"
