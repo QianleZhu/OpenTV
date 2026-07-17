@@ -5,7 +5,7 @@
 // 新对话/Markdown 渲染;消息 = 文本气泡 + 工具卡片(todo/内容/工作流/运行)。
 // 历史从 GET 端点载入(含工具轨迹),刷新可回放。
 
-import { memo, use, useCallback, useEffect, useRef, useState } from "react"
+import { memo, use, useCallback, useEffect, useRef, useState, type CSSProperties } from "react"
 import Link from "next/link"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
@@ -193,6 +193,46 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
     setRailCollapsed(canvasOpen && !!activeWorkflowId)
     return () => setRailCollapsed(false)
   }, [canvasOpen, activeWorkflowId])
+
+  // 分屏比例(聊天列占比,默认 50%),可拖分隔条调整,localStorage 记住;夹在 30%–70%
+  const [splitRatio, setSplitRatio] = useState(0.5)
+  const splitRatioRef = useRef(0.5)
+  const [dragging, setDragging] = useState(false)
+  const rowRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const saved = Number(localStorage.getItem("inspira:chat-split"))
+    if (Number.isFinite(saved) && saved >= 0.3 && saved <= 0.7) {
+      splitRatioRef.current = saved
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- 一次性恢复持久化偏好,SSR 安全所需
+      setSplitRatio(saved)
+    }
+  }, [])
+
+  function startDividerDrag(e: React.PointerEvent) {
+    e.preventDefault()
+    setDragging(true)
+    document.body.style.userSelect = "none"
+    const move = (ev: PointerEvent) => {
+      const rect = rowRef.current?.getBoundingClientRect()
+      if (!rect || rect.width === 0) return
+      const r = Math.min(0.7, Math.max(0.3, (ev.clientX - rect.left) / rect.width))
+      splitRatioRef.current = r
+      setSplitRatio(r)
+    }
+    const up = () => {
+      setDragging(false)
+      document.body.style.userSelect = ""
+      window.removeEventListener("pointermove", move)
+      window.removeEventListener("pointerup", up)
+      try {
+        localStorage.setItem("inspira:chat-split", String(splitRatioRef.current))
+      } catch {
+        /* localStorage 不可用则忽略 */
+      }
+    }
+    window.addEventListener("pointermove", move)
+    window.addEventListener("pointerup", up)
+  }
 
   // 载入/切换会话:先隐藏容器(消息渲染进隐藏容器 → 无闪),双 rAF 后整体淡入+轻微上滑就位并滚到底
   const presentConversation = useCallback(
@@ -399,14 +439,17 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
     // 与内容/工作流页同款高度模式:min-h-0 flex-1 填充被布局约束的高度,flex-col 分区;
     // overflow-hidden 兜底,只有中间消息区(min-h-0 flex-1 overflow-y-auto)内部滚动,
     // header 与输入框 shrink-0 固定,不随页面滑动。
-    <div className="flex min-h-0 flex-1 overflow-hidden">
-      {/* 左:聊天列。有活动画布时在 lg 收缩到 42%;窄屏保持全宽,画布走覆盖层 */}
+    <div
+      ref={rowRef}
+      className="flex min-h-0 flex-1 overflow-hidden"
+      style={{ "--chat-w": `${Math.round(splitRatio * 100)}%` } as CSSProperties}
+    >
+      {/* 左:聊天列。有活动画布时在 lg 按 --chat-w 分屏(可拖分隔条调);窄屏保持全宽,画布走覆盖层 */}
       <div
         className={cn(
-          "flex min-h-0 w-full flex-col overflow-hidden transition-[width] duration-300",
-          canvasOpen && activeWorkflowId
-            ? "lg:w-[42%] lg:min-w-[400px] lg:border-r lg:border-border"
-            : "lg:w-full",
+          "flex min-h-0 w-full flex-col overflow-hidden",
+          !dragging && "transition-[width] duration-300",
+          canvasOpen && activeWorkflowId ? "lg:w-[var(--chat-w)] lg:min-w-[360px]" : "lg:w-full",
         )}
       >
       {/* header:标题 + 会话切换 + 新对话 */}
@@ -613,6 +656,18 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
           </div>
         </div>
       </div>
+
+      {/* 可拖动分隔条(仅 lg 并排时);拖动改分屏比例 */}
+      {canvasOpen && activeWorkflowId && (
+        <div
+          onPointerDown={startDividerDrag}
+          title="拖动调整分屏比例"
+          className={cn(
+            "hidden w-1.5 shrink-0 cursor-col-resize border-l border-border transition-colors lg:block",
+            dragging ? "bg-vermilion/50" : "bg-border hover:bg-vermilion/40",
+          )}
+        />
+      )}
 
       {/* 右:内嵌画布(桌面并排;窄屏全屏覆盖)。Agent 搭图后自动开,可折叠 */}
       {canvasOpen && activeWorkflowId && (
