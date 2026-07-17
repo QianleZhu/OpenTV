@@ -87,10 +87,15 @@ function useStickToBottom<S extends HTMLElement, C extends HTMLElement>() {
     })
     ro.observe(content)
 
+    // 回到底部附近就恢复跟随。阈值放宽到 64px:流式时底部在持续下移,靠手动很难精准贴到 <24px;
+    // 且一旦进入该区域而此前未跟随,立即补齐到真正底部(追上正在下移的底),跟随才能稳稳续上。
     const onScroll = () => {
-      const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24
-      if (atBottom) {
-        pinnedRef.current = true
+      const distance = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
+      if (distance <= 64) {
+        if (!pinnedRef.current) {
+          pinnedRef.current = true
+          doProgrammaticScroll(scroller)
+        }
       } else if (!isProgrammaticRef.current) {
         pinnedRef.current = false
       }
