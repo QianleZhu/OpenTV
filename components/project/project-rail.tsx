@@ -4,6 +4,7 @@ import { useState } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useLastWorkflowId } from "./use-last-workflow"
+import { useRailCollapsed } from "./use-rail-collapse"
 import { motion } from "motion/react"
 import {
   LayoutDashboard,
@@ -35,14 +36,17 @@ export function ProjectRail({ id, name }: { id: string; name: string }) {
   const pathname = usePathname()
   const base = `/projects/${id}`
   // 默认展开,可手动收起(会话内保持,刷新恢复默认)
-  const [expanded, setExpanded] = useState(true)
+  const [expandedPref, setExpandedPref] = useState(true)
+  // 页面(聊天分屏展开画布)可请求强制收起,减少杂乱;画布收起后恢复用户偏好
+  const collapsedByPage = useRailCollapsed()
+  const expanded = collapsedByPage ? false : expandedPref
   // 记住的工作流(前端持久化):直接链到上次那个,免得进 /workflow 后再被 client 重定向、
   // 二次拉后端 → 画布闪一下。useSyncExternalStore:SSR/首帧为空(与服务端一致,不报水合),
   // 水合后切到 localStorage 的真实值。
   const workflowW = useLastWorkflowId(id)
 
   function toggle() {
-    setExpanded((prev) => !prev)
+    setExpandedPref((prev) => !prev)
   }
 
   return (

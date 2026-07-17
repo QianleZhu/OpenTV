@@ -51,6 +51,7 @@ import { useSession } from "@/lib/auth-client"
 import { cn } from "@/lib/utils"
 import { UserAvatar } from "@/components/auth/user-avatar"
 import { WorkflowEditor, type InitialRun } from "@/components/project/workflow-editor"
+import { setRailCollapsed } from "@/components/project/use-rail-collapse"
 import type { WorkflowGraph } from "@/lib/workflow/graph"
 
 const CHAT_MODELS = modelOptions("chat")
@@ -186,6 +187,12 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
       setCanvasOpen(true)
     }
   }, [messages])
+
+  // 分屏展开画布时收起左侧项目导航(减少杂乱);关闭画布或离开聊天页时恢复
+  useEffect(() => {
+    setRailCollapsed(canvasOpen && !!activeWorkflowId)
+    return () => setRailCollapsed(false)
+  }, [canvasOpen, activeWorkflowId])
 
   // 载入/切换会话:先隐藏容器(消息渲染进隐藏容器 → 无闪),双 rAF 后整体淡入+轻微上滑就位并滚到底
   const presentConversation = useCallback(
