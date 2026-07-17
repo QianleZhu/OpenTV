@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import {
   convertToModelMessages,
+  createUIMessageStream,
   createUIMessageStreamResponse,
   stepCountIs,
   streamText,
@@ -124,32 +125,37 @@ export async function POST(
   // 温度仅在「非思考」时下发:思考型(尤其 Claude extended thinking)要求 temperature=1,下发自定义会 400
   const useTemperature = config.temperature !== 1 && thinking !== "enabled"
 
-  const result = streamText({
-    model: getAgentModel(body?.model, { thinking }),
-    system,
-    messages: await convertToModelMessages(messages),
-    tools: buildAgentTools({
-      projectId,
-      userId: session.user.id,
-      skill,
-      db: prisma,
-      triggerRun: triggerWorkflowRun,
-      enabledTools: config.tools,
-    }),
-    // 一轮内最多调几次工具(可在 Agent 配置里改);防失控
-    stopWhen: stepCountIs(config.maxTurns),
-    ...(useTemperature ? { temperature: config.temperature } : {}),
-  })
+  const modelMessages = await convertToModelMessages(messages)
+  const runStreamText = () =>
+    streamText({
+      model: getAgentModel(body?.model, { thinking }),
+      system,
+      messages: modelMessages,
+      tools: buildAgentTools({
+        projectId,
+        userId: session.user.id,
+        skill,
+        db: prisma,
+        triggerRun: triggerWorkflowRun,
+        enabledTools: config.tools,
+      }),
+      // 一轮内最多调几次工具(可在 Agent 配置里改);防失控
+      stopWhen: stepCountIs(config.maxTurns),
+      // 关掉 SDK 静默重试,自己控制以便把「正在重试」反馈给前端
+      maxRetries: 0,
+      ...(useTemperature ? { temperature: config.temperature } : {}),
+    })
 
-  // 新式流式收口(替代已废弃的 result.toUIMessageStreamResponse):
-  // 独立 toUIMessageStream 处理 result.stream → createUIMessageStreamResponse 出响应。
-  const stream = toUIMessageStream({
-    stream: result.stream,
+  const MAX_ATTEMPTS = 3
+
+  // 自控重试的流式收口:每次尝试把结果流转成 UI chunk 逐块转写到 writer。
+  // 产出任何内容前遇错(多为连接超时)→ 写一条 transient 状态(前端提示「正在重试」)并退避重试;
+  // 重试用尽 / 已产出后中断 → 收成一条错误文本(正常消息 part,随 onEnd 落库,刷新可见)。
+  const stream = createUIMessageStream<UIMessage>({
     originalMessages: messages,
-    // 思考内容随流下发(reasoning parts),前端折叠展示,落库后可回放
-    sendReasoning: true,
+    onError: () => "对话出错,请重试。",
     onEnd: ({ responseMessage }) => {
-      // assistant 消息(含工具轨迹 parts)落库,刷新后可完整回放
+      if (responseMessage.parts.length === 0) return
       void appendMessage(
         {
           sessionId: chat.id,
@@ -159,6 +165,69 @@ export async function POST(
         },
         prisma,
       ).catch((error) => console.error("聊天消息落库失败:", error))
+    },
+    execute: async ({ writer }) => {
+      const writeErrorText = (text: string) => {
+        writer.write({ type: "text-start", id: "agent-error" })
+        writer.write({ type: "text-delta", id: "agent-error", delta: text })
+        writer.write({ type: "text-end", id: "agent-error" })
+      }
+      try {
+        for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+          const result = runStreamText()
+          const reader = toUIMessageStream({
+            stream: result.stream,
+            sendReasoning: true,
+            onError: (e) => (e instanceof Error ? e.message : String(e)),
+          }).getReader()
+          let produced = false
+          let errorText: string | null = null
+          try {
+            for (;;) {
+              const { done, value } = await reader.read()
+              if (done) break
+              if (value.type === "error") {
+                errorText = value.errorText
+                break
+              }
+              writer.write(value)
+              if (
+                value.type === "text-delta" ||
+                value.type === "reasoning-delta" ||
+                value.type.startsWith("tool-")
+              ) {
+                produced = true
+              }
+            }
+          } finally {
+            reader.releaseLock()
+          }
+          if (!errorText) return // 成功
+
+          console.error(`聊天流第 ${attempt} 次失败:`, errorText)
+          if (!produced && attempt < MAX_ATTEMPTS) {
+            // 连接级失败、尚无输出 → 可安全重试;给前端一个可见的 transient 状态(不入库)
+            writer.write({
+              type: "data-agent-status",
+              id: `agent-status-${attempt}`,
+              data: { kind: "retrying", attempt: attempt + 1, max: MAX_ATTEMPTS },
+              transient: true,
+            })
+            await new Promise((r) => setTimeout(r, 700 * attempt))
+            continue
+          }
+          // 重试用尽,或已产出部分内容后中断
+          writeErrorText(
+            produced
+              ? "\n\n⚠️ 生成中断:与模型服务的连接出错,请重试。"
+              : "⚠️ 连不上模型服务(网络或供应商超时,已重试多次)。请检查网络 / 代理后重试。",
+          )
+          return
+        }
+      } catch (error) {
+        console.error("聊天流处理出错:", error)
+        writeErrorText("⚠️ 对话出错,请重试。")
+      }
     },
   })
   return createUIMessageStreamResponse({ stream })

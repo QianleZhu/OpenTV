@@ -150,8 +150,16 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
   }, [id])
 
   const { data: session } = useSession()
+  // 后端「正在重试」的临时提示(transient data part,不入库);仅在等待阶段展示
+  const [agentNotice, setAgentNotice] = useState<string | null>(null)
   const { messages, sendMessage, status, setMessages, stop, regenerate } = useChat({
     transport: new DefaultChatTransport({ api: `/api/projects/${id}/chat` }),
+    onData: (part) => {
+      if (part.type === "data-agent-status") {
+        const d = part.data as { kind?: string; attempt?: number; max?: number }
+        if (d.kind === "retrying") setAgentNotice(`网络超时,正在重试(${d.attempt}/${d.max})…`)
+      }
+    },
   })
 
   // 载入/切换会话:先隐藏容器(消息渲染进隐藏容器 → 无闪),双 rAF 后整体淡入+轻微上滑就位并滚到底
@@ -303,6 +311,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
       .map(({ type, url, mediaType, filename }) => ({ type, url, mediaType, filename }))
     setInput("")
     setAttachments([])
+    setAgentNotice(null) // 新一轮:清掉上轮的重试提示
     scrollToBottom() // 主动发消息时重新贴底,即使此前上滑过也把视图拉回最新
     void sendMessage({ text: text || "(见附件)", files }, { body: { model, thinking, sessionId: activeSessionId } })
     // 新用户气泡从右侧轻微滑入
@@ -412,9 +421,11 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
                   />
                 ))}
                 {status === "submitted" && (
-                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <div
+                    className={`flex items-center gap-2 text-sm ${agentNotice ? "text-destructive" : "text-muted-foreground"}`}
+                  >
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    Agent 正在思考…
+                    {agentNotice ?? "Agent 正在思考…"}
                   </div>
                 )}
                 {status === "error" && (
