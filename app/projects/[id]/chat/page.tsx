@@ -303,6 +303,9 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
     lastMsg.parts.some((p) => p.type === "text" && p.text.trim().length > 0)
   const showAgentNotice = !!agentNotice && busy && !lastAssistantHasText
 
+  // 分屏(画布展开)时聊天列变窄,而 sm:/lg: 是按视口非按列宽 → 头部走紧凑模式(按钮只留图标、隐副标题)
+  const compact = canvasOpen && !!activeWorkflowId
+
   async function attach(files: FileList | null) {
     if (!files) return
     setUploadError(null)
@@ -402,8 +405,8 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
       {/* header:标题 + 会话切换 + 新对话 */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-6">
           <div className="min-w-0">
-            <h1 className="font-heading text-lg font-semibold tracking-tight text-ink">规划 Agent</h1>
-            <p className="hidden text-xs text-muted-foreground sm:block">
+            <h1 className="truncate font-heading text-lg font-semibold tracking-tight text-ink">规划 Agent</h1>
+            <p className={cn("truncate text-xs text-muted-foreground", compact ? "hidden" : "hidden sm:block")}>
               说出想法,Agent 会写好剧本、搭好工作流;内容确认后再进生产
             </p>
           </div>
@@ -420,7 +423,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
                 )}
               >
                 <Workflow className="h-4 w-4" />
-                <span className="hidden sm:inline">画布</span>
+                <span className={compact ? "hidden" : "hidden sm:inline"}>画布</span>
               </button>
             )}
             <button
@@ -429,12 +432,13 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
               className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:border-foreground/20 hover:text-ink"
             >
               <SlidersHorizontal className="h-4 w-4" />
-              <span className="hidden sm:inline">配置</span>
+              <span className={compact ? "hidden" : "hidden sm:inline"}>配置</span>
             </button>
             <SessionMenu
               sessions={sessions}
               activeId={activeSessionId}
               disabled={busy}
+              compact={compact}
               onSwitch={(sid) => void switchSession(sid)}
             />
             <button
@@ -444,7 +448,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
               className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:border-foreground/20 hover:text-ink disabled:opacity-40"
             >
               <SquarePen className="h-4 w-4" />
-              <span className="hidden sm:inline">新对话</span>
+              <span className={compact ? "hidden" : "hidden sm:inline"}>新对话</span>
             </button>
           </div>
         </div>
@@ -947,11 +951,13 @@ function SessionMenu({
   sessions,
   activeId,
   disabled,
+  compact = false,
   onSwitch,
 }: {
   sessions: SessionItem[]
   activeId: string | null
   disabled: boolean
+  compact?: boolean
   onSwitch: (id: string) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -978,7 +984,9 @@ function SessionMenu({
         className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:border-foreground/20 hover:text-ink disabled:opacity-40"
       >
         <MessagesSquare className="h-4 w-4" />
-        <span className="hidden max-w-[9rem] truncate sm:inline">{current?.title ?? "会话"}</span>
+        <span className={cn("max-w-[9rem] truncate", compact ? "hidden" : "hidden sm:inline")}>
+          {current?.title ?? "会话"}
+        </span>
         <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
