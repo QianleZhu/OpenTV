@@ -34,6 +34,7 @@ import {
   Square,
   SquarePen,
   Workflow,
+  Wrench,
   X,
 } from "lucide-react"
 import { chatModelReasoning, modelOptions } from "@/lib/ai/model-registry"
@@ -47,6 +48,7 @@ import {
   type AgentToolName,
 } from "@/lib/agent/config"
 import { useSession } from "@/lib/auth-client"
+import { cn } from "@/lib/utils"
 import { UserAvatar } from "@/components/auth/user-avatar"
 
 const CHAT_MODELS = modelOptions("chat")
@@ -546,7 +548,10 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
 /* ---------------- 模型选择(Claude 式):输入框内无边框文字触发,向上弹出;
    深度思考开关收进菜单底部(仅支持思考的模型显示),简洁 + 悬浮说明 ---------------- */
 
-/// Agent 配置弹窗:自定义指令 / 温度 / 可用工具 / 最大轮次(+ 知识库占位)。本地草稿,保存回传补丁。
+type ConfigTab = "general" | "tools" | "knowledge"
+
+/// Agent 配置弹窗:宽版横向布局 + 左侧 tab 栏(常规 / 工具 / 知识库),v0 黑白卡片风。
+/// 本地草稿编辑,保存时回传补丁。
 function AgentConfigModal({
   config,
   onClose,
@@ -556,6 +561,7 @@ function AgentConfigModal({
   onClose: () => void
   onSave: (patch: Partial<AgentConfigData>) => void
 }) {
+  const [tab, setTab] = useState<ConfigTab>("general")
   const [instructions, setInstructions] = useState(config.instructions)
   const [temperature, setTemperature] = useState(config.temperature)
   const [maxTurns, setMaxTurns] = useState(config.maxTurns)
@@ -564,11 +570,18 @@ function AgentConfigModal({
   const toggleTool = (name: AgentToolName) =>
     setTools((prev) => (prev.includes(name) ? prev.filter((t) => t !== name) : [...prev, name]))
 
+  const tabs: { id: ConfigTab; label: string; icon: typeof SlidersHorizontal }[] = [
+    { id: "general", label: "常规", icon: SlidersHorizontal },
+    { id: "tools", label: "工具", icon: Wrench },
+    { id: "knowledge", label: "知识库", icon: BookText },
+  ]
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-ink/30" onClick={onClose} aria-hidden />
-      <div className="relative z-10 flex max-h-[85vh] w-full max-w-md flex-col rounded-xl border border-border bg-card shadow-lg">
-        <div className="flex shrink-0 items-center justify-between border-b border-border px-5 py-3">
+      <div className="relative z-10 flex h-[30rem] max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-lg">
+        {/* header */}
+        <div className="flex shrink-0 items-center justify-between border-b border-border px-5 py-3.5">
           <h2 className="font-heading text-base font-semibold tracking-tight text-ink">Agent 配置</h2>
           <button
             onClick={onClose}
@@ -579,91 +592,135 @@ function AgentConfigModal({
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
-          <div>
-            <label className="mb-1 block text-sm font-medium text-ink">自定义指令 / 人设</label>
-            <p className="mb-1.5 text-xs text-muted-foreground">拼进系统提示词,给本项目 Agent 定风格 / 口吻 / 硬约束。</p>
-            <textarea
-              value={instructions}
-              onChange={(e) => setInstructions(e.target.value.slice(0, INSTRUCTIONS_MAXLEN))}
-              rows={4}
-              placeholder="例如:始终用热血中二的网文语气;每集结尾必须留一个悬念钩子。"
-              className="w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-sm text-ink outline-none transition-colors focus:border-foreground/40"
-            />
-            <p className="mt-1 text-right text-[11px] text-muted-foreground">
-              {instructions.length}/{INSTRUCTIONS_MAXLEN}
-            </p>
-          </div>
-
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label className="text-sm font-medium text-ink">温度</label>
-              <span className="font-mono text-xs text-muted-foreground">{temperature.toFixed(1)}</span>
-            </div>
-            <p className="mb-1.5 text-xs text-muted-foreground">越低越稳定、越高越发散(思考模式下固定为 1)。</p>
-            <input
-              type="range"
-              min={TEMPERATURE_RANGE.min}
-              max={TEMPERATURE_RANGE.max}
-              step={TEMPERATURE_RANGE.step}
-              value={temperature}
-              onChange={(e) => setTemperature(Number(e.target.value))}
-              className="w-full accent-vermilion"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-sm font-medium text-ink">可用工具</label>
-            <p className="mb-2 text-xs text-muted-foreground">勾选 Agent 能调用的工具。</p>
-            <div className="space-y-1">
-              {AGENT_TOOL_CATALOG.map((t) => (
-                <label
-                  key={t.name}
-                  className="flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-accent/60"
+        {/* body:左侧 tab 栏 + 右侧内容 */}
+        <div className="flex min-h-0 flex-1">
+          <nav className="w-40 shrink-0 space-y-1 border-r border-border bg-background/60 p-2">
+            {tabs.map((t) => {
+              const active = tab === t.id
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => setTab(t.id)}
+                  className={cn(
+                    "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors",
+                    active ? "bg-ink text-paper" : "text-muted-foreground hover:bg-accent hover:text-ink",
+                  )}
                 >
-                  <input
-                    type="checkbox"
-                    checked={tools.includes(t.name)}
-                    onChange={() => toggleTool(t.name)}
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-vermilion"
+                  <t.icon className="h-4 w-4 shrink-0" />
+                  {t.label}
+                </button>
+              )
+            })}
+          </nav>
+
+          <div className="min-h-0 flex-1 overflow-y-auto p-5">
+            {tab === "general" && (
+              <div className="space-y-5">
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-ink">自定义指令 / 人设</label>
+                  <p className="mb-1.5 text-xs text-muted-foreground">拼进系统提示词,给本项目 Agent 定风格 / 口吻 / 硬约束。</p>
+                  <textarea
+                    value={instructions}
+                    onChange={(e) => setInstructions(e.target.value.slice(0, INSTRUCTIONS_MAXLEN))}
+                    rows={4}
+                    placeholder="例如:始终用热血中二的网文语气;每集结尾必须留一个悬念钩子。"
+                    className="w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-sm text-ink outline-none transition-colors focus:border-foreground/40"
                   />
-                  <span className="min-w-0">
-                    <span className="block text-sm text-ink">{t.label}</span>
-                    <span className="block text-xs text-muted-foreground">{t.desc}</span>
-                  </span>
-                </label>
-              ))}
-            </div>
-          </div>
+                  <p className="mt-1 text-right text-[11px] text-muted-foreground">
+                    {instructions.length}/{INSTRUCTIONS_MAXLEN}
+                  </p>
+                </div>
 
-          <div>
-            <label className="mb-1 block text-sm font-medium text-ink">最大工具轮次</label>
-            <p className="mb-1.5 text-xs text-muted-foreground">
-              一轮对话最多调用几次工具({MAX_TURNS_RANGE.min}–{MAX_TURNS_RANGE.max})。
-            </p>
-            <input
-              type="number"
-              min={MAX_TURNS_RANGE.min}
-              max={MAX_TURNS_RANGE.max}
-              value={maxTurns}
-              onChange={(e) => {
-                const n = Number(e.target.value)
-                if (Number.isFinite(n)) setMaxTurns(n)
-              }}
-              className="w-24 rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-ink outline-none transition-colors focus:border-foreground/40"
-            />
-          </div>
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="text-sm font-medium text-ink">温度</label>
+                    <span className="font-mono text-xs text-muted-foreground">{temperature.toFixed(1)}</span>
+                  </div>
+                  <p className="mb-1.5 text-xs text-muted-foreground">越低越稳定、越高越发散(思考模式下固定为 1)。</p>
+                  <input
+                    type="range"
+                    min={TEMPERATURE_RANGE.min}
+                    max={TEMPERATURE_RANGE.max}
+                    step={TEMPERATURE_RANGE.step}
+                    value={temperature}
+                    onChange={(e) => setTemperature(Number(e.target.value))}
+                    className="w-full accent-ink"
+                  />
+                </div>
 
-          <div className="rounded-lg border border-dashed border-border px-3 py-2.5">
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <BookText className="h-4 w-4" />
-              知识库
-              <span className="ml-auto rounded-full bg-muted px-2 py-0.5 text-[11px]">即将上线</span>
-            </div>
-            <p className="mt-1 text-xs text-muted-foreground">挂载资料让 Agent 参考——知识库模块就绪后接入。</p>
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-ink">最大工具轮次</label>
+                  <p className="mb-1.5 text-xs text-muted-foreground">
+                    一轮对话最多调用几次工具({MAX_TURNS_RANGE.min}–{MAX_TURNS_RANGE.max})。
+                  </p>
+                  <input
+                    type="number"
+                    min={MAX_TURNS_RANGE.min}
+                    max={MAX_TURNS_RANGE.max}
+                    value={maxTurns}
+                    onChange={(e) => {
+                      const n = Number(e.target.value)
+                      if (Number.isFinite(n)) setMaxTurns(n)
+                    }}
+                    className="w-24 rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-ink outline-none transition-colors focus:border-foreground/40"
+                  />
+                </div>
+              </div>
+            )}
+
+            {tab === "tools" && (
+              <div>
+                <p className="mb-3 text-xs text-muted-foreground">点卡片开关 Agent 能调用的工具。</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {AGENT_TOOL_CATALOG.map((t) => {
+                    const on = tools.includes(t.name)
+                    return (
+                      <button
+                        key={t.name}
+                        onClick={() => toggleTool(t.name)}
+                        className={cn(
+                          "flex items-start gap-2.5 rounded-xl border p-3 text-left transition-colors",
+                          on
+                            ? "border-foreground/30 bg-card shadow-sm"
+                            : "border-border bg-background hover:border-foreground/20",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors",
+                            on ? "border-ink bg-ink text-paper" : "border-border",
+                          )}
+                        >
+                          {on && <Check className="h-3 w-3" />}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-sm font-medium text-ink">{t.label}</span>
+                          <span className="mt-0.5 block text-xs text-muted-foreground">{t.desc}</span>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {tab === "knowledge" && (
+              <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
+                <span className="flex h-12 w-12 items-center justify-center rounded-xl border border-dashed border-border text-muted-foreground">
+                  <BookText className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="text-sm font-medium text-ink">知识库 · 即将上线</p>
+                  <p className="mt-1 max-w-xs text-xs text-muted-foreground">
+                    挂载资料(文档 / 设定集 / 参考)让 Agent 引用——知识库模块就绪后在此接入。
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
+        {/* footer */}
         <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-5 py-3">
           <button
             onClick={onClose}
