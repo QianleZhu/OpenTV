@@ -158,6 +158,8 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
   // 会话列表 + 当前会话:允许切换/新建
   const [sessions, setSessions] = useState<SessionItem[]>([])
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
+  // 首次载入历史前先渲染骨架屏(否则会话/历史到达前是空白对话页)
+  const [loading, setLoading] = useState(true)
   const refreshSessions = useCallback(async () => {
     try {
       const r = await fetch(`/api/projects/${id}/chat/sessions`)
@@ -224,6 +226,9 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
         if (p.messages.length > 0) presentConversation(p.messages) // 进入页面即淡入并定位到最新对话底部
       })
       .catch(() => {})
+      .finally(() => {
+        if (alive) setLoading(false) // 历史到达(或失败)后撤下骨架屏
+      })
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 异步拉取,setState 在 promise 回调里,SSR 安全
     void refreshSessions()
     return () => {
@@ -358,34 +363,40 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
         {/* messages(唯一滚动区;min-h-0 让 flex 子项能收缩并内部滚动) */}
         <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
           <div ref={contentRef} className="mx-auto max-w-2xl space-y-6">
-            {messages.length === 0 && (
-              <div className="flex flex-col items-center gap-3 py-16 text-center">
-                <Sparkles className="h-6 w-6 text-vermilion" />
-                <p className="text-sm text-muted-foreground">
-                  比如:「帮我做一集斗破苍穹 30 秒快斗,打斗节奏快、特效丰满」
-                </p>
-              </div>
-            )}
-            {messages.map((message, index) => (
-              <MessageRow
-                key={message.id}
-                message={message}
-                projectId={id}
-                userImage={session?.user?.image}
-                userName={session?.user?.name ?? "我"}
-                isLastAssistant={message.role === "assistant" && index === messages.length - 1}
-                busy={busy}
-                onRegenerate={() => void regenerate({ body: { model, thinking, sessionId: activeSessionId } })}
-              />
-            ))}
-            {status === "submitted" && (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Agent 正在思考…
-              </div>
-            )}
-            {status === "error" && (
-              <p className="text-sm text-destructive">这轮对话出错了,请重试。</p>
+            {loading ? (
+              <ChatSkeleton />
+            ) : (
+              <>
+                {messages.length === 0 && (
+                  <div className="flex flex-col items-center gap-3 py-16 text-center">
+                    <Sparkles className="h-6 w-6 text-vermilion" />
+                    <p className="text-sm text-muted-foreground">
+                      比如:「帮我做一集斗破苍穹 30 秒快斗,打斗节奏快、特效丰满」
+                    </p>
+                  </div>
+                )}
+                {messages.map((message, index) => (
+                  <MessageRow
+                    key={message.id}
+                    message={message}
+                    projectId={id}
+                    userImage={session?.user?.image}
+                    userName={session?.user?.name ?? "我"}
+                    isLastAssistant={message.role === "assistant" && index === messages.length - 1}
+                    busy={busy}
+                    onRegenerate={() => void regenerate({ body: { model, thinking, sessionId: activeSessionId } })}
+                  />
+                ))}
+                {status === "submitted" && (
+                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Agent 正在思考…
+                  </div>
+                )}
+                {status === "error" && (
+                  <p className="text-sm text-destructive">这轮对话出错了,请重试。</p>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -501,6 +512,33 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
 
 /* ---------------- 模型选择(Claude 式):输入框内无边框文字触发,向上弹出;
    深度思考开关收进菜单底部(仅支持思考的模型显示),简洁 + 悬浮说明 ---------------- */
+
+/// 首屏骨架:历史/会话到达前占位,避免空白对话页(用 bg-muted + animate-pulse)
+function ChatSkeleton() {
+  return (
+    <div className="space-y-6" aria-hidden>
+      <div className="flex gap-3">
+        <span className="mt-0.5 h-7 w-7 shrink-0 animate-pulse rounded-full bg-muted" />
+        <div className="min-w-0 flex-1 space-y-2">
+          <div className="h-3.5 w-3/4 animate-pulse rounded bg-muted" />
+          <div className="h-3.5 w-full animate-pulse rounded bg-muted" />
+          <div className="h-3.5 w-2/3 animate-pulse rounded bg-muted" />
+        </div>
+      </div>
+      <div className="flex justify-end">
+        <div className="h-9 w-1/2 animate-pulse rounded-2xl rounded-br-md bg-muted" />
+      </div>
+      <div className="flex gap-3">
+        <span className="mt-0.5 h-7 w-7 shrink-0 animate-pulse rounded-full bg-muted" />
+        <div className="min-w-0 flex-1 space-y-2">
+          <div className="h-3.5 w-5/6 animate-pulse rounded bg-muted" />
+          <div className="h-3.5 w-full animate-pulse rounded bg-muted" />
+          <div className="h-3.5 w-1/2 animate-pulse rounded bg-muted" />
+        </div>
+      </div>
+    </div>
+  )
+}
 
 /// 会话切换下拉:显示当前会话标题,点开列出全部会话,点选切换;流式进行中禁用
 function SessionMenu({
