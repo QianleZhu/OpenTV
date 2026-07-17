@@ -149,12 +149,15 @@ function Editor({
   workflows,
   initialGraph,
   initialRun,
+  embedded = false,
 }: {
   projectId: string
   workflowId: string
   workflows: { id: string; name: string }[]
   initialGraph: WorkflowGraph
   initialRun?: InitialRun | null
+  /// 内嵌(聊天右侧)瘦身模式:隐藏运行历史/工作流切换器等,留画布+配置+运行+保存
+  embedded?: boolean
 }) {
   const initial = useMemo(() => toFlow(initialGraph), [initialGraph])
   const [nodes, setNodes, onNodesChange] = useNodesState(initial.nodes)
@@ -659,17 +662,19 @@ function Editor({
                   <Plus className="h-4 w-4" />
                   添加节点
                 </button>
-                <RunHistory
-                  projectId={projectId}
-                  workflowId={workflowId}
-                  activeRunId={runId}
-                  disabled={running}
-                  onSelect={(id) => {
-                    setSelectedId(null)
-                    setConfigId(null)
-                    setRunId(id)
-                  }}
-                />
+                {!embedded && (
+                  <RunHistory
+                    projectId={projectId}
+                    workflowId={workflowId}
+                    activeRunId={runId}
+                    disabled={running}
+                    onSelect={(id) => {
+                      setSelectedId(null)
+                      setConfigId(null)
+                      setRunId(id)
+                    }}
+                  />
+                )}
                 {runActionError && (
                   <span className="rounded-full border border-vermilion/30 bg-vermilion/10 px-3 py-1.5 text-xs text-vermilion">
                     {runActionError}
@@ -680,12 +685,14 @@ function Editor({
             <Panel position="top-right">
               <div className="flex items-center gap-2">
                 <SaveIndicator state={saveState} />
-                <WorkflowSwitcher
-                  projectId={projectId}
-                  workflowId={workflowId}
-                  workflows={workflows}
-                  disabled={running}
-                />
+                {!embedded && (
+                  <WorkflowSwitcher
+                    projectId={projectId}
+                    workflowId={workflowId}
+                    workflows={workflows}
+                    disabled={running}
+                  />
+                )}
               </div>
             </Panel>
           </ReactFlow>
@@ -725,6 +732,8 @@ export function WorkflowEditor(props: {
   workflows: { id: string; name: string }[]
   initialGraph: WorkflowGraph
   initialRun?: InitialRun | null
+  /// 内嵌瘦身模式(聊天右侧画布面板)
+  embedded?: boolean
 }) {
   return (
     <ReactFlowProvider>

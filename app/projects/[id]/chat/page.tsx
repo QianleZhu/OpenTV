@@ -50,6 +50,8 @@ import {
 import { useSession } from "@/lib/auth-client"
 import { cn } from "@/lib/utils"
 import { UserAvatar } from "@/components/auth/user-avatar"
+import { WorkflowEditor, type InitialRun } from "@/components/project/workflow-editor"
+import type { WorkflowGraph } from "@/lib/workflow/graph"
 
 const CHAT_MODELS = modelOptions("chat")
 
@@ -161,6 +163,29 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
       }
     },
   })
+
+  // 实时搭画布:Agent 搭图工具产出 workflowId → 自动打开右侧内嵌画布(可手动折叠/重开)
+  const [activeWorkflowId, setActiveWorkflowId] = useState<string | null>(null)
+  const [canvasOpen, setCanvasOpen] = useState(false)
+  const lastBuiltRef = useRef<string | null>(null)
+  useEffect(() => {
+    let latest: string | null = null
+    for (const m of messages) {
+      if (m.role !== "assistant") continue
+      for (const p of m.parts) {
+        if (p.type === "tool-instantiate_workflow_preset" || p.type === "tool-build_workflow") {
+          const out = (p as { output?: { ok?: boolean; workflowId?: string } }).output
+          if (out?.ok && typeof out.workflowId === "string") latest = out.workflowId
+        }
+      }
+    }
+    if (latest && latest !== lastBuiltRef.current) {
+      // 搭图完成是外部事件(消息流带来的),据此打开画布;lastBuiltRef 保证每张新图只开一次
+      lastBuiltRef.current = latest
+      setActiveWorkflowId(latest)
+      setCanvasOpen(true)
+    }
+  }, [messages])
 
   // 载入/切换会话:先隐藏容器(消息渲染进隐藏容器 → 无闪),双 rAF 后整体淡入+轻微上滑就位并滚到底
   const presentConversation = useCallback(
@@ -364,7 +389,16 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
     // 与内容/工作流页同款高度模式:min-h-0 flex-1 填充被布局约束的高度,flex-col 分区;
     // overflow-hidden 兜底,只有中间消息区(min-h-0 flex-1 overflow-y-auto)内部滚动,
     // header 与输入框 shrink-0 固定,不随页面滑动。
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="flex min-h-0 flex-1 overflow-hidden">
+      {/* 左:聊天列。有活动画布时在 lg 收缩到 42%;窄屏保持全宽,画布走覆盖层 */}
+      <div
+        className={cn(
+          "flex min-h-0 w-full flex-col overflow-hidden transition-[width] duration-300",
+          canvasOpen && activeWorkflowId
+            ? "lg:w-[42%] lg:min-w-[400px] lg:border-r lg:border-border"
+            : "lg:w-full",
+        )}
+      >
       {/* header:标题 + 会话切换 + 新对话 */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-6">
           <div className="min-w-0">
@@ -374,6 +408,21 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            {activeWorkflowId && (
+              <button
+                onClick={() => setCanvasOpen((o) => !o)}
+                title={canvasOpen ? "隐藏画布" : "查看画布"}
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors",
+                  canvasOpen
+                    ? "border-vermilion/40 text-vermilion"
+                    : "border-border text-muted-foreground hover:border-foreground/20 hover:text-ink",
+                )}
+              >
+                <Workflow className="h-4 w-4" />
+                <span className="hidden sm:inline">画布</span>
+              </button>
+            )}
             <button
               onClick={() => setConfigOpen(true)}
               title="Agent 配置"
@@ -552,6 +601,19 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
             </div>
           </div>
         </div>
+      </div>
+
+      {/* 右:内嵌画布(桌面并排;窄屏全屏覆盖)。Agent 搭图后自动开,可折叠 */}
+      {canvasOpen && activeWorkflowId && (
+        <div className="fixed inset-0 z-40 flex min-h-0 bg-background lg:static lg:z-auto lg:flex-1 lg:bg-transparent">
+          <AgentCanvasPanel
+            key={activeWorkflowId}
+            projectId={id}
+            workflowId={activeWorkflowId}
+            onClose={() => setCanvasOpen(false)}
+          />
+        </div>
+      )}
 
       {configOpen && (
         <AgentConfigModal
@@ -569,6 +631,97 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
 
 /* ---------------- 模型选择(Claude 式):输入框内无边框文字触发,向上弹出;
    深度思考开关收进菜单底部(仅支持思考的模型显示),简洁 + 悬浮说明 ---------------- */
+
+type CanvasPanelData = {
+  workflowId: string
+  workflows: { id: string; name: string }[]
+  graph: WorkflowGraph
+  initialRun: InitialRun | null
+}
+
+/// 聊天右侧内嵌画布:拉取选中工作流数据,渲染瘦身版 WorkflowEditor(可编辑、自动保存、可跑)
+function AgentCanvasPanel({
+  projectId,
+  workflowId,
+  onClose,
+}: {
+  projectId: string
+  workflowId: string
+  onClose: () => void
+}) {
+  const [data, setData] = useState<CanvasPanelData | null>(null)
+  const [failed, setFailed] = useState(false)
+
+  // 父级按 activeWorkflowId keyed,workflowId 变即整体重挂 → 无需手动重置 data/failed
+  useEffect(() => {
+    let alive = true
+    fetch(`/api/projects/${projectId}/workflow?w=${encodeURIComponent(workflowId)}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error())))
+      .then((p: CanvasPanelData) => {
+        if (alive) setData(p)
+      })
+      .catch(() => {
+        if (alive) setFailed(true)
+      })
+    return () => {
+      alive = false
+    }
+  }, [projectId, workflowId])
+
+  const name = data?.workflows.find((w) => w.id === data.workflowId)?.name ?? "画布"
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+        <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-ink">
+          <Workflow className="h-4 w-4 shrink-0 text-vermilion" />
+          <span className="truncate">{name}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <a
+            href={`/projects/${projectId}/workflow?w=${workflowId}`}
+            target="_blank"
+            rel="noreferrer"
+            title="打开完整编辑器"
+            className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-foreground/20 hover:text-ink"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">完整编辑器</span>
+          </a>
+          <button
+            onClick={onClose}
+            title="收起画布"
+            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+      <div className="relative min-h-0 flex-1">
+        {data ? (
+          <WorkflowEditor
+            embedded
+            key={data.workflowId}
+            projectId={projectId}
+            workflowId={data.workflowId}
+            workflows={data.workflows}
+            initialGraph={data.graph}
+            initialRun={data.initialRun}
+          />
+        ) : failed ? (
+          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+            画布加载失败,请重试
+          </div>
+        ) : (
+          <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            载入画布…
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
 
 type ConfigTab = "general" | "tools" | "knowledge"
 
