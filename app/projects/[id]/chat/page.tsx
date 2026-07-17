@@ -271,6 +271,13 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
   const busy = status === "submitted" || status === "streaming"
   const uploading = attachments.some((a) => a.uploading)
 
+  // 重试提示是过渡态:只在这轮进行中、且尚无真内容(或最终错误文本)时展示——用派生条件而非清 state
+  const lastMsg = messages[messages.length - 1]
+  const lastAssistantHasText =
+    lastMsg?.role === "assistant" &&
+    lastMsg.parts.some((p) => p.type === "text" && p.text.trim().length > 0)
+  const showAgentNotice = !!agentNotice && busy && !lastAssistantHasText
+
   async function attach(files: FileList | null) {
     if (!files) return
     setUploadError(null)
@@ -420,12 +427,16 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
                     onRegenerate={() => void regenerate({ body: { model, thinking, sessionId: activeSessionId } })}
                   />
                 ))}
-                {status === "submitted" && (
-                  <div
-                    className={`flex items-center gap-2 text-sm ${agentNotice ? "text-destructive" : "text-muted-foreground"}`}
-                  >
+                {status === "submitted" && !showAgentNotice && (
+                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    {agentNotice ?? "Agent 正在思考…"}
+                    Agent 正在思考…
+                  </div>
+                )}
+                {showAgentNotice && (
+                  <div className="flex items-center gap-2 text-sm text-destructive">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    {agentNotice}
                   </div>
                 )}
                 {status === "error" && (
