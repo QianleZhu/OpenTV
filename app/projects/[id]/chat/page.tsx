@@ -44,31 +44,21 @@ const CHAT_MODELS = modelOptions("chat")
 type Attachment = FileUIPart & { uploading?: boolean }
 type SessionItem = { id: string; title: string }
 
-/// 贴底跟随(可复用):内容增高即时贴底;仅当用户主动上滑(滚轮/触摸/键盘)才断开跟随,
-/// 增高与程序化滚动绝不误清 pin;用户滚回底部自动续上。主消息区与思考块内部滚动都用它。
-/// scrollerRef 挂到滚动容器,contentRef 挂到内容包裹层;事件与 ResizeObserver 都收在内部。
+/// 贴底跟随(可复用):内容增高时若处于跟随态即贴到底;用户上滑立即脱离(无死区),
+/// 滚回底部 64px 内自动续上。关闭浏览器滚动锚定以独占控制 scrollTop。主消息区与思考块都用它。
+/// scrollerRef 挂到滚动容器,contentRef 挂到内容包裹层;ResizeObserver 与 scroll 监听都收在内部。
 function useStickToBottom<S extends HTMLElement, C extends HTMLElement>() {
   const scrollerRef = useRef<S>(null)
   const contentRef = useRef<C>(null)
   const pinnedRef = useRef(true)
   const boundRef = useRef<{ s: S | null; c: C | null }>({ s: null, c: null })
   const cleanupRef = useRef<(() => void) | null>(null)
-  const isProgrammaticRef = useRef(false)
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const doProgrammaticScroll = useCallback((el: S) => {
-    isProgrammaticRef.current = true
-    el.scrollTop = el.scrollHeight
-    clearTimeout(timerRef.current ?? undefined)
-    timerRef.current = setTimeout(() => {
-      isProgrammaticRef.current = false
-    }, 150)
-  }, [])
 
   const scrollToBottom = useCallback(() => {
     pinnedRef.current = true
-    if (scrollerRef.current) doProgrammaticScroll(scrollerRef.current)
-  }, [doProgrammaticScroll])
+    const el = scrollerRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [])
 
   useEffect(() => {
     const scroller = scrollerRef.current
@@ -80,65 +70,41 @@ function useStickToBottom<S extends HTMLElement, C extends HTMLElement>() {
     boundRef.current = { s: scroller, c: content }
     if (!scroller || !content) return
 
+    // 关闭浏览器滚动锚定:内容增高时由我们独占控制 scrollTop,避免浏览器自行调整造成的打架
+    scroller.style.setProperty("overflow-anchor", "none")
+
+    // 内容增高时,只要还在跟随就贴到底(流式正文、思考、图片撑高都算)
     const ro = new ResizeObserver(() => {
-      if (pinnedRef.current) {
-        doProgrammaticScroll(scroller)
-      }
+      if (pinnedRef.current) scroller.scrollTop = scroller.scrollHeight
     })
     ro.observe(content)
 
-    // 按滚动方向决定:上滑一律脱离跟随(哪怕还在底部 64px 内,也不能把用户拽回);
-    // 向下/到底且进入底部 64px 时才恢复跟随、并补齐到正在下移的底。程序化滚动(到底=向下)不误触。
+    // 纯靠滚动方向判定,不再用「程序化标记」(自动贴底是向下动作,天生不触发上滑分支):
+    //   上滑(scrollTop 变小)→ 立即脱离跟随;向下滚回底部 64px 内 → 恢复跟随并补齐到底。
     let lastTop = scroller.scrollTop
     const onScroll = () => {
       const top = scroller.scrollTop
       const goingUp = top < lastTop - 1 // -1 容忍亚像素抖动
       lastTop = top
       if (goingUp) {
-        if (!isProgrammaticRef.current) pinnedRef.current = false
+        pinnedRef.current = false // 用户上滑 → 脱离跟随(无死区,任何时刻都能上滑)
         return
       }
       const distance = scroller.scrollHeight - top - scroller.clientHeight
       if (distance <= 64 && !pinnedRef.current) {
         pinnedRef.current = true
-        doProgrammaticScroll(scroller)
+        scroller.scrollTop = scroller.scrollHeight // 回到底部附近 → 补齐并恢复跟随
       }
     }
     scroller.addEventListener("scroll", onScroll, { passive: true })
 
-    const onWheel = (e: WheelEvent) => {
-      if (e.deltaY < 0) pinnedRef.current = false
-    }
-    let touchY = 0
-    const onTouchStart = (e: TouchEvent) => {
-      touchY = e.touches[0].clientY
-    }
-    const onTouchMove = (e: TouchEvent) => {
-      if (e.touches[0].clientY > touchY) pinnedRef.current = false // 手指下移=向上滚
-      touchY = e.touches[0].clientY
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "PageUp" || e.key === "ArrowUp" || e.key === "Home") pinnedRef.current = false
-    }
-    scroller.addEventListener("wheel", onWheel, { passive: true })
-    scroller.addEventListener("touchstart", onTouchStart, { passive: true })
-    scroller.addEventListener("touchmove", onTouchMove, { passive: true })
-    scroller.addEventListener("keydown", onKeyDown)
-
     cleanupRef.current = () => {
       ro.disconnect()
       scroller.removeEventListener("scroll", onScroll)
-      scroller.removeEventListener("wheel", onWheel)
-      scroller.removeEventListener("touchstart", onTouchStart)
-      scroller.removeEventListener("touchmove", onTouchMove)
-      scroller.removeEventListener("keydown", onKeyDown)
     }
   })
 
-  useEffect(() => () => {
-    cleanupRef.current?.()
-    clearTimeout(timerRef.current ?? undefined)
-  }, [])
+  useEffect(() => () => cleanupRef.current?.(), [])
 
   return { scrollerRef, contentRef, scrollToBottom }
 }
