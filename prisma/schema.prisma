@@ -351,7 +351,7 @@ model Project {
   workflowRuns        WorkflowRun[]
   assets              Asset[]
   chatSessions        ChatSession[]
-  agentConfig         AgentConfig?
+  agentConfigs        AgentConfig[]
 
   @@unique([organizationId, slug])
   @@index([organizationId, deletedAt])
@@ -414,15 +414,18 @@ model ChatMessage {
   @@map("chat_message")
 }
 
-/// 规划 Agent 的每项目配置(模型/思考/温度/最大轮次/自定义指令/可用工具)
+/// 规划 Agent 的配置(每人每项目一份;团队协同下各成员互不影响)
 model AgentConfig {
   /// CUID 主键
   id String @id @default(cuid())
 
-  /// 所属项目 ID(每项目一份)
-  projectId String @unique
+  /// 所属项目 ID
+  projectId String
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  /// 配置归属的用户 ID(每人每项目一份;与 ChatSession.createdById 同为裸 FK)
+  userId String
 
   /// 规范模型 ID(lib/ai/model-registry);null = 用注册表默认
   model String?
@@ -445,6 +448,7 @@ model AgentConfig {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@unique([projectId, userId])
   @@map("agent_config")
 }
 

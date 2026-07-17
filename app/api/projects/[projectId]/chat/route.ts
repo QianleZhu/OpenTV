@@ -103,8 +103,8 @@ export async function POST(
     await autoTitleSession(chat.id, chat.title, userText, prisma)
   }
 
-  // Agent 配置(每项目):自定义指令 / 温度 / 最大轮次 / 可用工具
-  const config = await getAgentConfig(projectId)
+  // Agent 配置(每人每项目):自定义指令 / 温度 / 最大轮次 / 可用工具
+  const config = await getAgentConfig(projectId, session.user.id)
 
   // system 装配:Skill(按最后一条用户消息选)+ 创作者自定指令 + 项目现状
   const skill = await pickSkill(lastUser ? textOf(lastUser) : "")

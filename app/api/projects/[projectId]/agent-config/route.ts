@@ -18,7 +18,7 @@ export async function GET(
   const project = await findAccessibleProject(projectId, session.user.id)
   if (!project) return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
 
-  const config = await getAgentConfig(projectId)
+  const config = await getAgentConfig(projectId, session.user.id)
   return NextResponse.json({ config }, { headers: { "Cache-Control": "private, no-store" } })
 }
 
@@ -38,7 +38,7 @@ export async function PUT(
     return NextResponse.json({ error: "参数不合法" }, { status: 400 })
   }
   // 仅接受已知键;upsert 内部会规整(夹取范围、过滤未知工具名)
-  const config = await upsertAgentConfig(projectId, {
+  const config = await upsertAgentConfig(projectId, session.user.id, {
     model: patch.model,
     thinking: patch.thinking,
     temperature: patch.temperature,
