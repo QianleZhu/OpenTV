@@ -4,7 +4,8 @@
 // 拖线过程中通过 PendingConnectionContext 感知正在拖的类型:
 // 兼容的目标端口放大高亮,不兼容的变暗——「只给你看能连的地方」。
 
-import { createContext, memo, useContext } from "react"
+import { createContext, memo, useContext, useEffect, useRef } from "react"
+import { gsap } from "gsap"
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react"
 import { Check, Loader2, Settings2, X } from "lucide-react"
 import {
@@ -58,6 +59,9 @@ export const PendingConnectionContext = createContext<PortType | null>(null)
 
 /// 当前(最新一次)运行的逐节点状态,nodeId → StepState;没有运行时为空表
 export const RunStateContext = createContext<Record<string, StepState>>({})
+
+/// 是否播放节点「长出来」入场动画(仅聊天右侧内嵌画布开启;完整 /workflow 页不动)
+export const EntranceContext = createContext<boolean>(false)
 
 /// 运行状态 → 节点视觉(环/徽标/透明度)
 const RUN_VISUAL: Record<string, { ring: string; dim?: boolean }> = {
@@ -172,9 +176,25 @@ export const CatalogNode = memo(function CatalogNode({
   id,
   data,
   selected,
+  positionAbsoluteX,
+  positionAbsoluteY,
 }: NodeProps<EditorNode>) {
   const pending = useContext(PendingConnectionContext)
   const runState = useContext(RunStateContext)[id]
+  const entrance = useContext(EntranceContext)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  // 内嵌画布里节点「长出来」:挂载时按位置错峰淡入 + 轻微放大(仅入场,不随拖动重放)
+  useEffect(() => {
+    if (!entrance || !rootRef.current) return
+    const delay = Math.min(0.5, Math.max(0, positionAbsoluteY * 0.0006 + positionAbsoluteX * 0.0003))
+    gsap.fromTo(
+      rootRef.current,
+      { autoAlpha: 0, scale: 0.94, y: 6 },
+      { autoAlpha: 1, scale: 1, y: 0, duration: 0.32, ease: "back.out(1.5)", delay, clearProps: "opacity,visibility,transform" },
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅挂载入场一次
+  }, [])
   const def = getNodeType(data.nodeType)
   if (!def) return null
   // 只渲染当前 config 下存在的端口(如 Agent 按 JSON 开关二选一)
@@ -186,7 +206,8 @@ export const CatalogNode = memo(function CatalogNode({
 
   return (
     <div
-      className={`w-56 rounded-xl border bg-card shadow-sm transition-all ${
+      ref={rootRef}
+      className={`w-56 rounded-xl border bg-card shadow-sm transition-[border-color,box-shadow] ${
         runVisual
           ? runVisual.ring
           : selected

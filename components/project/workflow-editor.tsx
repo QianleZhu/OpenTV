@@ -40,6 +40,7 @@ import {
   CatalogNode,
   PendingConnectionContext,
   RunStateContext,
+  EntranceContext,
   PORT_COLOR,
   type EditorNode,
 } from "./workflow-node"
@@ -580,6 +581,7 @@ function Editor({
 
   return (
     <div ref={containerRef} className="absolute inset-0">
+      <EntranceContext.Provider value={embedded}>
       <PendingConnectionContext.Provider value={pendingType}>
         <RunStateContext.Provider value={steps}>
           <ReactFlow
@@ -698,6 +700,7 @@ function Editor({
           </ReactFlow>
         </RunStateContext.Provider>
       </PendingConnectionContext.Provider>
+      </EntranceContext.Provider>
 
       <NodePickerDialog
         open={pickerOpen}
