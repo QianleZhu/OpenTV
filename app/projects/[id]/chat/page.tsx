@@ -169,6 +169,11 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
     }
   }, [id])
 
+  // 载入/切换会话后跳到底部:双 rAF 等消息渲染+布局完成再滚(否则 scrollHeight 还是旧的)
+  const jumpToBottomSoon = useCallback(() => {
+    requestAnimationFrame(() => requestAnimationFrame(() => scrollToBottom()))
+  }, [scrollToBottom])
+
   const { data: session } = useSession()
   const { messages, sendMessage, status, setMessages, stop, regenerate } = useChat({
     transport: new DefaultChatTransport({ api: `/api/projects/${id}/chat` }),
@@ -197,7 +202,10 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
       .then((p: { sessionId: string; messages: UIMessage[] }) => {
         if (!alive) return
         setActiveSessionId(p.sessionId)
-        if (p.messages.length > 0) setMessages(p.messages)
+        if (p.messages.length > 0) {
+          setMessages(p.messages)
+          jumpToBottomSoon() // 进入页面即定位到最新一次对话的底部
+        }
       })
       .catch(() => {})
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 异步拉取,setState 在 promise 回调里,SSR 安全
@@ -287,6 +295,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
       if (!r.ok) return
       const p = (await r.json()) as { messages?: UIMessage[] }
       setMessages(p.messages ?? [])
+      jumpToBottomSoon() // 切换会话后同样定位到底部
     } catch {
       /* 切换失败:保持空,用户可重试 */
     }
