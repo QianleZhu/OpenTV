@@ -165,6 +165,35 @@
   .text-pretty {
     text-wrap: pretty;
   }
+  /* 克制滚动条:静止时隐形(只见分屏分割条,不与之并成两条竖线),
+     悬停/滚动时淡出一枚细圆角灰条。webkit 用透明 border 内缩成悬浮胶囊。 */
+  .thin-scrollbar {
+    scrollbar-width: thin; /* Firefox */
+    scrollbar-color: transparent transparent;
+  }
+  .thin-scrollbar:hover,
+  .thin-scrollbar:focus-within {
+    scrollbar-color: color-mix(in oklab, var(--foreground) 22%, transparent) transparent;
+  }
+  .thin-scrollbar::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  .thin-scrollbar::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .thin-scrollbar::-webkit-scrollbar-thumb {
+    background-color: transparent;
+    border: 3px solid transparent; /* 内缩,让拇指看起来更细、悬浮 */
+    border-radius: 9999px;
+    background-clip: content-box;
+  }
+  .thin-scrollbar:hover::-webkit-scrollbar-thumb {
+    background-color: color-mix(in oklab, var(--foreground) 20%, transparent);
+  }
+  .thin-scrollbar::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in oklab, var(--foreground) 36%, transparent);
+  }
   /* Infinite canvas dotted background */
   .dot-grid {
     background-color: var(--background);

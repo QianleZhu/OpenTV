@@ -452,8 +452,8 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
           canvasOpen && activeWorkflowId ? "lg:w-[var(--chat-w)] lg:min-w-[360px]" : "lg:w-full",
         )}
       >
-      {/* header:标题 + 会话切换 + 新对话 */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-6">
+      {/* header:标题 + 会话切换 + 新对话。固定高度 h-14 与右侧画布头对齐(分屏时底边线一条直线) */}
+        <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border px-4 sm:px-6">
           <div className="min-w-0">
             <h1 className="truncate font-heading text-lg font-semibold tracking-tight text-ink">规划 Agent</h1>
             <p className={cn("truncate text-xs text-muted-foreground", compact ? "hidden" : "hidden sm:block")}>
@@ -504,7 +504,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
         </div>
 
         {/* messages(唯一滚动区;min-h-0 让 flex 子项能收缩并内部滚动) */}
-        <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+        <div ref={scrollerRef} className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
           <div ref={contentRef} className="mx-auto max-w-2xl space-y-6">
             {loading ? (
               <ChatSkeleton />
@@ -738,7 +738,8 @@ function AgentCanvasPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+      {/* 固定高度 h-14 与左侧聊天头对齐(分屏时两侧底边线连成一条) */}
+      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
         <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-ink">
           <Workflow className="h-4 w-4 shrink-0 text-vermilion" />
           <span className="truncate">{name}</span>
