@@ -33,6 +33,8 @@ const BASE = `你是 Inspira 的规划 Agent——一个面向创作者的短视
 export function assembleSystemPrompt(input: {
   skill: AgentSkill | null
   projectSummary: string
+  /// 创作者在 Agent 配置里写的自定义指令 / 人设(高优先级)
+  instructions?: string
 }): string {
   const sections = [BASE.replace("{{CATALOG}}", catalogSummary())]
   if (input.skill) {
@@ -41,6 +43,10 @@ export function assembleSystemPrompt(input: {
       .map((p) => `- ${p.id}「${p.name}」:${p.description}`)
       .join("\n")
     sections.push(`## 当前 Skill 的工作流预设\n${presets}`)
+  }
+  const instructions = input.instructions?.trim()
+  if (instructions) {
+    sections.push(`## 创作者自定指令(高优先级,须遵循)\n${instructions}`)
   }
   sections.push(`## 项目现状\n${input.projectSummary}`)
   return sections.join("\n\n")

@@ -46,6 +46,8 @@ export type AgentToolDeps = {
     topic?: string
     itemIndex?: number
   }) => Promise<TriggerRunResult>
+  /// 启用的工具名;缺省(undefined)= 全部启用。由 Agent 配置(可用工具开关)决定
+  enabledTools?: readonly string[]
 }
 
 const fail = (error: string, extra: Record<string, unknown> = {}) => ({ ok: false as const, error, ...extra })
@@ -65,9 +67,9 @@ function mediaUrlsOf(output: unknown): string[] {
 }
 
 export function buildAgentTools(deps: AgentToolDeps): ToolSet {
-  const { projectId, userId, skill, db } = deps
+  const { projectId, userId, skill, db, enabledTools } = deps
 
-  return {
+  const all: ToolSet = {
     plan_todos: tool({
       description:
         "列出/更新你的任务清单(计划先行,逐项推进)。每次全量传当前清单;同一时刻至多一项 in_progress。",
@@ -270,4 +272,9 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
       },
     }),
   }
+
+  // 未指定则全开;指定则只保留启用的工具(Agent 配置的「可用工具开关」)
+  if (!enabledTools) return all
+  const on = new Set(enabledTools)
+  return Object.fromEntries(Object.entries(all).filter(([name]) => on.has(name)))
 }

@@ -351,6 +351,7 @@ model Project {
   workflowRuns        WorkflowRun[]
   assets              Asset[]
   chatSessions        ChatSession[]
+  agentConfig         AgentConfig?
 
   @@unique([organizationId, slug])
   @@index([organizationId, deletedAt])
@@ -411,6 +412,40 @@ model ChatMessage {
 
   @@index([sessionId, createdAt])
   @@map("chat_message")
+}
+
+/// 规划 Agent 的每项目配置(模型/思考/温度/最大轮次/自定义指令/可用工具)
+model AgentConfig {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属项目 ID(每项目一份)
+  projectId String @unique
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  /// 规范模型 ID(lib/ai/model-registry);null = 用注册表默认
+  model String?
+
+  /// 深度思考默认开关(仅对支持思考的模型有意义)
+  thinking Boolean @default(true)
+
+  /// 采样温度(0 稳定 ~ 2 发散)
+  temperature Float @default(1)
+
+  /// 一轮对话最多工具调用轮次
+  maxTurns Int @default(16)
+
+  /// 自定义指令 / 人设,拼进 system 提示词
+  instructions String @default("")
+
+  /// 启用的工具名数组(string[]);缺省视为全部启用
+  tools Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("agent_config")
 }
 
 /// 项目成员关系。

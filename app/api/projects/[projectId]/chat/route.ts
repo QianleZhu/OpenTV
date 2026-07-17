@@ -26,6 +26,7 @@ import {
   listMessages,
 } from "@/lib/chat/store"
 import { buildAgentTools } from "@/lib/agent/tools"
+import { getAgentConfig } from "@/lib/agent/config-store"
 import { assembleSystemPrompt } from "@/lib/agent/system-prompt"
 import { buildProjectSummary } from "@/lib/agent/project-summary"
 import { pickSkill } from "@/lib/agent/intent"
@@ -102,10 +103,13 @@ export async function POST(
     await autoTitleSession(chat.id, chat.title, userText, prisma)
   }
 
-  // system 装配:Skill(按最后一条用户消息选)+ 项目现状
+  // Agent 配置(每项目):自定义指令 / 温度 / 最大轮次 / 可用工具
+  const config = await getAgentConfig(projectId)
+
+  // system 装配:Skill(按最后一条用户消息选)+ 创作者自定指令 + 项目现状
   const skill = await pickSkill(lastUser ? textOf(lastUser) : "")
   const projectSummary = await buildProjectSummary(projectId, prisma)
-  const system = assembleSystemPrompt({ skill, projectSummary })
+  const system = assembleSystemPrompt({ skill, projectSummary, instructions: config.instructions })
 
   // 模型选择:前端传规范 ID(gpt-5.1/claude-opus-4-8/gemini-3.1-pro…);getAgentModel 内部
   // 按模型族分派到对应原生 SDK。思考开关仅对 reasoning=optional 的模型下发 thinking;
@@ -117,6 +121,9 @@ export async function POST(
         : "enabled"
       : undefined
 
+  // 温度仅在「非思考」时下发:思考型(尤其 Claude extended thinking)要求 temperature=1,下发自定义会 400
+  const useTemperature = config.temperature !== 1 && thinking !== "enabled"
+
   const result = streamText({
     model: getAgentModel(body?.model, { thinking }),
     system,
@@ -127,9 +134,11 @@ export async function POST(
       skill,
       db: prisma,
       triggerRun: triggerWorkflowRun,
+      enabledTools: config.tools,
     }),
-    // 写内容 + 实例化两张图 + 沟通,一轮内十几步足够;防失控
-    stopWhen: stepCountIs(16),
+    // 一轮内最多调几次工具(可在 Agent 配置里改);防失控
+    stopWhen: stepCountIs(config.maxTurns),
+    ...(useTemperature ? { temperature: config.temperature } : {}),
   })
 
   // 新式流式收口(替代已废弃的 result.toUIMessageStreamResponse):

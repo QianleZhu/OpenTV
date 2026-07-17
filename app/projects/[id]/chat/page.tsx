@@ -27,6 +27,7 @@ import {
   Loader2,
   MessagesSquare,
   Play,
+  SlidersHorizontal,
   Plus,
   RotateCcw,
   Sparkles,
@@ -36,6 +37,15 @@ import {
   X,
 } from "lucide-react"
 import { chatModelReasoning, modelOptions } from "@/lib/ai/model-registry"
+import {
+  AGENT_TOOL_CATALOG,
+  DEFAULT_AGENT_CONFIG,
+  INSTRUCTIONS_MAXLEN,
+  MAX_TURNS_RANGE,
+  TEMPERATURE_RANGE,
+  type AgentConfigData,
+  type AgentToolName,
+} from "@/lib/agent/config"
 import { useSession } from "@/lib/auth-client"
 import { UserAvatar } from "@/components/auth/user-avatar"
 
@@ -166,20 +176,58 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
     [contentRef, setMessages, scrollToBottom],
   )
 
-  // 挂载后恢复上次选的模型;放在 effect 里(而非惰性初始化)以保证 SSR 水合一致。
+  // 深度思考开关:仅对支持思考的模型有意义,默认开(能力判断在 ModelMenu 内)
+  const [thinking, setThinking] = useState(true)
+  // Agent 配置(每项目):温度/最大轮次/自定义指令/可用工具,以及模型/思考的持久化来源
+  const [agentConfig, setAgentConfig] = useState<AgentConfigData>(DEFAULT_AGENT_CONFIG)
+  const [configOpen, setConfigOpen] = useState(false)
+
+  // 保存配置补丁到 DB(乐观更新 + 服务端规整回填)
+  const saveConfig = useCallback(
+    async (patch: Partial<AgentConfigData>) => {
+      setAgentConfig((c) => ({ ...c, ...patch }))
+      try {
+        const r = await fetch(`/api/projects/${id}/agent-config`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        })
+        if (r.ok) {
+          const p = (await r.json()) as { config: AgentConfigData }
+          setAgentConfig(p.config)
+        }
+      } catch {
+        /* 保存失败:本地乐观值仍可用 */
+      }
+    },
+    [id],
+  )
+
+  // 挂载载入 Agent 配置:初始化模型/思考(取代 localStorage,改为 DB 持久化),并填充配置弹窗字段。
   useEffect(() => {
-    const saved = localStorage.getItem(`chat-model:${id}`)
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 一次性恢复持久化选择,SSR 安全所需
-    if (saved && CHAT_MODELS.some((m) => m.value === saved)) setModel(saved)
+    let alive = true
+    fetch(`/api/projects/${id}/agent-config`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error())))
+      .then((p: { config: AgentConfigData }) => {
+        if (!alive) return
+        setAgentConfig(p.config)
+        if (p.config.model) setModel(p.config.model)
+        setThinking(p.config.thinking)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
   }, [id])
 
   const pickModel = (value: string) => {
     setModel(value)
-    localStorage.setItem(`chat-model:${id}`, value)
+    void saveConfig({ model: value })
   }
-
-  // 深度思考开关:仅对支持思考的模型有意义,默认开(能力判断在 ModelMenu 内)
-  const [thinking, setThinking] = useState(true)
+  const pickThinking = (value: boolean) => {
+    setThinking(value)
+    void saveConfig({ thinking: value })
+  }
 
   // 载入默认会话历史(含工具轨迹 parts)+ 会话列表,仅首挂载一次
   useEffect(() => {
@@ -308,6 +356,14 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <button
+              onClick={() => setConfigOpen(true)}
+              title="Agent 配置"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:border-foreground/20 hover:text-ink"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              <span className="hidden sm:inline">配置</span>
+            </button>
             <SessionMenu
               sessions={sessions}
               activeId={activeSessionId}
@@ -445,7 +501,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
                     value={model}
                     onChange={pickModel}
                     thinking={thinking}
-                    onThinkingChange={setThinking}
+                    onThinkingChange={pickThinking}
                     disabled={busy}
                   />
                   {busy ? (
@@ -472,12 +528,160 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
             </div>
           </div>
         </div>
+
+      {configOpen && (
+        <AgentConfigModal
+          config={agentConfig}
+          onClose={() => setConfigOpen(false)}
+          onSave={(patch) => {
+            void saveConfig(patch)
+            setConfigOpen(false)
+          }}
+        />
+      )}
     </div>
   )
 }
 
 /* ---------------- 模型选择(Claude 式):输入框内无边框文字触发,向上弹出;
    深度思考开关收进菜单底部(仅支持思考的模型显示),简洁 + 悬浮说明 ---------------- */
+
+/// Agent 配置弹窗:自定义指令 / 温度 / 可用工具 / 最大轮次(+ 知识库占位)。本地草稿,保存回传补丁。
+function AgentConfigModal({
+  config,
+  onClose,
+  onSave,
+}: {
+  config: AgentConfigData
+  onClose: () => void
+  onSave: (patch: Partial<AgentConfigData>) => void
+}) {
+  const [instructions, setInstructions] = useState(config.instructions)
+  const [temperature, setTemperature] = useState(config.temperature)
+  const [maxTurns, setMaxTurns] = useState(config.maxTurns)
+  const [tools, setTools] = useState<AgentToolName[]>(config.tools)
+
+  const toggleTool = (name: AgentToolName) =>
+    setTools((prev) => (prev.includes(name) ? prev.filter((t) => t !== name) : [...prev, name]))
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-ink/30" onClick={onClose} aria-hidden />
+      <div className="relative z-10 flex max-h-[85vh] w-full max-w-md flex-col rounded-xl border border-border bg-card shadow-lg">
+        <div className="flex shrink-0 items-center justify-between border-b border-border px-5 py-3">
+          <h2 className="font-heading text-base font-semibold tracking-tight text-ink">Agent 配置</h2>
+          <button
+            onClick={onClose}
+            aria-label="关闭"
+            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          <div>
+            <label className="mb-1 block text-sm font-medium text-ink">自定义指令 / 人设</label>
+            <p className="mb-1.5 text-xs text-muted-foreground">拼进系统提示词,给本项目 Agent 定风格 / 口吻 / 硬约束。</p>
+            <textarea
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value.slice(0, INSTRUCTIONS_MAXLEN))}
+              rows={4}
+              placeholder="例如:始终用热血中二的网文语气;每集结尾必须留一个悬念钩子。"
+              className="w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-sm text-ink outline-none transition-colors focus:border-foreground/40"
+            />
+            <p className="mt-1 text-right text-[11px] text-muted-foreground">
+              {instructions.length}/{INSTRUCTIONS_MAXLEN}
+            </p>
+          </div>
+
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <label className="text-sm font-medium text-ink">温度</label>
+              <span className="font-mono text-xs text-muted-foreground">{temperature.toFixed(1)}</span>
+            </div>
+            <p className="mb-1.5 text-xs text-muted-foreground">越低越稳定、越高越发散(思考模式下固定为 1)。</p>
+            <input
+              type="range"
+              min={TEMPERATURE_RANGE.min}
+              max={TEMPERATURE_RANGE.max}
+              step={TEMPERATURE_RANGE.step}
+              value={temperature}
+              onChange={(e) => setTemperature(Number(e.target.value))}
+              className="w-full accent-vermilion"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-sm font-medium text-ink">可用工具</label>
+            <p className="mb-2 text-xs text-muted-foreground">勾选 Agent 能调用的工具。</p>
+            <div className="space-y-1">
+              {AGENT_TOOL_CATALOG.map((t) => (
+                <label
+                  key={t.name}
+                  className="flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-accent/60"
+                >
+                  <input
+                    type="checkbox"
+                    checked={tools.includes(t.name)}
+                    onChange={() => toggleTool(t.name)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-vermilion"
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-sm text-ink">{t.label}</span>
+                    <span className="block text-xs text-muted-foreground">{t.desc}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-sm font-medium text-ink">最大工具轮次</label>
+            <p className="mb-1.5 text-xs text-muted-foreground">
+              一轮对话最多调用几次工具({MAX_TURNS_RANGE.min}–{MAX_TURNS_RANGE.max})。
+            </p>
+            <input
+              type="number"
+              min={MAX_TURNS_RANGE.min}
+              max={MAX_TURNS_RANGE.max}
+              value={maxTurns}
+              onChange={(e) => {
+                const n = Number(e.target.value)
+                if (Number.isFinite(n)) setMaxTurns(n)
+              }}
+              className="w-24 rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-ink outline-none transition-colors focus:border-foreground/40"
+            />
+          </div>
+
+          <div className="rounded-lg border border-dashed border-border px-3 py-2.5">
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <BookText className="h-4 w-4" />
+              知识库
+              <span className="ml-auto rounded-full bg-muted px-2 py-0.5 text-[11px]">即将上线</span>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">挂载资料让 Agent 参考——知识库模块就绪后接入。</p>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-5 py-3">
+          <button
+            onClick={onClose}
+            className="rounded-full border border-border px-3.5 py-1.5 text-sm text-muted-foreground transition-colors hover:border-foreground/20 hover:text-ink"
+          >
+            取消
+          </button>
+          <button
+            onClick={() => onSave({ instructions, temperature, maxTurns, tools })}
+            className="rounded-full bg-ink px-3.5 py-1.5 text-sm text-paper transition-opacity hover:opacity-90"
+          >
+            保存
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 /// 首屏骨架:历史/会话到达前占位,避免空白对话页(用 bg-muted + animate-pulse)
 function ChatSkeleton() {
