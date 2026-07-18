@@ -749,7 +749,10 @@ function AgentCanvasPanel({
     fetch(`/api/projects/${projectId}/workflow?w=${encodeURIComponent(workflowId)}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error())))
       .then((p: CanvasPanelData) => {
-        if (alive) setData(p)
+        if (!alive) return
+        // workflowId 为 null = 该工作流已删/不存在 → 显示占位,不挂空画布
+        if (p.workflowId) setData(p)
+        else setFailed(true)
       })
       .catch(() => {
         if (alive) setFailed(true)

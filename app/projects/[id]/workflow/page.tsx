@@ -4,6 +4,7 @@ import { resolveWorkflowSelection } from "@/lib/workflow/project-workflows"
 import { workflowGraphSchema, type WorkflowGraph } from "@/lib/workflow/graph"
 import { buildDefaultGraph } from "@/lib/workflow/default-workflow"
 import { WorkflowEditor } from "@/components/project/workflow-editor"
+import { WorkflowSwitcher } from "@/components/project/workflow-switcher"
 
 export default async function WorkflowPage({
   params,
@@ -12,15 +13,30 @@ export default async function WorkflowPage({
   params: Promise<{ id: string }>
   searchParams: Promise<{ w?: string }>
 }) {
-  // 访问权已由项目 layout 校验;这里按 ?w 选中工作流(缺省选第一个,无则播种默认)
-  const session = await requireSession()
+  // 访问权已由项目 layout 校验;这里按 ?w 选中工作流(缺省选第一个)
+  await requireSession()
   const { id } = await params
   const { w } = await searchParams
 
   const { workflows, selected } = await resolveWorkflowSelection(
-    { projectId: id, createdById: session.user.id, requestedId: w },
+    { projectId: id, requestedId: w },
     prisma,
   )
+
+  // 没有工作流:显示空状态 + 新建入口,不再自动补种「默认工作流」
+  if (!selected) {
+    return (
+      <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+        <div>
+          <p className="text-sm font-medium text-ink">这个项目还没有工作流</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            从蓝图新建一张,或建个空白工作流开始。
+          </p>
+        </div>
+        <WorkflowSwitcher projectId={id} workflowId="" workflows={workflows} disabled={false} />
+      </div>
+    )
+  }
 
   // 库里的 graph 是 Json 字段,解析兜底:结构不合法时回退种子图
   const parsed = workflowGraphSchema.safeParse(selected.graph)

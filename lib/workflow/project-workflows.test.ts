@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest"
-import { DEFAULT_WORKFLOW_NAME } from "./default-workflow"
 import {
   createWorkflow,
   deleteWorkflow,
@@ -80,17 +79,12 @@ function makeDb(seed: Array<Partial<Row>> = []) {
 }
 
 describe("resolveWorkflowSelection", () => {
-  it("seeds a default workflow when the project has none", async () => {
+  it("空项目不再补种:workflows 空、selected 为 null", async () => {
     const { db, rows } = makeDb()
-    const { workflows, selected } = await resolveWorkflowSelection(
-      { projectId: "p1", createdById: "u1" },
-      db,
-    )
-    expect(rows).toHaveLength(1)
-    expect(workflows).toHaveLength(1)
-    expect(workflows[0].name).toBe(DEFAULT_WORKFLOW_NAME)
-    expect(selected.id).toBe(workflows[0].id)
-    expect(selected.graph).toBeDefined()
+    const { workflows, selected } = await resolveWorkflowSelection({ projectId: "p1" }, db)
+    expect(rows).toHaveLength(0) // 不再自动 create「默认工作流」
+    expect(workflows).toHaveLength(0)
+    expect(selected).toBeNull()
   })
 
   it("selects the requested workflow when it belongs to the project", async () => {
@@ -98,11 +92,8 @@ describe("resolveWorkflowSelection", () => {
       { id: "a", name: "A", createdAt: 1 },
       { id: "b", name: "B", createdAt: 2 },
     ])
-    const { selected } = await resolveWorkflowSelection(
-      { projectId: "p1", createdById: "u1", requestedId: "b" },
-      db,
-    )
-    expect(selected.id).toBe("b")
+    const { selected } = await resolveWorkflowSelection({ projectId: "p1", requestedId: "b" }, db)
+    expect(selected?.id).toBe("b")
   })
 
   it("falls back to the first workflow when the requested id is foreign/invalid", async () => {
@@ -110,11 +101,8 @@ describe("resolveWorkflowSelection", () => {
       { id: "a", name: "A", createdAt: 1 },
       { id: "b", name: "B", createdAt: 2 },
     ])
-    const { selected } = await resolveWorkflowSelection(
-      { projectId: "p1", createdById: "u1", requestedId: "nope" },
-      db,
-    )
-    expect(selected.id).toBe("a")
+    const { selected } = await resolveWorkflowSelection({ projectId: "p1", requestedId: "nope" }, db)
+    expect(selected?.id).toBe("a")
   })
 })
 

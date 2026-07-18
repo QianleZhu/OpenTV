@@ -49,6 +49,7 @@ export function WorkflowSwitcher({
 
   // 持久化选中的工作流:记住当前的;从导航进 /workflow(URL 无 ?w)时,跳回上次选的那个
   useEffect(() => {
+    if (!workflowId) return // 空状态(项目无工作流):不做记忆/跳转,避免跳回已删的
     const key = `inspira:lastWorkflow:${projectId}`
     try {
       const urlW = new URLSearchParams(window.location.search).get("w")
@@ -227,7 +228,7 @@ export function WorkflowSwitcher({
         title="切换工作流"
         className="inline-flex max-w-56 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-2 text-sm text-ink shadow-sm transition-colors hover:border-foreground/25 disabled:opacity-40"
       >
-        <span className="truncate">{current?.name ?? "工作流"}</span>
+        <span className="truncate">{current?.name ?? "新建工作流"}</span>
         <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
       </button>
 
@@ -267,17 +268,19 @@ export function WorkflowSwitcher({
                 </div>
 
                 <div className="mt-1 border-t border-border pt-1">
-                  <button
-                    onClick={() => {
-                      setMode("rename")
-                      setName(current?.name ?? "")
-                      setError(null)
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-foreground/80 transition-colors hover:bg-accent/60"
-                  >
-                    <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
-                    重命名当前
-                  </button>
+                  {current && (
+                    <button
+                      onClick={() => {
+                        setMode("rename")
+                        setName(current?.name ?? "")
+                        setError(null)
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-foreground/80 transition-colors hover:bg-accent/60"
+                    >
+                      <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
+                      重命名当前
+                    </button>
+                  )}
                   <button
                     onClick={() => {
                       setMode("create")

@@ -1,7 +1,7 @@
 // 项目内的多工作流管理:一个 project 可以有多个 workflow,页面按 URL 的 ?w 选中其一。
 // 这里是数据访问层(生产传 prisma,测试注入内存假库),路由与页面只调这些函数。
 
-import { buildDefaultGraph, DEFAULT_WORKFLOW_NAME } from "./default-workflow"
+import { buildDefaultGraph } from "./default-workflow"
 import type { WorkflowGraph } from "./graph"
 
 /// 切换器需要的最小工作流信息
@@ -32,33 +32,15 @@ export async function listWorkflows(
   })
 }
 
-/// 保证项目至少有一个工作流:为空则用种子图创建默认工作流,返回全部清单
-async function ensureWorkflows(
-  input: { projectId: string; createdById: string },
-  db: WorkflowStoreDatabase,
-): Promise<WorkflowSummary[]> {
-  const existing = await listWorkflows(input.projectId, db)
-  if (existing.length > 0) return existing
-
-  const created = await db.workflowDefinition.create({
-    data: {
-      projectId: input.projectId,
-      name: DEFAULT_WORKFLOW_NAME,
-      status: "draft",
-      graph: buildDefaultGraph(),
-      createdById: input.createdById,
-    },
-    select: { id: true, name: true, graph: true },
-  })
-  return [{ id: created.id, name: created.name }]
-}
-
 /// 页面加载用:确定清单 + 选中项(requestedId 合法则用它,否则用第一个)+ 选中项的图。
+/// 项目没有工作流时「不再补种默认」——返回 selected: null,由页面显示空状态(新建入口)。
 export async function resolveWorkflowSelection(
-  input: { projectId: string; createdById: string; requestedId?: string },
+  input: { projectId: string; requestedId?: string },
   db: WorkflowStoreDatabase,
-): Promise<{ workflows: WorkflowSummary[]; selected: SelectedWorkflow }> {
-  const workflows = await ensureWorkflows(input, db)
+): Promise<{ workflows: WorkflowSummary[]; selected: SelectedWorkflow | null }> {
+  const workflows = await listWorkflows(input.projectId, db)
+  if (workflows.length === 0) return { workflows: [], selected: null }
+
   const selectedId =
     input.requestedId && workflows.some((w) => w.id === input.requestedId)
       ? input.requestedId
@@ -68,7 +50,6 @@ export async function resolveWorkflowSelection(
     where: { id: selectedId, projectId: input.projectId, deletedAt: null },
     select: { id: true, name: true, graph: true },
   })) as SelectedWorkflow | null
-  if (!selected) throw new Error("工作流选择解析失败")
 
   return { workflows, selected }
 }

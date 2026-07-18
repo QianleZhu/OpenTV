@@ -23,11 +23,18 @@ export async function GET(
   const { workflows, selected } = await resolveWorkflowSelection(
     {
       projectId,
-      createdById: session.user.id,
       requestedId: request.nextUrl.searchParams.get("w") ?? undefined,
     },
     prisma,
   )
+
+  // 没有工作流(或指定的已删):返回空形状,消费端据 workflowId=null 显示占位
+  if (!selected) {
+    return NextResponse.json(
+      { workflowId: null, workflows, graph: null, initialRun: null },
+      { headers: { "Cache-Control": "private, no-store" } },
+    )
+  }
 
   // 库里 graph 是 Json,解析兜底:不合法回退种子图(与页面一致)
   const parsed = workflowGraphSchema.safeParse(selected.graph)
