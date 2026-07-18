@@ -9,6 +9,7 @@ import { getTemplate } from "@/lib/content/templates"
 import { contentCreateBody } from "@/lib/content/validation"
 import { createContentObject, updateContentObject, type ContentStoreDatabase } from "@/lib/content/store"
 import { validateGraph, workflowGraphSchema } from "@/lib/workflow/graph"
+import { autoLayout } from "@/lib/workflow/auto-layout"
 import type { TriggerRunResult } from "@/lib/workflow/trigger-run"
 import type { AgentSkill } from "./skills"
 
@@ -189,7 +190,7 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
 
     build_workflow: tool({
       description:
-        "兜底的搭图方式(预设覆盖不了时用):按节点目录自由组装工作流图。图必须通过校验;失败会返回错误清单,修正后重试。",
+        "兜底的搭图方式(预设覆盖不了时用):按节点目录自由组装工作流图。只需给出节点(id/type/config)与连线,坐标可省略——系统会自动排版成列,别自己算位置。图必须通过校验;失败会返回错误清单,修正后重试。",
       inputSchema: z.object({
         name: z.string().min(1).max(100),
         graph: z.unknown(),
@@ -204,11 +205,13 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
           }
           const validation = validateGraph(structural.data)
           if (!validation.ok) return fail("图校验未通过,修正后重试", { errors: validation.errors })
+          // 坐标由我们统一排版(拓扑分层成列),忽略 Agent 给的位置——否则节点会堆在一起
+          const graphLaidOut = autoLayout(structural.data)
           const created = await db.workflowDefinition.create({
-            data: { projectId, createdById: userId, name, status: "draft", graph: structural.data },
+            data: { projectId, createdById: userId, name, status: "draft", graph: graphLaidOut },
             select: { id: true, name: true },
           })
-          return { ok: true, workflowId: created.id, name: created.name, nodeCount: structural.data.nodes.length }
+          return { ok: true, workflowId: created.id, name: created.name, nodeCount: graphLaidOut.nodes.length }
         } catch (error) {
           return fail(error instanceof Error ? error.message : String(error))
         }
