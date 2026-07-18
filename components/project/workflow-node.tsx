@@ -173,6 +173,43 @@ function AssetNodePreview({
   )
 }
 
+/// 预览节点的画布内媒体:读本步 run 输出的媒体 url,按「原始比例」渲染
+/// (w 填满节点、h 自适应,不裁剪 object-cover、不限高)。运行前无输出 → 占位提示。
+function previewMediaUrl(output: unknown, key: "image" | "video"): string | null {
+  if (!output || typeof output !== "object") return null
+  const media = (output as Record<string, unknown>)[key]
+  const url = media && typeof media === "object" ? (media as { url?: unknown }).url : undefined
+  if (typeof url !== "string") return null
+  return /^https?:\/\//.test(url) || url.startsWith("/") ? url : null
+}
+
+function PreviewNodeMedia({ nodeType, output }: { nodeType: string; output: unknown }) {
+  const isVideo = nodeType === "preview_video"
+  const url = previewMediaUrl(output, isVideo ? "video" : "image")
+  if (!url) {
+    return (
+      <p className="mx-3 mb-2 rounded-md border border-dashed border-border px-2 py-3 text-center text-[10px] text-muted-foreground">
+        运行后在此预览{isVideo ? "视频" : "图片"}
+      </p>
+    )
+  }
+  return isVideo ? (
+    <video
+      src={url}
+      controls
+      preload="metadata"
+      className="nodrag mx-3 mb-2 block h-auto w-[calc(100%-1.5rem)] rounded-md border border-border"
+    />
+  ) : (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={url}
+      alt="预览"
+      className="mx-3 mb-2 block h-auto w-[calc(100%-1.5rem)] rounded-md border border-border"
+    />
+  )
+}
+
 export const CatalogNode = memo(function CatalogNode({
   id,
   data,
@@ -290,6 +327,10 @@ export const CatalogNode = memo(function CatalogNode({
       {/* 素材节点:在节点上直接渲染绑定的素材(图/播放器),不用双击进弹窗才知道绑的是啥 */}
       {data.nodeType.startsWith("asset_") && (
         <AssetNodePreview nodeType={data.nodeType} config={data.config} />
+      )}
+      {/* 预览节点:运行后按原始比例渲染上游产物(读本步 run 输出) */}
+      {data.nodeType.startsWith("preview_") && (
+        <PreviewNodeMedia nodeType={data.nodeType} output={runState?.output} />
       )}
     </div>
   )

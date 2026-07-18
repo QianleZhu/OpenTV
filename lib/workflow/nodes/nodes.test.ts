@@ -64,6 +64,22 @@ describe("registry", () => {
   })
 })
 
+/* ---------------- 预览节点(透传,供画布按原比例渲染) ---------------- */
+
+describe("preview nodes", () => {
+  it("preview_image / preview_video 透传上游媒体到本步 output", async () => {
+    const img = await node("preview_image").execute(
+      ctx({ inputs: { image: { url: "https://x/a.png" } } }),
+    )
+    expect(img.image).toEqual({ url: "https://x/a.png" })
+
+    const vid = await node("preview_video").execute(
+      ctx({ inputs: { video: { url: "https://x/a.mp4" } } }),
+    )
+    expect(vid.video).toEqual({ url: "https://x/a.mp4" })
+  })
+})
+
 /* ---------------- 演示降级(ai: null) ---------------- */
 
 describe("demo fallback (no AI configured)", () => {

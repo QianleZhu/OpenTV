@@ -20,6 +20,7 @@ import {
   aggregateVideoNode,
 } from "./aggregate"
 import { resolveRefsNode } from "./resolve-refs"
+import { previewImageNode, previewVideoNode } from "./preview"
 import { interfaceNode } from "./interface"
 import { agentNode } from "./agent"
 
@@ -41,6 +42,9 @@ export const WORKFLOW_NODES: WorkflowNodeDefinition[] = [
   extractNode,
   filterNode,
   composeNode,
+  // 预览:在画布上直接看图 / 播视频(按原始比例)
+  previewImageNode,
+  previewVideoNode,
   // 媒体聚合:多个标量媒体 → 一个数组端口(喂给参考图生视频等多输入节点)
   aggregateImageNode,
   aggregateAudioNode,
