@@ -40,6 +40,35 @@ export const productCardSchema = z.object({
   position: z.enum(["top", "center", "bottom"]).default("bottom"),
 })
 
+/// 九宫格锚点(定位字幕到画面各处)。
+export const overlayPositionSchema = z.enum([
+  "top-left",
+  "top-center",
+  "top-right",
+  "mid-left",
+  "center",
+  "mid-right",
+  "bottom-left",
+  "bottom-center",
+  "bottom-right",
+])
+
+/// 高级字幕/标题叠加(黑金)。一二级文案 + 分割线 + 定位 + 模板样式。
+export const overlaySchema = z.object({
+  /// 模板:下三导 / 居中大字卡 / 角标数据卡 / 竖排侧标
+  template: z.enum(["lowerThird", "centerTitle", "statCard", "sideLabel"]),
+  /// 一级文案(主标题)
+  primary: z.string(),
+  /// 二级文案(副标题/英文/卖点标签)
+  secondary: z.string().optional(),
+  /// 定位锚点
+  position: overlayPositionSchema.default("bottom-left"),
+  /// 绝对时间轴:第几帧出现
+  fromFrame: z.number().int().nonnegative(),
+  /// 持续帧数
+  durationInFrames: z.number().int().positive(),
+})
+
 /// 背景音乐轨。
 export const musicSchema = z.object({
   src: z.string(),
@@ -70,6 +99,8 @@ export type PromoVideoProps = z.infer<typeof promoVideoSchema>
 export type Clip = z.infer<typeof clipSchema>
 export type Caption = z.infer<typeof captionSchema>
 export type ProductCard = z.infer<typeof productCardSchema>
+export type Overlay = z.infer<typeof overlaySchema>
+export type OverlayPosition = z.infer<typeof overlayPositionSchema>
 
 /// 整片总帧数 = 各片段帧数之和（当前为硬切；加交叉溶解后需减去重叠帧）。
 export function totalDurationInFrames(clips: Pick<Clip, "durationInFrames">[]): number {

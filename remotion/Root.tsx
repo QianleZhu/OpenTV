@@ -2,6 +2,7 @@
 // 所以渲染服务只需传 props，无需自己算总时长。
 import { Composition } from "remotion"
 import { PromoVideo } from "./PromoVideo"
+import { SubtitleShowcase } from "./SubtitleShowcase"
 import { totalDurationInFrames, type PromoVideoProps } from "./schema"
 
 // 仅用于 Remotion Studio 预览的示例入参（真实渲染由 lib/video/render.ts 传入）。
@@ -34,21 +35,32 @@ const defaultProps: PromoVideoProps = {
 
 export function RemotionRoot() {
   return (
-    <Composition
-      id="PromoVideo"
-      component={PromoVideo}
-      defaultProps={defaultProps}
-      // 静态兜底（类型要求）；实际值由 calculateMetadata 覆盖
-      durationInFrames={240}
-      fps={30}
-      width={1080}
-      height={1920}
-      calculateMetadata={({ props }) => ({
-        durationInFrames: Math.max(1, totalDurationInFrames(props.clips)),
-        width: props.width,
-        height: props.height,
-        fps: props.fps,
-      })}
-    />
+    <>
+      <Composition
+        id="PromoVideo"
+        component={PromoVideo}
+        defaultProps={defaultProps}
+        // 静态兜底（类型要求）；实际值由 calculateMetadata 覆盖
+        durationInFrames={240}
+        fps={30}
+        width={1080}
+        height={1920}
+        calculateMetadata={({ props }) => ({
+          durationInFrames: Math.max(1, totalDurationInFrames(props.clips)),
+          width: props.width,
+          height: props.height,
+          fps: props.fps,
+        })}
+      />
+      {/* 高级字幕(黑金)展示合成:16:9,纯代码渲染可离线预览字幕样式 */}
+      <Composition
+        id="SubtitleShowcase"
+        component={SubtitleShowcase}
+        durationInFrames={400}
+        fps={30}
+        width={1920}
+        height={1080}
+      />
+    </>
   )
 }
