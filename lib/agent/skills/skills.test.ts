@@ -109,16 +109,23 @@ describe("product-promo 技能包(规范集 + 逐镜头蓝图预设)", () => {
     expect(productPromoSkill.presets.map((p) => p.id)).toContain("promo_shots")
   })
 
-  it("promo_shots 蓝图:按 shotCount 生成的图过三道闸(校验/必填连线/模板变量),内容 id 注入每条支线", () => {
+  it("promo_shots 蓝图:英雄图一致性 + img2img + 预览,过三道闸、内容 id 注入每条支线", () => {
     const preset = productPromoSkill.presets.find((p) => p.id === "promo_shots")!
     const graph = preset.build("content-x", preset.paramsSchema.parse({ shotCount: 2 }))
     expect(validateGraph(graph)).toEqual({ ok: true })
-    expect(findDanglingRequiredInputs(graph)).toEqual([]) // prompt/text/首帧都连上
-    expect(findTemplateIssues(graph)).toEqual([]) // {{input.画面描述}} 等都能从镜头切片取到
-    // 每镜一条支线:2 镜 → 各 2 个生图 / 图生视频 / 合成
-    expect(graph.nodes.filter((n) => n.type === "generate_image").length).toBe(2)
+    expect(findDanglingRequiredInputs(graph)).toEqual([]) // prompt/text/首帧/预览输入都连上
+    expect(findTemplateIssues(graph)).toEqual([]) // {{input.画面描述/衔接/时长秒/口播字幕}} 都在镜头切片
+    // 英雄图 1 张 + 每镜 1 张 = shotCount+1 张生图;1 个聚合喂 img2img
+    expect(graph.nodes.filter((n) => n.type === "generate_image").length).toBe(3)
+    expect(graph.nodes.filter((n) => n.type === "aggregate_image").length).toBe(1)
     expect(graph.nodes.filter((n) => n.type === "generate_video_frames").length).toBe(2)
-    expect(graph.nodes.filter((n) => n.type === "compose").length).toBe(2)
+    // 每镜都 img2img off 英雄图(hero_agg.images → 各镜生图.images)
+    const img2img = graph.edges.filter((e) => e.source === "hero_agg" && e.targetPort === "images")
+    expect(img2img.length).toBe(2)
+    // 预览:英雄图 + 每镜图/视频
+    expect(graph.nodes.filter((n) => n.type === "preview_image").length).toBe(3)
+    expect(graph.nodes.filter((n) => n.type === "preview_video").length).toBe(2)
+    // content_input 绑定内容、逐镜选路径
     const inputs = graph.nodes.filter((n) => n.type === "content_input")
     expect(inputs.length).toBe(2)
     for (const n of inputs) expect(n.config?.contentObjectId).toBe("content-x")

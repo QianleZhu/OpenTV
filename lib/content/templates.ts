@@ -158,6 +158,7 @@ export const CONTENT_TEMPLATES: ContentTemplate[] = [
         str("画面描述"),
         num("时长秒", "本镜头时长"),
         str("口播字幕", "这个镜头的旁白 / 字幕文案"),
+        str("衔接", "上一镜结尾的画面/运镜,用于让本镜运动顺承衔接(首镜留空)"),
       ]),
       media("成片", "video", "全片成品,由生产写回"),
     ],

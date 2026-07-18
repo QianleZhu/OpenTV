@@ -142,25 +142,40 @@ const resources: SkillResource[] = [
   },
 ]
 
-/* ---------------- 蓝图预设 promo_shots:逐镜头出片 + 配音 ---------------- */
-// 每个镜头一条支线:content_input(镜头.k) → [生图提示词→产品生图] + [运动提示词→图生视频] +
-// [口播文本→配音] → compose 合成一条带旁白的短片。拓扑调通、模板变量都用 {{input.X}} 且字段
-// 存在于镜头切片,过校验/必填/模板三道闸。整片拼接(N 条→1 条)待补拼接节点,暂产出每镜一条。
+/* ---------------- 蓝图预设 promo_shots:英雄图一致性 · 逐镜头出片 ---------------- */
+// 关键手艺(把「Agent 搭不好」的三件事固化进拓扑):
+// ① 产品一致性:先生成一张「英雄主图」作基准,各镜头都 img2img off 它——同一副耳机,只换场景/角度。
+// ② 镜头连贯:镜头切片带「衔接」字段,运动提示词据此把本镜起始运镜接上一镜结尾。
+// ③ 生图/生视频提示词技巧:内嵌摄影师/运动指导的强系统提示词(布光、材质、运镜、匀速…)。
+// 每镜产出:真产品图(预览)+ 真图生视频(预览)+ 真配音。整片拼接(N→1)与音画合成待补节点。
+// 拓扑过校验/必填/模板三道闸。
 
 /// 镜头切片的输出结构(content_input.outputSchema):决定下游能注入哪些 {{input.X}}
 const SHOT_SCHEMA = [
   { key: "画面描述", type: "string", description: "本镜头画面" },
   { key: "时长秒", type: "number", description: "本镜头时长" },
   { key: "口播字幕", type: "string", description: "本镜头旁白 / 字幕文案" },
+  { key: "衔接", type: "string", description: "上一镜结尾,用于运镜顺承(首镜空)" },
 ]
 
-const IMG_SYSTEM = `你是产品广告的静物 / 场景摄影师。把镜头需求转写成一条英文生图提示词,直接可用。
-要求:产品是绝对主体、清晰锐利、材质质感到位;干净可控的背景(纯色 / 极简场景 / 真实使用语境);
-商业棚拍级三点布光、高光干净不过曝;9:16 竖屏;画面无文字、水印、多余 logo。只输出提示词本身,不要解释。`
+// 英雄主图:全片产品一致性的基准。静态提示词(不依赖内容),各镜头都以它为 img2img 参考。
+const HERO_SYSTEM = `你是顶级产品广告摄影师。产出一条英文生图提示词,生成这款「真无线降噪耳机 + 充电盒」的
+英雄主图,作为全片产品一致性的基准。要求:一副高端耳机 + 盒,金属 / 哑光质感,主体居中、清晰锐利、
+微距级细节;商业棚拍三点布光(柔光箱主光塑形、冷白轮廓光把产品从背景剥离、补光留暗部细节),高光干净
+不过曝;纯色 / 渐变深色极简背景、无杂物;冷调科技感、低饱和蓝灰;9:16 竖构图;画面无文字 / 水印 / logo。
+只输出提示词本身,不要解释。`
 
-const VID_SYSTEM = `你是产品广告的运动指导。为「首帧图生视频」写一条英文运动提示词,只描述画面如何运动
-(镜头运动 + 主体微动 + 节奏),不要复述画面内容。产品镜头宜缓慢旋转 / 推近 / 轨道滑移,克制优雅;
-真人镜头宜自然微动 + 轻微跟随。冷静科技调、不慌张。只输出提示词本身,不要解释。`
+// 逐镜生图:必须与英雄图产品一致,只换场景/角度。
+const IMG_SYSTEM = `你是产品广告摄影师。把这一镜的画面需求转写成一条英文生图提示词。
+铁律:画面里的耳机必须与参考图(英雄主图)完全一致——同样的造型、配色、材质、logo,只改变
+场景 / 角度 / 景别,绝不重新设计产品。要求:产品清晰锐利、质感到位;背景按画面需求(纯色棚拍或真实
+使用场景);商业级布光、高光干净;冷调科技感、与英雄图统一;9:16 竖屏;无文字水印。只输出提示词本身,不要解释。`
+
+// 逐镜运动:首帧图生视频,只写运动 + 与上一镜衔接。
+const VID_SYSTEM = `你是产品广告运动指导。为「首帧图生视频」写一条英文运动提示词,只描述画面如何运动
+(运镜 + 主体微动 + 节奏),不要复述画面内容。产品特写宜缓慢旋转 / 推近 / 轨道滑移,克制优雅、匀速;
+使用场景宜自然微动 + 轻微手持跟随。若给了「上一镜结尾」,把本镜起始运镜顺承上去(方向 / 节奏衔接),
+让整片流畅不跳。冷静科技调、不慌张。只输出提示词本身,不要解释。`
 
 const TTS_SYSTEM = `从输入的口播字幕整理出用于配音的纯文本:去掉空字幕,合并成一段流畅口播,句间留自然停顿。
 只输出配音文本,不要解释。`
@@ -185,36 +200,50 @@ const promoParams = z.object({
 
 function buildPromoGraph(contentId: string, raw: unknown): WorkflowGraph {
   const params = promoParams.parse(raw)
-  const nodes: GraphNode[] = []
-  const edges: GraphEdge[] = []
+  const gen = { model: "seedream-4.5", size: "9:16", quality: "2K", timeout: 300 }
+
+  // 英雄主图分支:hero_p(静态提示) → hero_img → hero_agg(收成 image[] 供 img2img) + hero_pv(预览)
+  const nodes: GraphNode[] = [
+    { id: "hero_p", type: "agent", position: { x: 0, y: 0 }, config: promoAgent(HERO_SYSTEM, "请产出这款耳机的英雄主图提示词。") },
+    { id: "hero_img", type: "generate_image", position: { x: 360, y: 0 }, config: gen },
+    { id: "hero_agg", type: "aggregate_image", position: { x: 720, y: 0 }, config: {} },
+    { id: "hero_pv", type: "preview_image", position: { x: 1080, y: 0 }, config: {} },
+  ]
+  const edges: GraphEdge[] = [
+    { id: "hero_e1", source: "hero_p", sourcePort: "text", target: "hero_img", targetPort: "prompt" },
+    { id: "hero_e2", source: "hero_img", sourcePort: "image", target: "hero_agg", targetPort: "image1" },
+    { id: "hero_e3", source: "hero_img", sourcePort: "image", target: "hero_pv", targetPort: "image" },
+  ]
 
   for (let k = 0; k < params.shotCount; k++) {
     const p = `s${k + 1}`
-    const y = k * 640
+    const y = 400 + k * 760
     nodes.push(
       { id: `${p}_src`, type: "content_input", position: { x: 0, y }, config: { contentObjectId: contentId, selectorPath: `镜头.${k}`, iterate: false, outputSchema: SHOT_SCHEMA } },
-      { id: `${p}_imgp`, type: "agent", position: { x: 340, y }, config: promoAgent(IMG_SYSTEM, "画面:{{input.画面描述}}\n口播:{{input.口播字幕}}\n请产出这一镜的生图提示词。") },
-      { id: `${p}_image`, type: "generate_image", position: { x: 680, y }, config: { model: "seedream-4.5", size: "9:16", quality: "2K", timeout: 300 } },
-      { id: `${p}_vidp`, type: "agent", position: { x: 340, y: y + 170 }, config: promoAgent(VID_SYSTEM, "画面:{{input.画面描述}}\n时长:{{input.时长秒}} 秒\n请产出这一镜的运动提示词。") },
-      { id: `${p}_dur`, type: "extract", position: { x: 340, y: y + 320 }, config: { path: "时长秒" } },
-      { id: `${p}_video`, type: "generate_video_frames", position: { x: 1020, y }, config: { model: "seedance-i2v", resolution: "1080p", aspectRatio: "9:16", generateAudio: false, duration: 5, timeout: 600 } },
-      { id: `${p}_ttsp`, type: "agent", position: { x: 340, y: y + 460 }, config: promoAgent(TTS_SYSTEM, "口播字幕:{{input.口播字幕}}\n请产出这一镜的配音文本。") },
-      { id: `${p}_tts`, type: "tts", position: { x: 680, y: y + 460 }, config: { voice: params.voiceId, speed: 1, timeout: 180 } },
-      { id: `${p}_compose`, type: "compose", position: { x: 1360, y }, config: {} },
+      { id: `${p}_imgp`, type: "agent", position: { x: 360, y }, config: promoAgent(IMG_SYSTEM, "画面:{{input.画面描述}}\n请产出这一镜的生图提示词(耳机保持与英雄图一致)。") },
+      { id: `${p}_image`, type: "generate_image", position: { x: 720, y }, config: gen },
+      { id: `${p}_pvi`, type: "preview_image", position: { x: 1080, y }, config: {} },
+      { id: `${p}_vidp`, type: "agent", position: { x: 360, y: y + 200 }, config: promoAgent(VID_SYSTEM, "画面:{{input.画面描述}}\n上一镜结尾(衔接):{{input.衔接}}\n本镜时长:{{input.时长秒}} 秒\n请产出这一镜的运动提示词。") },
+      { id: `${p}_dur`, type: "extract", position: { x: 360, y: y + 360 }, config: { path: "时长秒" } },
+      { id: `${p}_video`, type: "generate_video_frames", position: { x: 1080, y: y + 200 }, config: { model: "seedance-i2v", resolution: "1080p", aspectRatio: "9:16", generateAudio: false, duration: 5, timeout: 600 } },
+      { id: `${p}_pvv`, type: "preview_video", position: { x: 1440, y: y + 200 }, config: {} },
+      { id: `${p}_ttsp`, type: "agent", position: { x: 360, y: y + 520 }, config: promoAgent(TTS_SYSTEM, "口播字幕:{{input.口播字幕}}\n请产出这一镜的配音文本。") },
+      { id: `${p}_tts`, type: "tts", position: { x: 720, y: y + 520 }, config: { voice: params.voiceId, speed: 1, timeout: 180 } },
     )
     edges.push(
       { id: `${p}_e1`, source: `${p}_src`, sourcePort: "output", target: `${p}_imgp`, targetPort: "input" },
       { id: `${p}_e2`, source: `${p}_imgp`, sourcePort: "text", target: `${p}_image`, targetPort: "prompt" },
-      { id: `${p}_e3`, source: `${p}_src`, sourcePort: "output", target: `${p}_vidp`, targetPort: "input" },
-      { id: `${p}_e4`, source: `${p}_src`, sourcePort: "output", target: `${p}_dur`, targetPort: "data" },
-      { id: `${p}_e5`, source: `${p}_image`, sourcePort: "image", target: `${p}_video`, targetPort: "image" },
-      { id: `${p}_e6`, source: `${p}_vidp`, sourcePort: "text", target: `${p}_video`, targetPort: "prompt" },
-      { id: `${p}_e7`, source: `${p}_dur`, sourcePort: "text", target: `${p}_video`, targetPort: "duration" },
-      { id: `${p}_e8`, source: `${p}_src`, sourcePort: "output", target: `${p}_ttsp`, targetPort: "input" },
-      { id: `${p}_e9`, source: `${p}_ttsp`, sourcePort: "text", target: `${p}_tts`, targetPort: "text" },
-      { id: `${p}_e10`, source: `${p}_video`, sourcePort: "video", target: `${p}_compose`, targetPort: "video" },
-      { id: `${p}_e11`, source: `${p}_video`, sourcePort: "cover", target: `${p}_compose`, targetPort: "image" },
-      { id: `${p}_e12`, source: `${p}_tts`, sourcePort: "audio", target: `${p}_compose`, targetPort: "audio" },
+      // 图生图:各镜头都以英雄主图为参考,保证同一副耳机
+      { id: `${p}_e3`, source: "hero_agg", sourcePort: "images", target: `${p}_image`, targetPort: "images" },
+      { id: `${p}_e4`, source: `${p}_image`, sourcePort: "image", target: `${p}_pvi`, targetPort: "image" },
+      { id: `${p}_e5`, source: `${p}_src`, sourcePort: "output", target: `${p}_vidp`, targetPort: "input" },
+      { id: `${p}_e6`, source: `${p}_src`, sourcePort: "output", target: `${p}_dur`, targetPort: "data" },
+      { id: `${p}_e7`, source: `${p}_image`, sourcePort: "image", target: `${p}_video`, targetPort: "image" },
+      { id: `${p}_e8`, source: `${p}_vidp`, sourcePort: "text", target: `${p}_video`, targetPort: "prompt" },
+      { id: `${p}_e9`, source: `${p}_dur`, sourcePort: "text", target: `${p}_video`, targetPort: "duration" },
+      { id: `${p}_e10`, source: `${p}_video`, sourcePort: "video", target: `${p}_pvv`, targetPort: "video" },
+      { id: `${p}_e11`, source: `${p}_src`, sourcePort: "output", target: `${p}_ttsp`, targetPort: "input" },
+      { id: `${p}_e12`, source: `${p}_ttsp`, sourcePort: "text", target: `${p}_tts`, targetPort: "text" },
     )
   }
 
@@ -224,9 +253,9 @@ function buildPromoGraph(contentId: string, raw: unknown): WorkflowGraph {
 const presets: WorkflowPreset[] = [
   {
     id: "promo_shots",
-    name: "逐镜头产品宣传片(每镜出片 + 配音)",
+    name: "逐镜头产品宣传片(英雄图一致性 + 预览)",
     description:
-      "一键为内容的每个镜头生产一条带配音的短片:生图提示词→产品生图→运动提示词→图生视频→口播配音→合成。参数:shotCount=生产前几个镜头,voiceId=配音音色(默认 pangbai-male-1)。产出每镜一条 compose 成片;拼成整片暂需手动(待补拼接节点)。",
+      "先生成一张产品英雄主图,各镜头都 img2img off 它(同一副产品、只换场景)→ 每镜图生视频 + 配音,并挂图片/视频预览可直接在画布看。镜头带「衔接」字段做运镜连贯。参数:shotCount=生产前几个镜头(封顶8),voiceId=配音音色。整片拼接与音画合成待补节点。",
     paramsSchema: promoParams,
     build: buildPromoGraph,
     /// 页面「选蓝图+选内容」一键建:镜头数取内容里镜头[] 的条数(封顶 8),音色用默认
