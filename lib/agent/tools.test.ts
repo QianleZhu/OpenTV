@@ -61,7 +61,7 @@ const call = async (tools: Record<string, unknown>, name: string, input: unknown
 }
 
 describe("agent tools", () => {
-  it("exposes the seven v1 tools", () => {
+  it("exposes the v1 tools + 恒开的 read_skill_resource", () => {
     const tools = buildAgentTools(fakeDeps())
     expect(Object.keys(tools).sort()).toEqual([
       "build_workflow",
@@ -69,9 +69,39 @@ describe("agent tools", () => {
       "instantiate_workflow_preset",
       "plan_todos",
       "read_run_results",
+      "read_skill_resource",
       "run_workflow",
       "update_content",
     ])
+  })
+
+  it("read_skill_resource:命中技能包时恒开,按 id 取规范全文;未知 id 回可用清单", async () => {
+    const tools = buildAgentTools(fakeDeps())
+    const ok = (await call(tools, "read_skill_resource", { id: "lighting-spec" })) as {
+      ok: boolean
+      title: string
+      content: string
+    }
+    expect(ok.ok).toBe(true)
+    expect(ok.title).toBe("光影规范")
+    expect(ok.content).toContain("冲击波")
+
+    const miss = (await call(tools, "read_skill_resource", { id: "nope" })) as {
+      ok: boolean
+      available: string[]
+    }
+    expect(miss.ok).toBe(false)
+    expect(miss.available).toContain("lighting-spec")
+  })
+
+  it("read_skill_resource:未命中技能包(skill=null)时不挂载", () => {
+    const tools = buildAgentTools(fakeDeps({ skill: null }))
+    expect(tools.read_skill_resource).toBeUndefined()
+  })
+
+  it("配置只留部分工具时 read_skill_resource 仍恒开(基础设施不受开关影响)", () => {
+    const tools = buildAgentTools(fakeDeps({ enabledTools: ["plan_todos"] }))
+    expect(Object.keys(tools).sort()).toEqual(["plan_todos", "read_skill_resource"])
   })
 
   it("create_content:模板不存在被拒;合法则按模板 schema 落库(kind=模板id)", async () => {

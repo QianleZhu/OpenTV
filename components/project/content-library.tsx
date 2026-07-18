@@ -10,11 +10,13 @@ import {
   ArrowLeft,
   BookText,
   Clapperboard,
+  Film,
   FilePlus,
   FileText,
   FileStack,
   type LucideIcon,
   Loader2,
+  Megaphone,
   Package,
   Pencil,
   Plus,
@@ -55,6 +57,8 @@ const TPL_ICON: Record<string, LucideIcon> = {
   users: Users,
   package: Package,
   clapperboard: Clapperboard,
+  film: Film,
+  megaphone: Megaphone,
   "file-plus": FilePlus,
 }
 

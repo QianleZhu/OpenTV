@@ -10,6 +10,7 @@ import {
   Package,
   Clapperboard,
   Film,
+  Megaphone,
   FilePlus,
   FileText,
   ArrowLeft,
@@ -23,6 +24,7 @@ const ICONS: Record<string, LucideIcon> = {
   package: Package,
   clapperboard: Clapperboard,
   film: Film,
+  megaphone: Megaphone,
   "file-plus": FilePlus,
 }
 

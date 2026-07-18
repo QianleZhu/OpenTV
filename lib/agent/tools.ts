@@ -276,8 +276,31 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
     }),
   }
 
-  // 未指定则全开;指定则只保留启用的工具(Agent 配置的「可用工具开关」)
-  if (!enabledTools) return all
-  const on = new Set(enabledTools)
-  return Object.fromEntries(Object.entries(all).filter(([name]) => on.has(name)))
+  // read_skill_resource 是渐进披露的基础设施:不进配置开关,命中技能包且有规范时恒开。
+  // system 里只放规范清单(id/标题/摘要),Agent 用它按需把某份规范全文拉进上下文。
+  const infra: ToolSet = {}
+  if (skill && skill.resources.length > 0) {
+    const resources = skill.resources
+    infra.read_skill_resource = tool({
+      description:
+        "调取当前技能包里某份规范的完整内容(渐进式披露)。做分镜/生图/光影/配音/一致性等有手艺标准的步骤前,先按 id 取对应规范,严格照它执行,别凭记忆臆造。id 见 system 的规范清单。",
+      inputSchema: z.object({ id: z.string().min(1) }),
+      execute: async ({ id }) => {
+        const res = resources.find((r) => r.id === id)
+        if (!res) return fail(`规范 "${id}" 不存在`, { available: resources.map((r) => r.id) })
+        try {
+          const content = await res.load()
+          return { ok: true, id: res.id, title: res.title, kind: res.kind, content }
+        } catch (error) {
+          return fail(error instanceof Error ? error.message : String(error))
+        }
+      },
+    })
+  }
+
+  // 未指定则全开;指定则只保留启用的工具(Agent 配置的「可用工具开关」);基础设施工具恒叠加
+  const toggleable = !enabledTools
+    ? all
+    : Object.fromEntries(Object.entries(all).filter(([name]) => new Set(enabledTools).has(name)))
+  return { ...toggleable, ...infra }
 }

@@ -9,7 +9,7 @@ import {
 
 /// 内存假库:行为对齐用到的最小 prisma 面
 function fakeDb() {
-  const sessions: { id: string; projectId: string; title: string; updatedAt: Date }[] = []
+  const sessions: { id: string; projectId: string; title: string; skillId: string | null; updatedAt: Date }[] = []
   const messages: { id: string; sessionId: string; role: string; content: string; parts: unknown; createdAt: Date }[] = []
   let seq = 0
   const db: ChatStoreDatabase = {
@@ -19,7 +19,7 @@ function fakeDb() {
         const hit = sessions
           .filter((s) => s.projectId === where.projectId)
           .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0]
-        return hit ? { id: hit.id, title: hit.title } : null
+        return hit ? { id: hit.id, title: hit.title, skillId: hit.skillId } : null
       },
       async findMany(args) {
         const where = (args as { where: { projectId: string } }).where
@@ -30,15 +30,16 @@ function fakeDb() {
       },
       async create(args) {
         const data = (args as { data: { projectId: string; createdById: string; title?: string } }).data
-        const row = { id: `s${++seq}`, projectId: data.projectId, title: data.title ?? "默认会话", updatedAt: new Date(Date.now() + seq) }
+        const row = { id: `s${++seq}`, projectId: data.projectId, title: data.title ?? "默认会话", skillId: null, updatedAt: new Date(Date.now() + seq) }
         sessions.push(row)
-        return { id: row.id, title: row.title }
+        return { id: row.id, title: row.title, skillId: row.skillId }
       },
       async update(args) {
-        const { where, data } = args as { where: { id: string }; data: { title?: string } }
+        const { where, data } = args as { where: { id: string }; data: { title?: string; skillId?: string } }
         const hit = sessions.find((s) => s.id === where.id)!
         if (data && typeof data.title === "string") hit.title = data.title
-        hit.updatedAt = new Date(Date.now() + ++seq) // 保证递增
+        if (data && typeof data.skillId === "string") hit.skillId = data.skillId
+        if (!data || data.skillId === undefined) hit.updatedAt = new Date(Date.now() + ++seq) // 顶新;锁定技能包不算活跃
         return { id: hit.id }
       },
     },

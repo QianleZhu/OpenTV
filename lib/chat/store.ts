@@ -1,7 +1,7 @@
 // 聊天数据访问:规划 Agent 的会话与消息。
 // v1 每项目一个默认会话(取最新,没有则建)。生产传 prisma,测试注入假库。
 
-export type ChatSessionSummary = { id: string; title: string }
+export type ChatSessionSummary = { id: string; title: string; skillId: string | null }
 export type ChatSessionListItem = { id: string; title: string; updatedAt: Date }
 
 /// 会话默认标题(与 schema default 一致);首条用户消息到达时据此自动命名
@@ -36,7 +36,7 @@ export function createSession(
 ): Promise<ChatSessionSummary> {
   return db.chatSession.create({
     data: { projectId, createdById },
-    select: { id: true, title: true },
+    select: { id: true, title: true, skillId: true },
   })
 }
 
@@ -60,8 +60,17 @@ export function findSession(
 ): Promise<ChatSessionSummary | null> {
   return db.chatSession.findFirst({
     where: { id: sessionId, projectId },
-    select: { id: true, title: true },
+    select: { id: true, title: true, skillId: true },
   })
+}
+
+/// 锁定本会话的领域技能包(首轮意图识别后写入);整段对话复用,后续不再重判
+export async function setSessionSkill(
+  sessionId: string,
+  skillId: string,
+  db: ChatStoreDatabase,
+): Promise<void> {
+  await db.chatSession.update({ where: { id: sessionId }, data: { skillId } })
 }
 
 /// 首条用户消息后自动命名会话:标题仍为默认时,用消息首行(截断)命名,便于会话列表辨识
@@ -86,12 +95,12 @@ export async function getOrCreateDefaultSession(
   const existing = await db.chatSession.findFirst({
     where: { projectId },
     orderBy: { updatedAt: "desc" },
-    select: { id: true, title: true },
+    select: { id: true, title: true, skillId: true },
   })
   if (existing) return existing
   return db.chatSession.create({
     data: { projectId, createdById },
-    select: { id: true, title: true },
+    select: { id: true, title: true, skillId: true },
   })
 }
 

@@ -373,6 +373,9 @@ model ChatSession {
   /// 会话标题(如"默认会话";多会话时可由首条消息自动命名)
   title String @default("默认会话")
 
+  /// 本对话锁定的领域技能包 id(首轮意图识别后写入,整段对话复用;null=尚未识别)
+  skillId String?
+
   /// 创建人用户 ID
   createdById String
 

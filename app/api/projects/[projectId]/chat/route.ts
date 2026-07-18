@@ -25,12 +25,14 @@ import {
   autoTitleSession,
   appendMessage,
   listMessages,
+  setSessionSkill,
 } from "@/lib/chat/store"
 import { buildAgentTools } from "@/lib/agent/tools"
 import { getAgentConfig } from "@/lib/agent/config-store"
 import { assembleSystemPrompt } from "@/lib/agent/system-prompt"
 import { buildProjectSummary } from "@/lib/agent/project-summary"
-import { pickSkill } from "@/lib/agent/intent"
+import { resolveSkill, conversationWindow } from "@/lib/agent/intent"
+import { intentClassify } from "@/lib/agent/intent-classifier"
 import { triggerWorkflowRun } from "@/lib/workflow/trigger-run"
 
 /// UIMessage 的纯文本投影(落库的 content 字段,检索/降级展示用)
@@ -107,8 +109,20 @@ export async function POST(
   // Agent 配置(每人每项目):自定义指令 / 温度 / 最大轮次 / 可用工具
   const config = await getAgentConfig(projectId, session.user.id)
 
-  // system 装配:Skill(按最后一条用户消息选)+ 创作者自定指令 + 项目现状
-  const skill = await pickSkill(lastUser ? textOf(lastUser) : "")
+  // 领域按对话锁定:已锁则直接复用;未锁则据「最近对话窗口」分类一次(跨轮意图靠它看清),
+  // 命中则落库锁定、整段对话复用后续不再重判。分类失败/未表达需求时不锁,保持通用对话。
+  const { skill, changed } = await resolveSkill({
+    lockedSkillId: chat.skillId,
+    conversation: conversationWindow(messages.map((m) => ({ role: m.role, text: textOf(m) }))),
+    classify: intentClassify,
+  })
+  if (changed && skill) {
+    await setSessionSkill(chat.id, skill.id, prisma).catch((error) =>
+      console.error("锁定会话技能包失败:", error),
+    )
+  }
+
+  // system 装配:技能包(概览 + 规范清单)+ 创作者自定指令 + 项目现状
   const projectSummary = await buildProjectSummary(projectId, prisma)
   const system = assembleSystemPrompt({ skill, projectSummary, instructions: config.instructions })
 
