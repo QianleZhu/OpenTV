@@ -86,6 +86,8 @@ export const promoVideoSchema = z.object({
   captions: z.array(captionSchema).default([]),
   /// 产品卡叠加
   productCards: z.array(productCardSchema).default([]),
+  /// 高级字幕/标题叠加(黑金,四模板)
+  overlays: z.array(overlaySchema).default([]),
   /// 背景音乐（可选）
   music: musicSchema.optional(),
   /// 每个片段开头的淡入过渡帧数（0 = 硬切）。真正的交叉溶解后续用 @remotion/transitions 补。

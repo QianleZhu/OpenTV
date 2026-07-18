@@ -251,6 +251,18 @@ export type NodeRuntimeContext = ExecutionContext & {
   emitActivity?: (activity: NodeActivity) => void
   /// 当前节点在图中的 id(引擎注入);按节点取各自的输入切片时用(如 content_input)
   nodeId?: string
+  /// 本次运行的项目 id / 运行 id(引擎从 meta 注入)。多数节点用不到;
+  /// 产出为本地渲染文件、需自行传 OSS 的节点(如剪辑合成)用来拼 project 作用域的 key。
+  projectId?: string
+  runId?: string
+  /// 视频合成渲染能力(引擎注入,内部走子进程 Remotion 渲染 → 传 OSS)。
+  /// 供 compose 节点使用。节点文件【不得】import 渲染实现,否则会把 node 内置/Remotion 依赖
+  /// 经 node-catalog 拖进客户端图(Turbopack 不支持 node: 内置 / esbuild 平台包)。
+  renderVideo?: (opts: {
+    projectId: string
+    input: unknown
+    codec?: "h264" | "h265"
+  }) => Promise<{ url: string; durationSec: number; storageKey: string; width: number; height: number }>
 }
 
 /// 节点定义 = 声明 + 执行,一个文件一个节点(ComfyUI 范式)

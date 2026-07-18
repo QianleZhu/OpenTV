@@ -64,7 +64,27 @@ export async function executeNode(
         emitRunEvent(meta.runId, { type: "activity", nodeId: meta.nodeId, activity })
     : undefined
 
-  let outputs = await node.execute({ ...context, ai, agentModel, emitActivity, nodeId: meta?.nodeId })
+  // 视频合成渲染能力(compose 节点用);惰性导入,只有真调用时才加载渲染实现
+  // (含 node 内置/子进程 Remotion),从而不进节点声明/客户端图。
+  const renderVideo = async (opts: {
+    projectId: string
+    input: unknown
+    codec?: "h264" | "h265"
+  }) => {
+    const { renderPromoVideo } = await import("@/lib/video/render")
+    return renderPromoVideo(opts)
+  }
+
+  let outputs = await node.execute({
+    ...context,
+    ai,
+    agentModel,
+    emitActivity,
+    nodeId: meta?.nodeId,
+    projectId: meta?.projectId,
+    runId: meta?.runId,
+    renderVideo,
+  })
 
   if (meta && isOssConfigured()) {
     // 只对媒体端口做转存;结构化/文本端口(可能含普通 url 字段)不碰

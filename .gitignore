@@ -51,3 +51,7 @@ next-env.d.ts
 
 # turbopack / next cache
 .turbo
+
+# 本地素材(版权音乐等):放 OSS,不进仓库
+/3 Strikes.m4a
+*.m4a

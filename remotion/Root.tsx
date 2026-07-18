@@ -29,6 +29,16 @@ const defaultProps: PromoVideoProps = {
       position: "bottom",
     },
   ],
+  overlays: [
+    {
+      template: "lowerThird",
+      primary: "冰爽一刻",
+      secondary: "CLASSIC COLA",
+      position: "bottom-left",
+      fromFrame: 12,
+      durationInFrames: 110,
+    },
+  ],
   transitionFrames: 12,
   accentColor: "#1447e6",
 }

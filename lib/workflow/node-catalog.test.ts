@@ -181,7 +181,7 @@ describe("buildInitialConfig", () => {
   })
 
   it("returns empty config for nodes without fields", () => {
-    expect(buildInitialConfig("compose")).toEqual({})
+    expect(buildInitialConfig("aggregate_image")).toEqual({})
     expect(buildInitialConfig("unknown-type")).toEqual({})
   })
 })
