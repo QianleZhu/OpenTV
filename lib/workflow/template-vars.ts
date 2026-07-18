@@ -93,10 +93,31 @@ export function validateTemplate(text: string, ctx: TemplateContext): TemplateIs
     } else if (!ctx.knownParams.includes(root)) {
       push({
         level: "warning",
-        message: `未知变量「${expr}」——可用 input.* 或 ${ctx.knownParams.join("、")}`,
+        message: `未知变量「${expr}」——用 {{input.字段}} 引用上游输出,或 ${ctx.knownParams.join("、")}`,
       })
     }
   }
 
   return issues
+}
+
+/// 扫全图的模板注入问题(Agent 搭图/改图时用):对每个节点的可注入配置字段(如 agent 的
+/// userPrompt),按其上游解析可用变量并校验 {{}}——漏写 input. 前缀、引用了上游没有的字段等,
+/// 都收成人话错误喂回 Agent。这是把 UI 已有的模板校验搬到搭图闸上,防止「变量取不到、提示词空跑」。
+export function findTemplateIssues(graph: WorkflowGraph): string[] {
+  const out: string[] = []
+  for (const node of graph.nodes) {
+    const fields = getNodeType(node.type)?.configFields
+    if (!fields) continue
+    const ctx = resolveTemplateContext(node.id, graph)
+    for (const field of fields) {
+      if (!field.templated) continue
+      const value = node.config?.[field.name]
+      if (typeof value !== "string" || !value.includes("{{")) continue
+      for (const issue of validateTemplate(value, ctx)) {
+        out.push(`节点 ${node.id} 的「${field.label}」:${issue.message}`)
+      }
+    }
+  }
+  return out
 }

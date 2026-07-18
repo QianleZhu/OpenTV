@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   descendantNodeIds,
+  findDanglingRequiredInputs,
   validateGraph,
   workflowGraphSchema,
   type WorkflowGraph,
@@ -298,5 +299,38 @@ describe("validateGraph", () => {
       }),
     )
     expect(result.ok).toBe(true)
+  })
+})
+
+describe("findDanglingRequiredInputs(必填输入未连线)", () => {
+  it("生成节点 prompt 悬空被标记;已连的 image 不标记", () => {
+    const dangling = findDanglingRequiredInputs(
+      graph({
+        nodes: [
+          { id: "img", type: "generate_image" },
+          { id: "vid", type: "generate_video_frames" },
+        ],
+        // vid.image ← img.image 连了,但 img.prompt / vid.prompt 都没连
+        edges: [{ id: "e1", source: "img", sourcePort: "image", target: "vid", targetPort: "image" }],
+      }),
+    )
+    expect(dangling.some((d) => d.includes("img") && d.includes("prompt"))).toBe(true)
+    expect(dangling.some((d) => d.includes("vid") && d.includes("prompt"))).toBe(true)
+    // vid.image 已连,不该出现
+    expect(dangling.some((d) => d.includes('"image"'))).toBe(false)
+  })
+
+  it("必填输入都连上 → 无悬空", () => {
+    expect(
+      findDanglingRequiredInputs(
+        graph({
+          nodes: [
+            { id: "s", type: "script" },
+            { id: "img", type: "generate_image" },
+          ],
+          edges: [{ id: "e1", source: "s", sourcePort: "text", target: "img", targetPort: "prompt" }],
+        }),
+      ),
+    ).toEqual([])
   })
 })

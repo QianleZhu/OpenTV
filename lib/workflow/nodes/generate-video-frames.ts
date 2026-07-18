@@ -11,10 +11,10 @@ export const generateVideoFramesNode: WorkflowNodeDefinition = {
   description:
     "把提示词与首帧(可选尾帧)交给图生视频模型生成片段,输出成片与首帧封面。图片按位置定义帧(1 张=首帧,2 张=首帧+尾帧);时长可在本节点设定,也可由上游(镜头时间线)经 duration 输入覆盖。",
   inputs: [
-    { name: "prompt", type: "text" },
+    { name: "prompt", type: "text", required: true },
     // 可选:上游(如导演 Agent 的镜头时间线)算出的总时长,连上就覆盖节点配置里的时长
     { name: "duration", type: "text" },
-    { name: "image", type: "image" },
+    { name: "image", type: "image", required: true },
     // 可选尾帧:连上则 image_urls = [首帧, 尾帧]
     { name: "image2", type: "image" },
   ],

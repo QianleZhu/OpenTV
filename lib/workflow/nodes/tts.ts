@@ -8,7 +8,7 @@ export const ttsNode: WorkflowNodeDefinition = {
   category: "functional",
   label: "配音",
   description: "把文案转成配音音频,可选音色与语速。音色来自音色注册表(角色音的锚)。",
-  inputs: [{ name: "text", type: "text" }],
+  inputs: [{ name: "text", type: "text", required: true }],
   outputs: [{ name: "audio", type: "audio" }],
   configFields: [
     {

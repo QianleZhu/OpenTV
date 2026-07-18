@@ -6,7 +6,7 @@
 
 import type { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/db"
-import { validateGraph, workflowGraphSchema } from "./graph"
+import { validateGraph, workflowGraphSchema, findDanglingRequiredInputs } from "./graph"
 import { getContentObject } from "@/lib/content/store"
 import { getProjectAsset } from "@/lib/assets/store"
 import { selectDataAtPath } from "@/lib/content/select"
@@ -62,6 +62,16 @@ export async function triggerWorkflowRun(input: {
       status: 422,
       error: "工作流连线校验未通过,请先修复画布",
       details: validation.errors,
+    }
+  }
+  // 必填输入未连线 → 拦在运行前(运行烧真实费用,不能让 prompt 空跑)
+  const dangling = findDanglingRequiredInputs(graph.data)
+  if (dangling.length > 0) {
+    return {
+      ok: false,
+      status: 422,
+      error: "有必填输入未连线,请先在画布补上连线再运行",
+      details: dangling,
     }
   }
 

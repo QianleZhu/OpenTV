@@ -109,6 +109,29 @@ function checkFanIn(edges: GraphEdge[]): string[] {
   return errors
 }
 
+/// 必填输入未连线检查(独立于 validateGraph)。validateGraph 只管「已有连线合法」,
+/// 不管「必要输入是否连上」——所以像图生视频的 prompt 悬空也能过校验、跑起来却是空的。
+/// 规则:节点某输入端口 required 且当前 config 下可见,却没有入边 → 悬空。
+/// 只在 Agent 搭建 / 触发运行时用(手动画布存草稿允许半成品,不走这里)。
+export function findDanglingRequiredInputs(graph: WorkflowGraph): string[] {
+  const connected = new Set(graph.edges.map((edge) => `${edge.target}:${edge.targetPort}`))
+  const errors: string[] = []
+  for (const node of graph.nodes) {
+    const def = getNodeType(node.type)
+    if (!def) continue
+    for (const port of def.inputs) {
+      if (!port.required) continue
+      if (!isPortVisible(port, node.config)) continue
+      if (connected.has(`${node.id}:${port.name}`)) continue
+      errors.push(
+        `节点 ${node.id}(${def.label}) 的必填输入 "${port.name}" 未连线——该输入没有配置兜底,` +
+          `值只能由上游连线提供,请接一个来源(如 agent/script 的文本输出)`,
+      )
+    }
+  }
+  return errors
+}
+
 /// 某节点的全部传递下游节点 id(不含自身):沿出边 BFS。
 /// 人工微调重跑用——当前节点输出变了,所有下游都得重跑。
 export function descendantNodeIds(graph: WorkflowGraph, nodeId: string): Set<string> {

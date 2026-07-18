@@ -37,10 +37,13 @@ describe("system prompt assembly", () => {
     expect(prompt).not.toContain("storyboard-spec") // 无技能包 → 无 L3 规范清单
   })
 
-  it("catalogSummary 一行一节点,带端口签名", () => {
+  it("catalogSummary:端口签名 + config 字段 + config 依赖标注", () => {
     const summary = catalogSummary()
     expect(summary).toContain("resolve_refs(引用解析)")
     expect(summary).toContain("images:image[]")
+    expect(summary).toContain("配置") // 现在带配置字段(修复:Agent 才知道填什么参数)
+    expect(summary).toContain("jsonOutput") // agent 的 config 字段可见
+    expect(summary).toContain("仅当config.jsonOutput") // 端口的 config 依赖标注(修复:才不会连错端口)
   })
 })
 

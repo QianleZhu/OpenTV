@@ -39,6 +39,19 @@ function fakeDeps(over: Partial<AgentToolDeps> = {}): AgentToolDeps & {
           workflows.push(row)
           return { id: row.id as string, name: (row as unknown as { name: string }).name }
         },
+        async findFirst(args: unknown) {
+          const where = (args as { where: { id: string; projectId?: string } }).where
+          const hit = workflows.find(
+            (w) => w.id === where.id && (where.projectId === undefined || w.projectId === where.projectId),
+          )
+          return hit ? { id: hit.id as string, name: hit.name as string, graph: hit.graph } : null
+        },
+        async update(args: unknown) {
+          const { where, data } = args as { where: { id: string }; data: object }
+          const hit = workflows.find((w) => w.id === where.id)
+          if (hit) Object.assign(hit, data)
+          return { id: where.id }
+        },
       },
       workflowRun: {
         async findUnique() {
@@ -68,10 +81,13 @@ describe("agent tools", () => {
       "create_content",
       "instantiate_workflow_preset",
       "plan_todos",
+      "read_content",
       "read_run_results",
       "read_skill_resource",
+      "read_workflow",
       "run_workflow",
       "update_content",
+      "update_workflow",
     ])
   })
 
@@ -161,6 +177,41 @@ describe("agent tools", () => {
     })) as { ok: boolean; workflowId: string }
     expect(good.ok).toBe(true)
     expect(deps.created.workflows.length).toBe(1)
+    // config 默认值按节点目录自动补齐(修复:Agent 漏填参数也能跑)
+    const stored = deps.created.workflows[0] as {
+      graph: { nodes: { id: string; config?: Record<string, unknown> }[] }
+    }
+    expect(stored.graph.nodes.find((n) => n.id === "i")?.config?.model).toBe("gpt-image-2")
+  })
+
+  it("build_workflow:必填输入未连线(生图无 prompt 源)→ 拒绝并提示,不落库", async () => {
+    const deps = fakeDeps()
+    const tools = buildAgentTools(deps)
+    const out = (await call(tools, "build_workflow", {
+      name: "缺prompt",
+      graph: { nodes: [{ id: "i", type: "generate_image" }], edges: [] },
+    })) as { ok: boolean; errors?: string[] }
+    expect(out.ok).toBe(false)
+    expect(out.errors?.some((e) => e.includes("prompt"))).toBe(true)
+    expect(deps.created.workflows.length).toBe(0)
+  })
+
+  it("build_workflow:提示词模板变量取不到(缺 input. 前缀)→ 拒绝,不落库", async () => {
+    const deps = fakeDeps()
+    const tools = buildAgentTools(deps)
+    const out = (await call(tools, "build_workflow", {
+      name: "坏模板",
+      graph: {
+        nodes: [
+          { id: "a", type: "agent", config: { userPrompt: "画面:{{画面描述}}" } },
+          { id: "i", type: "generate_image" },
+        ],
+        edges: [{ id: "e1", source: "a", sourcePort: "text", target: "i", targetPort: "prompt" }],
+      },
+    })) as { ok: boolean; errors?: string[] }
+    expect(out.ok).toBe(false)
+    expect(out.errors?.some((e) => e.includes("画面描述"))).toBe(true)
+    expect(deps.created.workflows.length).toBe(0)
   })
 
   it("run_workflow:走注入的 triggerRun(与手动运行同路径),失败原样转述", async () => {
@@ -195,5 +246,85 @@ describe("agent tools", () => {
     })) as { ok: boolean; todos: unknown[] }
     expect(out.ok).toBe(true)
     expect(out.todos.length).toBe(2)
+  })
+
+  it("read_content:读回内容对象 data;不存在则拒", async () => {
+    const deps = fakeDeps()
+    const tools = buildAgentTools(deps)
+    await call(tools, "create_content", {
+      templateId: "product_promo",
+      name: "耳机片",
+      data: { 产品名: "降噪耳机" },
+    })
+    const id = (deps.created.contents[0] as { id: string }).id
+    const out = (await call(tools, "read_content", { contentId: id })) as {
+      ok: boolean
+      data: Record<string, unknown>
+    }
+    expect(out.ok).toBe(true)
+    expect(out.data.产品名).toBe("降噪耳机")
+    expect(((await call(tools, "read_content", { contentId: "nope" })) as { ok: boolean }).ok).toBe(false)
+  })
+
+  it("read_workflow:读回节点/连线,标出悬空必填输入(prompt 已连则为空)", async () => {
+    const deps = fakeDeps()
+    const tools = buildAgentTools(deps)
+    const built = (await call(tools, "build_workflow", {
+      name: "读测",
+      graph: {
+        nodes: [{ id: "s", type: "script" }, { id: "i", type: "generate_image" }],
+        edges: [{ id: "e1", source: "s", sourcePort: "text", target: "i", targetPort: "prompt" }],
+      },
+    })) as { workflowId: string }
+    const out = (await call(tools, "read_workflow", { workflowId: built.workflowId })) as {
+      ok: boolean
+      nodes: { id: string; type: string }[]
+      edges: unknown[]
+      danglingRequiredInputs: string[]
+    }
+    expect(out.ok).toBe(true)
+    expect(out.nodes.map((n) => n.type).sort()).toEqual(["generate_image", "script"])
+    expect(out.edges.length).toBe(1)
+    expect(out.danglingRequiredInputs).toEqual([])
+    expect(((await call(tools, "read_workflow", { workflowId: "nope" })) as { ok: boolean }).ok).toBe(false)
+  })
+
+  it("update_workflow:原地改图(补默认+校验+必填);非法/越权则拒", async () => {
+    const deps = fakeDeps()
+    const tools = buildAgentTools(deps)
+    const built = (await call(tools, "build_workflow", {
+      name: "改测",
+      graph: {
+        nodes: [{ id: "s", type: "script" }, { id: "i", type: "generate_image" }],
+        edges: [{ id: "e1", source: "s", sourcePort: "text", target: "i", targetPort: "prompt" }],
+      },
+    })) as { workflowId: string }
+
+    const ok = (await call(tools, "update_workflow", {
+      workflowId: built.workflowId,
+      graph: {
+        nodes: [{ id: "s", type: "script" }, { id: "i", type: "generate_image", config: { size: "16:9" } }],
+        edges: [{ id: "e1", source: "s", sourcePort: "text", target: "i", targetPort: "prompt" }],
+      },
+    })) as { ok: boolean }
+    expect(ok.ok).toBe(true)
+    const stored = deps.created.workflows.find((w) => (w as { id: string }).id === built.workflowId) as {
+      graph: { nodes: { id: string; config?: { size?: string } }[] }
+    }
+    expect(stored.graph.nodes.find((n) => n.id === "i")?.config?.size).toBe("16:9")
+
+    // 必填悬空 → 拒(不落库改动)
+    const bad = (await call(tools, "update_workflow", {
+      workflowId: built.workflowId,
+      graph: { nodes: [{ id: "i", type: "generate_image" }], edges: [] },
+    })) as { ok: boolean }
+    expect(bad.ok).toBe(false)
+
+    // 越权(非本项目)→ 拒
+    const notOwned = (await call(tools, "update_workflow", {
+      workflowId: "nope",
+      graph: { nodes: [], edges: [] },
+    })) as { ok: boolean }
+    expect(notOwned.ok).toBe(false)
   })
 })

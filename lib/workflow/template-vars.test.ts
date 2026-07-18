@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { WorkflowGraph } from "./graph"
-import { resolveTemplateContext, validateTemplate } from "./template-vars"
+import { resolveTemplateContext, validateTemplate, findTemplateIssues } from "./template-vars"
 
 function graph(partial: Partial<WorkflowGraph>): WorkflowGraph {
   return { nodes: [], edges: [], ...partial }
@@ -113,5 +113,48 @@ describe("validateTemplate", () => {
   it("does not validate input paths when the schema is unknown", () => {
     const opaque = { ...ctx, inputFields: null }
     expect(validateTemplate("{{input.whatever}}", opaque)).toEqual([])
+  })
+})
+
+describe("findTemplateIssues(全图模板校验)", () => {
+  it("userPrompt 缺 input. 前缀 → 报未知变量(v3 的坑)", () => {
+    const issues = findTemplateIssues(
+      graph({ nodes: [{ id: "a", type: "agent", config: { userPrompt: "画面:{{画面描述}}" } }] }),
+    )
+    expect(issues.some((i) => i.includes("画面描述"))).toBe(true)
+  })
+
+  it("引用上游没有的字段 → 报字段不存在", () => {
+    const issues = findTemplateIssues(
+      graph({
+        nodes: [
+          {
+            id: "src",
+            type: "agent",
+            config: { jsonOutput: true, outputSchema: [{ key: "标题", type: "string", description: "" }] },
+          },
+          { id: "dst", type: "agent", config: { userPrompt: "{{input.画面描述}}" } },
+        ],
+        edges: [{ id: "e", source: "src", sourcePort: "output", target: "dst", targetPort: "input" }],
+      }),
+    )
+    expect(issues.some((i) => i.includes("画面描述"))).toBe(true)
+  })
+
+  it("正确用 {{input.字段}}(字段存在)+ {{topic}} → 无问题", () => {
+    const issues = findTemplateIssues(
+      graph({
+        nodes: [
+          {
+            id: "src",
+            type: "agent",
+            config: { jsonOutput: true, outputSchema: [{ key: "标题", type: "string", description: "" }] },
+          },
+          { id: "dst", type: "agent", config: { userPrompt: "标题 {{input.标题}} 主题 {{topic}}" } },
+        ],
+        edges: [{ id: "e", source: "src", sourcePort: "output", target: "dst", targetPort: "input" }],
+      }),
+    )
+    expect(issues).toEqual([])
   })
 })

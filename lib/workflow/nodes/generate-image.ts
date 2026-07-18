@@ -7,7 +7,7 @@ export const generateImageNode: WorkflowNodeDefinition = {
   category: "functional",
   label: "生图",
   description: "按文案或提示词生成画面,可选尺寸比例与质量档位。",
-  inputs: [{ name: "prompt", type: "text" }],
+  inputs: [{ name: "prompt", type: "text", required: true }],
   outputs: [{ name: "image", type: "image" }],
   configFields: [
     {

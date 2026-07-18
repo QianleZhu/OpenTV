@@ -11,7 +11,7 @@ export const generateVideoReferenceNode: WorkflowNodeDefinition = {
   description:
     "用参考图(指导主体/风格,可多张)加可选的参考视频/背景音乐生成片段,输出成片与封面。参考图经「图片聚合」节点收成数组后接入;时长可在本节点设定,也可由上游经 duration 输入覆盖。",
   inputs: [
-    { name: "prompt", type: "text" },
+    { name: "prompt", type: "text", required: true },
     // 可选:上游算出的总时长,连上就覆盖节点配置里的时长
     { name: "duration", type: "text" },
     // 参考图(多张):经「图片聚合」节点收成 image[] 后接入

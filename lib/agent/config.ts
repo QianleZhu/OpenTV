@@ -5,9 +5,12 @@
 export type AgentToolName =
   | "plan_todos"
   | "create_content"
+  | "read_content"
   | "update_content"
   | "instantiate_workflow_preset"
   | "build_workflow"
+  | "read_workflow"
+  | "update_workflow"
   | "run_workflow"
   | "read_run_results"
 
@@ -15,9 +18,12 @@ export type AgentToolName =
 export const AGENT_TOOL_CATALOG: { name: AgentToolName; label: string; desc: string }[] = [
   { name: "plan_todos", label: "任务清单", desc: "列计划、逐项推进" },
   { name: "create_content", label: "写入内容库", desc: "创建剧本 / 角色 / 分镜等" },
+  { name: "read_content", label: "读取内容", desc: "读回内容对象再改" },
   { name: "update_content", label: "更新内容", desc: "修改已有内容对象" },
   { name: "instantiate_workflow_preset", label: "实例化工作流预设", desc: "从 Skill 预设建图" },
   { name: "build_workflow", label: "自由搭建工作流", desc: "按节点目录组装图" },
+  { name: "read_workflow", label: "读取工作流", desc: "读回图的节点/连线/配置" },
+  { name: "update_workflow", label: "更新工作流", desc: "原地改图(边看边改)" },
   { name: "run_workflow", label: "触发运行", desc: "运行工作流(消耗真实费用)" },
   { name: "read_run_results", label: "读取运行结果", desc: "查看运行状态与产物" },
 ]

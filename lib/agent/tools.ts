@@ -7,8 +7,20 @@ import { tool, type ToolSet } from "ai"
 import { z } from "zod"
 import { getTemplate } from "@/lib/content/templates"
 import { contentCreateBody } from "@/lib/content/validation"
-import { createContentObject, updateContentObject, type ContentStoreDatabase } from "@/lib/content/store"
-import { validateGraph, workflowGraphSchema } from "@/lib/workflow/graph"
+import {
+  createContentObject,
+  updateContentObject,
+  getContentObject,
+  type ContentStoreDatabase,
+} from "@/lib/content/store"
+import {
+  validateGraph,
+  workflowGraphSchema,
+  findDanglingRequiredInputs,
+  type WorkflowGraph,
+} from "@/lib/workflow/graph"
+import { buildInitialConfig } from "@/lib/workflow/node-catalog"
+import { findTemplateIssues } from "@/lib/workflow/template-vars"
 import { autoLayout } from "@/lib/workflow/auto-layout"
 import type { TriggerRunResult } from "@/lib/workflow/trigger-run"
 import type { AgentSkill } from "./skills"
@@ -16,6 +28,8 @@ import type { AgentSkill } from "./skills"
 type AgentDatabase = ContentStoreDatabase & {
   workflowDefinition: {
     create(args: unknown): Promise<{ id: string; name: string }>
+    findFirst(args: unknown): Promise<{ id: string; name: string; graph: unknown } | null>
+    update(args: unknown): Promise<{ id: string }>
   }
   workflowRun: {
     /// 带 steps 关系查询;prisma 静态类型不含关系,返回在调用处收窄(与 assets store 同法)
@@ -65,6 +79,41 @@ function mediaUrlsOf(output: unknown): string[] {
     }
   }
   return urls
+}
+
+/// 把 Agent 给的原始图处理成可落库的图(build/update 共用):
+/// 结构过 zod → 按目录补 config 默认值 → 过语义校验 → 必填输入连线检查 → 拓扑排版。
+/// 任一步不过返回 {ok:false},错误喂回 Agent 自愈;全过返回排版后的图。
+function processAgentGraph(
+  raw: unknown,
+): { ok: true; graph: WorkflowGraph } | { ok: false; error: string; extra: Record<string, unknown> } {
+  const structural = workflowGraphSchema.safeParse(raw)
+  if (!structural.success) {
+    return { ok: false, error: "图结构不合法(nodes/edges 形状)", extra: { issues: structural.error.issues.slice(0, 5) } }
+  }
+  // 按节点目录补齐 config 默认值(Agent 提供的覆盖默认):既填漏填参数,也让「端口随 config 定型」正确解析
+  const filled: WorkflowGraph = {
+    nodes: structural.data.nodes.map((node) => ({
+      ...node,
+      config: { ...buildInitialConfig(node.type), ...(node.config ?? {}) },
+    })),
+    edges: structural.data.edges,
+  }
+  const validation = validateGraph(filled)
+  if (!validation.ok) return { ok: false, error: "图校验未通过,修正后重试", extra: { errors: validation.errors } }
+  const dangling = findDanglingRequiredInputs(filled)
+  if (dangling.length > 0) return { ok: false, error: "有必填输入未连线,补上连线后重试", extra: { errors: dangling } }
+  // 模板注入校验:userPrompt 里的 {{}} 变量必须能从上游解析(漏 input. 前缀 / 字段不存在都拦)
+  const templateIssues = findTemplateIssues(filled)
+  if (templateIssues.length > 0) {
+    return {
+      ok: false,
+      error: "提示词模板变量取不到值,修正后重试(用 {{input.字段名}} 引用上游输出的字段)",
+      extra: { errors: templateIssues },
+    }
+  }
+  // 坐标统一排版(拓扑分层成列),忽略 Agent 给的位置——否则节点会堆在一起
+  return { ok: true, graph: autoLayout(filled) }
 }
 
 export function buildAgentTools(deps: AgentToolDeps): ToolSet {
@@ -197,21 +246,13 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
       }),
       execute: async ({ name, graph }) => {
         try {
-          const structural = workflowGraphSchema.safeParse(graph)
-          if (!structural.success) {
-            return fail("图结构不合法(nodes/edges 形状)", {
-              issues: structural.error.issues.slice(0, 5),
-            })
-          }
-          const validation = validateGraph(structural.data)
-          if (!validation.ok) return fail("图校验未通过,修正后重试", { errors: validation.errors })
-          // 坐标由我们统一排版(拓扑分层成列),忽略 Agent 给的位置——否则节点会堆在一起
-          const graphLaidOut = autoLayout(structural.data)
+          const processed = processAgentGraph(graph)
+          if (!processed.ok) return fail(processed.error, processed.extra)
           const created = await db.workflowDefinition.create({
-            data: { projectId, createdById: userId, name, status: "draft", graph: graphLaidOut },
+            data: { projectId, createdById: userId, name, status: "draft", graph: processed.graph },
             select: { id: true, name: true },
           })
-          return { ok: true, workflowId: created.id, name: created.name, nodeCount: graphLaidOut.nodes.length }
+          return { ok: true, workflowId: created.id, name: created.name, nodeCount: processed.graph.nodes.length }
         } catch (error) {
           return fail(error instanceof Error ? error.message : String(error))
         }
@@ -269,6 +310,79 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
               media: mediaUrlsOf(step.output),
             })),
           }
+        } catch (error) {
+          return fail(error instanceof Error ? error.message : String(error))
+        }
+      },
+    }),
+
+    read_content: tool({
+      description:
+        "读回某个内容对象的完整 data(改内容前先读,别凭记忆;id 见项目现状 / create_content 返回)。",
+      inputSchema: z.object({ contentId: z.string().min(1) }),
+      execute: async ({ contentId }) => {
+        try {
+          const obj = await getContentObject(projectId, contentId, db)
+          if (!obj) return fail("内容对象不存在或不属于本项目")
+          return { ok: true, contentId: obj.id, name: obj.name, kind: obj.kind, data: obj.data }
+        } catch (error) {
+          return fail(error instanceof Error ? error.message : String(error))
+        }
+      },
+    }),
+
+    read_workflow: tool({
+      description:
+        "读回某张工作流图的节点/连线/配置(改图前先读);返回还会标出未连线的必填输入,便于精准修复。",
+      inputSchema: z.object({ workflowId: z.string().min(1) }),
+      execute: async ({ workflowId }) => {
+        try {
+          const wf = await db.workflowDefinition.findFirst({
+            where: { id: workflowId, projectId, deletedAt: null },
+            select: { id: true, name: true, graph: true },
+          })
+          if (!wf) return fail("工作流不存在或不属于本项目")
+          const parsed = workflowGraphSchema.safeParse(wf.graph)
+          if (!parsed.success) return fail("工作流图结构异常", { issues: parsed.error.issues.slice(0, 3) })
+          const g = parsed.data
+          return {
+            ok: true,
+            workflowId: wf.id,
+            name: wf.name,
+            nodes: g.nodes.map((n) => ({ id: n.id, type: n.type, config: n.config ?? {} })),
+            edges: g.edges.map((e) => ({
+              source: e.source,
+              sourcePort: e.sourcePort,
+              target: e.target,
+              targetPort: e.targetPort,
+            })),
+            danglingRequiredInputs: findDanglingRequiredInputs(g),
+          }
+        } catch (error) {
+          return fail(error instanceof Error ? error.message : String(error))
+        }
+      },
+    }),
+
+    update_workflow: tool({
+      description:
+        "原地更新某张工作流图(先 read_workflow 看清现状再改)。整图替换:自动补默认配置、过校验与必填输入检查,不合法返回错误清单、不落库。",
+      inputSchema: z.object({ workflowId: z.string().min(1), graph: z.unknown() }),
+      execute: async ({ workflowId, graph }) => {
+        try {
+          const owned = await db.workflowDefinition.findFirst({
+            where: { id: workflowId, projectId, deletedAt: null },
+            select: { id: true },
+          })
+          if (!owned) return fail("工作流不存在或不属于本项目")
+          const processed = processAgentGraph(graph)
+          if (!processed.ok) return fail(processed.error, processed.extra)
+          await db.workflowDefinition.update({
+            where: { id: workflowId },
+            data: { graph: processed.graph },
+            select: { id: true },
+          })
+          return { ok: true, workflowId, nodeCount: processed.graph.nodes.length }
         } catch (error) {
           return fail(error instanceof Error ? error.message : String(error))
         }

@@ -45,6 +45,10 @@ export function canConnect(outputType: PortType, inputType: PortType): boolean {
 export type PortSpec = {
   name: string
   type: PortType
+  /// 仅输入端口:该输入「必须连线」才能跑(节点无对应 config 兜底,值只能来自上游)。
+  /// 不进 validateGraph(手动画布存草稿允许半成品),由 findDanglingRequiredInputs 在
+  /// Agent 搭建 / 触发运行时检查——防止 prompt 等悬空导致空跑或烧钱空生成。
+  required?: boolean
   /// 端口类型可由该名称的 config 字段动态覆盖(如资产输入节点按 kind 决定输出类型)
   typeFromConfig?: string
   /// 条件显隐:仅当该 config 字段等于指定值时端口才存在

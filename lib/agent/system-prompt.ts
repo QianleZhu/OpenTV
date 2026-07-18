@@ -1,15 +1,39 @@
 // 规划 Agent 的 system 装配(v0.app 式三段):基础人格(平台契约) + 领域 Skill + 项目状态摘要。
 // 品味住在 Skill 里,平台规则住在这里,项目现状每轮注入——模型不猜、不编、不越闸。
 
-import { NODE_CATALOG } from "@/lib/workflow/node-catalog"
+import { NODE_CATALOG, type PortSpec, type ConfigField } from "@/lib/workflow/node-catalog"
 import { AGENT_SKILLS, type AgentSkill } from "./skills"
 
-/// 节点目录的紧凑投影(自由搭图用):一行一节点,只给端口签名
+/// 端口签名 + config 依赖标注:让 Agent 知道哪些端口是「随 config 才存在/定型」的
+function portSig(p: PortSpec): string {
+  let s = `${p.name}:${p.type}`
+  if (p.typeFromConfig) s += `〔类型随config.${p.typeFromConfig}〕`
+  if (p.schemaFromConfig) s += `〔结构随config.${p.schemaFromConfig}〕`
+  if (p.showWhen) s += `〔仅当config.${p.showWhen.field}=${p.showWhen.equals}〕`
+  return s
+}
+
+/// config 字段签名:名字 + 种类 + 必填/默认/可注入/可选值——Agent 据此填参数
+function fieldSig(f: ConfigField): string {
+  const bits: string[] = [f.kind]
+  if (f.required) bits.push("必填")
+  if (f.default !== undefined) bits.push(`默认${JSON.stringify(f.default)}`)
+  if (f.templated) bits.push("可{{注入}}")
+  const opts = f.options?.map((o) => o.value)
+  if (opts?.length) bits.push(`选:${opts.slice(0, 6).join("/")}${opts.length > 6 ? "…" : ""}`)
+  else if (f.optionsByValue && f.dependsOn) bits.push(`选随config.${f.dependsOn}`)
+  return `${f.name}(${bits.join(",")})`
+}
+
+/// 节点目录投影(自由搭图用):端口签名(含 config 依赖)+ 配置字段。
+/// 只给端口不给 config,Agent 就不知道填什么参数、也会连错「随 config 才生效」的端口——
+/// 这正是自由搭图第一次常校验失败的根因,故投影必须带上 config。
 export function catalogSummary(): string {
   return NODE_CATALOG.map((node) => {
-    const ins = node.inputs.map((p) => `${p.name}:${p.type}`).join(",") || "-"
-    const outs = node.outputs.map((p) => `${p.name}:${p.type}`).join(",") || "-"
-    return `${node.type}(${node.label}) 入[${ins}] 出[${outs}]`
+    const ins = node.inputs.map(portSig).join(" ") || "-"
+    const outs = node.outputs.map(portSig).join(" ") || "-"
+    const cfg = (node.configFields ?? []).map(fieldSig).join(" ") || "无"
+    return `● ${node.type}(${node.label}):${node.description}\n  入[${ins}] 出[${outs}]\n  配置 ${cfg}`
   }).join("\n")
 }
 
@@ -25,6 +49,8 @@ const BASE = `你是 Inspira 的规划 Agent——一个面向创作者的短视
      让用户改),别一次抛十个问题。
    - 信息够了:用合理默认「直接开工」(建内容、搭图),关键假设一句话说明,让用户事后微调。
      先搭一版再迭代。
+   - 改动已有内容 / 工作流前,先用 read_content / read_workflow 看清现状再改(read_workflow
+     还会告诉你哪些必填输入悬空),用 update_content / update_workflow 原地改——别盲目重建。
 2. 产物必须过校验:内容对象要符合模板 schema,工作流图要过图校验;工具返回错误时
    修正后重试,不要放弃也不要辩解。
 3. 搭图预设优先:领域 Skill 的预设是调通过的图,首选 instantiate_workflow_preset;
@@ -37,6 +63,24 @@ const BASE = `你是 Inspira 的规划 Agent——一个面向创作者的短视
 6. 回答用中文,简洁直接;对用户隐藏内部 id 之类技术细节,除非被问到。
 
 ## 自由搭图的节点目录(端口类型必须严格匹配才能连线)
+每个节点给出端口(名:类型)与配置字段。搭图硬规则:
+- 标〔仅当config.X=V〕的端口只在该配置下存在(如 agent 的 text 输出仅当 jsonOutput=false、
+  结构化 output 仅当 jsonOutput=true)——连这类端口前必须先在该节点 config 里设好对应字段。
+- 标〔类型随config.X〕/〔结构随config.X〕的端口,类型/结构由该配置字段决定(如 content_input
+  的 output 随 outputSchema)——不设好,下游类型对不上会校验失败。
+- 带默认值的配置项系统会自动补;必填但无默认的(prompt/文案、contentObjectId、outputSchema 等)
+  你必须在 config 里填全,否则节点跑起来是空的。
+- 生成节点(generate_image / generate_video_frames / generate_video_reference / tts)的
+  prompt/text 输入「必须连线」——它们没有 prompt 配置项,提示词只能由上游 agent/script 的文本
+  输出喂入,漏连会被拦下重搭。尤其:图生视频要一条「描述画面如何运动」的视频提示词,和静图的
+  生图提示词是两回事,通常各接一个 agent 节点分别产出,别只连图不连视频提示词。
+- content_input 绑定内容库:config 里设 contentObjectId(内容对象 id)+ selectorPath(取哪块:
+  空=整个对象;「镜头」=该数组;「章节.0.分镜组.1」=深路径)+ iterate(数组要逐个处理就 true、
+  整体一次就 false)+ outputSchema(所选切片的字段结构,决定下游能注入哪些 {{input.X}})。别只填 content。
+- 提示词注入 {{}}:agent 的 userPrompt 里用「{{input.字段名}}」引用上游输出的字段(必须带 input.
+  前缀),「{{topic}}」是运行主题。字段名必须真实存在于上游的 outputSchema,否则取不到、会被拦。
+- 逐元素处理数组(如一集多个镜头):让 content_input 选到该数组并 iterate:true——这样 input 每次
+  是数组里的一个元素,「{{input.画面描述}}」才取得到;否则 input 是整个对象,数组内层字段取不到。
 {{CATALOG}}`
 
 export function assembleSystemPrompt(input: {
