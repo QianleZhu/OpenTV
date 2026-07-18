@@ -6,8 +6,14 @@ export const generateImageNode: WorkflowNodeDefinition = {
   type: "generate_image",
   category: "functional",
   label: "生图",
-  description: "按文案或提示词生成画面,可选尺寸比例与质量档位。",
-  inputs: [{ name: "prompt", type: "text", required: true }],
+  description:
+    "按文案或提示词生成画面,可选尺寸比例与质量档位;连上参考图(images)则做图生图(以参考图为基底/风格)。",
+  inputs: [
+    { name: "prompt", type: "text", required: true },
+    // 图生图:参考图(可选,image[])——连上则以这些图为参考/编辑基底生成;
+    // 单张参考图经「图片聚合(aggregate_image)」收成数组接入。
+    { name: "images", type: "image[]" },
+  ],
   outputs: [{ name: "image", type: "image" }],
   configFields: [
     {
@@ -87,7 +93,21 @@ export const generateImageNode: WorkflowNodeDefinition = {
     const timeoutSec = Number(context.config.timeout)
     const timeoutMs = (Number.isFinite(timeoutSec) && timeoutSec > 0 ? timeoutSec : 180) * 1000
 
-    const taskId = await context.ai.createImageTask({ prompt, model, size, quality })
+    // 图生图:从 images 输入取参考图 url(可选);连上则以这些图为参考/编辑基底
+    const imagesInput = context.inputs.images
+    const imageUrls = Array.isArray(imagesInput)
+      ? imagesInput
+          .map((it) => (it && typeof it === "object" ? (it as { url?: unknown }).url : undefined))
+          .filter((u): u is string => typeof u === "string" && u.length > 0)
+      : []
+
+    const taskId = await context.ai.createImageTask({
+      prompt,
+      model,
+      size,
+      quality,
+      ...(imageUrls.length > 0 ? { imageUrls } : {}),
+    })
     const [url] = await context.ai.pollTask(taskId, { timeoutMs })
     return {
       image: { url, size, model },

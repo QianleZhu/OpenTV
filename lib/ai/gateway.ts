@@ -21,6 +21,8 @@ export type AiGateway = {
     model?: string
     size?: string
     quality?: string
+    /// 图生图:参考图 url(可选);连上则以这些图为参考/编辑基底生成
+    imageUrls?: string[]
   }): Promise<string>
 
   /// 提交 TTS 任务,返回 taskId

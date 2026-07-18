@@ -103,6 +103,7 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
       model?: string
       size?: string
       quality?: string
+      imageUrls?: string[]
     }): Promise<string> {
       const body = (await request("/v1/images/generations", {
         method: "POST",
@@ -111,6 +112,10 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
           prompt: params.prompt,
           ...(params.size ? { size: params.size } : {}),
           ...(params.quality ? { quality: params.quality } : {}),
+          // 图生图:传参考图 url(与参考图生视频同一约定的字段名 image_urls)
+          ...(params.imageUrls && params.imageUrls.length > 0
+            ? { image_urls: params.imageUrls }
+            : {}),
         }),
       })) as { id?: string }
 
