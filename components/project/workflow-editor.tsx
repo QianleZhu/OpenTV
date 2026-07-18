@@ -4,7 +4,7 @@
 // 连线规则与服务端共用 lib/workflow 的目录与校验(isValidConnection 实时拦截,
 // 保存时服务端 validateGraph 兜底)。
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -14,10 +14,12 @@ import {
   MiniMap,
   Panel,
   addEdge,
+  getBezierPath,
   useNodesState,
   useEdgesState,
   useReactFlow,
   type Edge,
+  type EdgeProps,
   type Connection,
   type IsValidConnection,
   type OnConnectStart,
@@ -25,7 +27,8 @@ import {
   type EdgeChange,
 } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
-import { Check, CloudUpload, CloudAlert, Plus } from "lucide-react"
+import { gsap } from "gsap"
+import { Check, CloudUpload, CloudAlert, Plus, Sparkles } from "lucide-react"
 import {
   getNodeType,
   resolvePortType,
@@ -35,6 +38,7 @@ import {
   type PortType,
 } from "@/lib/workflow/node-catalog"
 import type { WorkflowGraph } from "@/lib/workflow/graph"
+import { prefersReducedMotion } from "@/lib/utils"
 import { resolveTemplateContext } from "@/lib/workflow/template-vars"
 import {
   CatalogNode,
@@ -74,6 +78,99 @@ export type InitialRun = {
 }
 
 const nodeTypes = { catalog: CatalogNode }
+
+/* ---------------- 搭建演出(仅内嵌画布):按拓扑顺序逐节点/逐连线揭示 ----------------
+   图由工具一次性产出并已校验(快、稳、不连错);画布只是「按依赖顺序把它演出来」——
+   从输入节点开始,一个个冒出,连线随两端落定而画出。观感=实时搭建,底层可靠。 */
+
+const BUILD_NODE_STEP = 0.12 // 相邻节点错峰步进(秒)
+const BUILD_EDGE_LEAD = 0.2 // 连线在其较晚一端起画后的提前量(秒)
+
+/// 拓扑分层顺序(Kahn):无入边者先出,同层按位置从左到右、从上到下。
+/// 返回 nodeId → 揭示序号(0,1,2…);理论无环(图已校验),万一有环余下者追加末尾。
+function buildOrder(graph: WorkflowGraph): Map<string, number> {
+  const indeg = new Map<string, number>()
+  const adj = new Map<string, string[]>()
+  for (const n of graph.nodes) {
+    indeg.set(n.id, 0)
+    adj.set(n.id, [])
+  }
+  for (const e of graph.edges) {
+    if (!indeg.has(e.source) || !indeg.has(e.target)) continue
+    indeg.set(e.target, (indeg.get(e.target) ?? 0) + 1)
+    adj.get(e.source)!.push(e.target)
+  }
+  const pos = new Map(graph.nodes.map((n) => [n.id, n.position ?? { x: 0, y: 0 }]))
+  const cmp = (a: string, b: string) => {
+    const pa = pos.get(a)!
+    const pb = pos.get(b)!
+    return pa.x - pb.x || pa.y - pb.y || (a < b ? -1 : 1)
+  }
+  const order = new Map<string, number>()
+  let idx = 0
+  let frontier = graph.nodes
+    .filter((n) => (indeg.get(n.id) ?? 0) === 0)
+    .map((n) => n.id)
+    .sort(cmp)
+  while (frontier.length) {
+    const next: string[] = []
+    for (const id of frontier) {
+      order.set(id, idx++)
+      for (const t of adj.get(id) ?? []) {
+        indeg.set(t, (indeg.get(t) ?? 1) - 1)
+        if (indeg.get(t) === 0) next.push(t)
+      }
+    }
+    frontier = next.sort(cmp)
+  }
+  for (const n of graph.nodes) if (!order.has(n.id)) order.set(n.id, idx++)
+  return order
+}
+
+/// 搭建演出用的自定义连线:挂载时按 data.revealDelay 用 stroke-dashoffset「画」出来。
+/// 额外一条透明宽路径保留点击选中区(与 RF 默认交互一致);减少动效时静态显示。
+function BuildEdge({
+  sourceX,
+  sourceY,
+  sourcePosition,
+  targetX,
+  targetY,
+  targetPosition,
+  style,
+  markerEnd,
+  data,
+}: EdgeProps) {
+  const [path] = getBezierPath({
+    sourceX,
+    sourceY,
+    sourcePosition,
+    targetX,
+    targetY,
+    targetPosition,
+  })
+  const ref = useRef<SVGPathElement>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || prefersReducedMotion()) return
+    const len = el.getTotalLength()
+    if (!len) return
+    const delay = typeof data?.revealDelay === "number" ? data.revealDelay : 0
+    gsap.fromTo(
+      el,
+      { strokeDasharray: len, strokeDashoffset: len },
+      { strokeDashoffset: 0, duration: 0.5, ease: "power2.out", delay, clearProps: "strokeDasharray,strokeDashoffset" },
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅挂载画一次
+  }, [])
+  return (
+    <>
+      <path d={path} fill="none" stroke="transparent" strokeWidth={18} className="react-flow__edge-interaction" />
+      <path ref={ref} d={path} fill="none" className="react-flow__edge-path" style={style} markerEnd={markerEnd} />
+    </>
+  )
+}
+
+const edgeTypes = { build: BuildEdge }
 
 /* ---------------- graph JSON ↔ React Flow ---------------- */
 
@@ -151,6 +248,7 @@ function Editor({
   initialGraph,
   initialRun,
   embedded = false,
+  animateBuild = false,
 }: {
   projectId: string
   workflowId: string
@@ -159,8 +257,26 @@ function Editor({
   initialRun?: InitialRun | null
   /// 内嵌(聊天右侧)瘦身模式:隐藏运行历史/工作流切换器等,留画布+配置+运行+保存
   embedded?: boolean
+  /// 是否播放「搭建演出」(仅 Agent 刚搭好那次;重开画布不重放)
+  animateBuild?: boolean
 }) {
-  const initial = useMemo(() => toFlow(initialGraph), [initialGraph])
+  // 仅在挂载时决定是否演出(刚搭好时);后续 prop 变化不打断进行中的动画
+  const [animate] = useState(embedded && animateBuild)
+  const initial = useMemo(() => {
+    const flow = toFlow(initialGraph)
+    if (!animate) return flow
+    // 搭建演出:注入错峰(节点拓扑序;连线在两端落定后起画)
+    const order = buildOrder(initialGraph)
+    const nd = (id: string) => (order.get(id) ?? 0) * BUILD_NODE_STEP
+    return {
+      nodes: flow.nodes.map((n) => ({ ...n, data: { ...n.data, revealDelay: nd(n.id) } })),
+      edges: flow.edges.map((e) => ({
+        ...e,
+        type: "build",
+        data: { revealDelay: Math.max(nd(e.source), nd(e.target)) + BUILD_EDGE_LEAD },
+      })),
+    }
+  }, [initialGraph, animate])
   const [nodes, setNodes, onNodesChange] = useNodesState(initial.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState(initial.edges)
   const [saveState, setSaveState] = useState<SaveState>("saved")
@@ -171,6 +287,24 @@ function Editor({
   const { screenToFlowPosition } = useReactFlow()
   const containerRef = useRef<HTMLDivElement>(null)
   const lastSaved = useRef(JSON.stringify(fromFlow(initial.nodes, initial.edges)))
+
+  // 搭建演出进行中(仅内嵌画布首挂载、>1 个节点时):底部「正在搭建画布…」提示条。
+  // 时长按最晚一个节点/连线的揭示时刻估算,到点撤下。
+  const buildDuration = useMemo(() => {
+    if (!animate) return 0
+    let max = 0
+    for (const n of initial.nodes) {
+      const d = typeof n.data.revealDelay === "number" ? n.data.revealDelay : 0
+      if (d > max) max = d
+    }
+    return max + 0.34 + 0.5 // + 节点入场 + 连线画出
+  }, [animate, initial])
+  const [building, setBuilding] = useState(animate && initial.nodes.length > 1)
+  useEffect(() => {
+    if (!building) return
+    const t = setTimeout(() => setBuilding(false), buildDuration * 1000 + 300)
+    return () => clearTimeout(t)
+  }, [building, buildDuration])
 
   // 记住画布视口(平移/缩放),按工作流 + 容器尺寸存;重挂后在 onInit 里恢复。
   // 只有容器尺寸与保存时一致才恢复,尺寸变了(如开/关 F12)就保持 fitView,避免画面错位。
@@ -581,13 +715,14 @@ function Editor({
 
   return (
     <div ref={containerRef} className="absolute inset-0">
-      <EntranceContext.Provider value={embedded}>
+      <EntranceContext.Provider value={animate}>
       <PendingConnectionContext.Provider value={pendingType}>
         <RunStateContext.Provider value={steps}>
           <ReactFlow
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
             onNodesChange={handleNodesChange}
             onEdgesChange={handleEdgesChange}
             onConnect={onConnect}
@@ -640,6 +775,14 @@ function Editor({
             className="bg-background"
           >
             <Background variant={BackgroundVariant.Dots} gap={22} size={1.5} color="var(--border)" />
+            {building && (
+              <Panel position="bottom-center">
+                <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card/90 px-3.5 py-1.5 text-xs text-muted-foreground shadow-sm backdrop-blur">
+                  <Sparkles className="h-3.5 w-3.5 animate-pulse text-vermilion" />
+                  正在搭建画布…
+                </span>
+              </Panel>
+            )}
             <Controls showInteractive={false} className="rounded-lg border border-border bg-card shadow-sm" />
             <MiniMap
               className="rounded-lg border border-border"
@@ -737,6 +880,8 @@ export function WorkflowEditor(props: {
   initialRun?: InitialRun | null
   /// 内嵌瘦身模式(聊天右侧画布面板)
   embedded?: boolean
+  /// 是否播放搭建演出(仅 Agent 刚搭好那次)
+  animateBuild?: boolean
 }) {
   return (
     <ReactFlowProvider>

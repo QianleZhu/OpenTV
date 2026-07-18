@@ -168,7 +168,11 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
   // 实时搭画布:Agent 搭图工具产出 workflowId → 自动打开右侧内嵌画布(可手动折叠/重开)
   const [activeWorkflowId, setActiveWorkflowId] = useState<string | null>(null)
   const [canvasOpen, setCanvasOpen] = useState(false)
+  // 刚由 Agent 搭好的工作流 id:据此让本次打开演出搭建过程;重开画布/刷新恢复则不再演
+  const [justBuiltId, setJustBuiltId] = useState<string | null>(null)
   const lastBuiltRef = useRef<string | null>(null)
+  // 是否正处于流式生成中:用来区分「live 搭建」与「刷新加载历史里的旧图」——只有前者演出搭建
+  const busyRef = useRef(false)
   useEffect(() => {
     let latest: string | null = null
     for (const m of messages) {
@@ -185,6 +189,8 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
       lastBuiltRef.current = latest
       setActiveWorkflowId(latest)
       setCanvasOpen(true)
+      // 仅当这张图是流式过程中现搭出来的才演出;刷新时从历史里扫到的旧图直接展示,不重演
+      if (busyRef.current) setJustBuiltId(latest)
     }
   }, [messages])
 
@@ -193,6 +199,11 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
     setRailCollapsed(canvasOpen && !!activeWorkflowId)
     return () => setRailCollapsed(false)
   }, [canvasOpen, activeWorkflowId])
+
+  // 同步流式状态到 ref(供上面的搭图检测判断 live vs 历史,不必把 status 塞进其 deps)
+  useEffect(() => {
+    busyRef.current = status === "submitted" || status === "streaming"
+  }, [status])
 
   // 分屏比例(聊天列占比,默认 50%),可拖分隔条调整,localStorage 记住;夹在 30%–70%
   const [splitRatio, setSplitRatio] = useState(0.5)
@@ -676,7 +687,9 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
             key={activeWorkflowId}
             projectId={id}
             workflowId={activeWorkflowId}
+            animateBuild={justBuiltId === activeWorkflowId}
             onClose={() => setCanvasOpen(false)}
+            onAnimated={() => setJustBuiltId(null)}
           />
         </div>
       )}
@@ -709,14 +722,26 @@ type CanvasPanelData = {
 function AgentCanvasPanel({
   projectId,
   workflowId,
+  animateBuild = false,
   onClose,
+  onAnimated,
 }: {
   projectId: string
   workflowId: string
+  /// 是否演出搭建过程(仅 Agent 刚搭好那次;重开画布不重放)
+  animateBuild?: boolean
   onClose: () => void
+  /// 挂载后回调父级清掉「刚搭好」标记,避免下次重开又演一遍
+  onAnimated?: () => void
 }) {
   const [data, setData] = useState<CanvasPanelData | null>(null)
   const [failed, setFailed] = useState(false)
+  // 捕获挂载时的「刚搭好」:父级随后清标记不影响本次(WorkflowEditor 在数据到达后才挂载)
+  const [animate] = useState(animateBuild)
+  useEffect(() => {
+    if (animate) onAnimated?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅挂载消费一次
+  }, [])
 
   // 父级按 activeWorkflowId keyed,workflowId 变即整体重挂 → 无需手动重置 data/failed
   useEffect(() => {
@@ -768,6 +793,7 @@ function AgentCanvasPanel({
         {data ? (
           <WorkflowEditor
             embedded
+            animateBuild={animate}
             key={data.workflowId}
             projectId={projectId}
             workflowId={data.workflowId}

@@ -4,7 +4,7 @@
 // 拖线过程中通过 PendingConnectionContext 感知正在拖的类型:
 // 兼容的目标端口放大高亮,不兼容的变暗——「只给你看能连的地方」。
 
-import { createContext, memo, useContext, useEffect, useRef } from "react"
+import { createContext, memo, useContext, useLayoutEffect, useRef } from "react"
 import { gsap } from "gsap"
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react"
 import { Check, Loader2, Settings2, X } from "lucide-react"
@@ -15,6 +15,7 @@ import {
   type NodeCategory,
   type PortType,
 } from "@/lib/workflow/node-catalog"
+import { prefersReducedMotion } from "@/lib/utils"
 import type { StepState } from "./use-run-events"
 
 export const PORT_COLOR: Record<PortType, string> = {
@@ -184,14 +185,20 @@ export const CatalogNode = memo(function CatalogNode({
   const entrance = useContext(EntranceContext)
   const rootRef = useRef<HTMLDivElement>(null)
 
-  // 内嵌画布里节点「长出来」:挂载时按位置错峰淡入 + 轻微放大(仅入场,不随拖动重放)
-  useEffect(() => {
-    if (!entrance || !rootRef.current) return
-    const delay = Math.min(0.5, Math.max(0, positionAbsoluteY * 0.0006 + positionAbsoluteX * 0.0003))
+  // 内嵌画布里节点「长出来」:挂载时淡入 + 轻微放大(仅入场,不随拖动重放)。
+  // 搭建演出时按拓扑顺序错峰(data.revealDelay,输入→输出、从左到右一个个冒出);
+  // 无该字段(如用户后加的节点)退回按位置错峰。用 useLayoutEffect 在首帧前置隐藏,
+  // 避免「整图先闪一下再逐个重建」。
+  useLayoutEffect(() => {
+    if (!entrance || !rootRef.current || prefersReducedMotion()) return
+    const revealDelay = typeof data.revealDelay === "number" ? data.revealDelay : null
+    const delay =
+      revealDelay ??
+      Math.min(0.5, Math.max(0, positionAbsoluteY * 0.0006 + positionAbsoluteX * 0.0003))
     gsap.fromTo(
       rootRef.current,
-      { autoAlpha: 0, scale: 0.94, y: 6 },
-      { autoAlpha: 1, scale: 1, y: 0, duration: 0.32, ease: "back.out(1.5)", delay, clearProps: "opacity,visibility,transform" },
+      { autoAlpha: 0, scale: 0.9, y: 8 },
+      { autoAlpha: 1, scale: 1, y: 0, duration: 0.34, ease: "back.out(1.6)", delay, clearProps: "opacity,visibility,transform" },
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅挂载入场一次
   }, [])
