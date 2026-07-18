@@ -27,6 +27,8 @@ if (process.env.OSS_BUCKET) {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   images: { remotePatterns },
+  // Remotion 渲染依赖是 Node-only、含原生二进制，交给 Node 直接 require，别让打包器处理。
+  serverExternalPackages: ["@remotion/bundler", "@remotion/renderer"],
 }
 
 export default nextConfig

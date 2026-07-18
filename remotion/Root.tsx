@@ -1,0 +1,54 @@
+// Remotion 合成注册表。时长/尺寸/帧率由 calculateMetadata 从 inputProps 推导，
+// 所以渲染服务只需传 props，无需自己算总时长。
+import { Composition } from "remotion"
+import { PromoVideo } from "./PromoVideo"
+import { totalDurationInFrames, type PromoVideoProps } from "./schema"
+
+// 仅用于 Remotion Studio 预览的示例入参（真实渲染由 lib/video/render.ts 传入）。
+// 故意【不】填 videoSrc：片段走动态占位画面，这样在本地代理挡外网时也能离线预览
+// 剪辑结构 / 字幕 / 产品卡 / 时间轴。要预览真视频，把 videoSrc 换成可访问的 URL。
+const defaultProps: PromoVideoProps = {
+  width: 1080,
+  height: 1920,
+  fps: 30,
+  clips: [
+    { durationInFrames: 120, videoVolume: 0, audioVolume: 1 },
+    { durationInFrames: 120, videoVolume: 0, audioVolume: 1 },
+  ],
+  captions: [
+    { text: "冰爽一刻，从这里开始", fromFrame: 10, durationInFrames: 100 },
+    { text: "分享快乐，分享此刻", fromFrame: 130, durationInFrames: 100 },
+  ],
+  productCards: [
+    {
+      title: "冰镇 · 0 距离",
+      subtitle: "经典配方 / 无糖可选",
+      fromFrame: 150,
+      durationInFrames: 80,
+      position: "bottom",
+    },
+  ],
+  transitionFrames: 12,
+  accentColor: "#1447e6",
+}
+
+export function RemotionRoot() {
+  return (
+    <Composition
+      id="PromoVideo"
+      component={PromoVideo}
+      defaultProps={defaultProps}
+      // 静态兜底（类型要求）；实际值由 calculateMetadata 覆盖
+      durationInFrames={240}
+      fps={30}
+      width={1080}
+      height={1920}
+      calculateMetadata={({ props }) => ({
+        durationInFrames: Math.max(1, totalDurationInFrames(props.clips)),
+        width: props.width,
+        height: props.height,
+        fps: props.fps,
+      })}
+    />
+  )
+}
