@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { DEFAULT_WORKFLOW_NAME } from "./default-workflow"
 import {
   createWorkflow,
+  deleteWorkflow,
   listWorkflows,
   renameWorkflow,
   resolveWorkflowId,
@@ -162,5 +163,20 @@ describe("createWorkflow / renameWorkflow / listWorkflows", () => {
       db,
     )
     expect(renamed).toBeNull()
+  })
+
+  it("软删:归属校验 + 从列表消失;越权/已删返回 null", async () => {
+    const { db } = makeDb([
+      { id: "w1", name: "A", createdAt: 1 },
+      { id: "w2", name: "B", createdAt: 2 },
+    ])
+    // 不存在 / 越权 → null
+    expect(await deleteWorkflow({ projectId: "p1", workflowId: "nope" }, db)).toBeNull()
+    expect(await deleteWorkflow({ projectId: "other", workflowId: "w1" }, db)).toBeNull()
+    // 删 w1 → 从列表消失
+    expect(await deleteWorkflow({ projectId: "p1", workflowId: "w1" }, db)).toEqual({ id: "w1" })
+    expect((await listWorkflows("p1", db)).map((w) => w.id)).toEqual(["w2"])
+    // 已删的再删 → null(deletedAt 已非空)
+    expect(await deleteWorkflow({ projectId: "p1", workflowId: "w1" }, db)).toBeNull()
   })
 })

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { validateGraph } from "@/lib/workflow/graph"
-import { AGENT_SKILLS, getSkill } from "./index"
+import { validateGraph, findDanglingRequiredInputs } from "@/lib/workflow/graph"
+import { findTemplateIssues } from "@/lib/workflow/template-vars"
+import { AGENT_SKILLS, getSkill, getPreset, listPagePresets } from "./index"
 import { comicDramaSkill } from "./comic-drama"
 import { productPromoSkill } from "./product-promo"
 import { filmSkill } from "./film"
@@ -100,12 +101,28 @@ describe("comic-drama 技能包(渐进式披露)", () => {
   })
 })
 
-describe("product-promo 技能包(纯规范集,无预设 → 自由搭图)", () => {
-  it("概览含三段式钩子/CTA、绑定 product_promo 模板、presets 为空", () => {
+describe("product-promo 技能包(规范集 + 逐镜头蓝图预设)", () => {
+  it("概览含三段式钩子/CTA、绑定 product_promo 模板、带 promo_shots 预设", () => {
     expect(productPromoSkill.overview).toContain("钩子")
     expect(productPromoSkill.overview).toContain("CTA")
     expect(productPromoSkill.contentTemplateId).toBe("product_promo")
-    expect(productPromoSkill.presets).toEqual([])
+    expect(productPromoSkill.presets.map((p) => p.id)).toContain("promo_shots")
+  })
+
+  it("promo_shots 蓝图:按 shotCount 生成的图过三道闸(校验/必填连线/模板变量),内容 id 注入每条支线", () => {
+    const preset = productPromoSkill.presets.find((p) => p.id === "promo_shots")!
+    const graph = preset.build("content-x", preset.paramsSchema.parse({ shotCount: 2 }))
+    expect(validateGraph(graph)).toEqual({ ok: true })
+    expect(findDanglingRequiredInputs(graph)).toEqual([]) // prompt/text/首帧都连上
+    expect(findTemplateIssues(graph)).toEqual([]) // {{input.画面描述}} 等都能从镜头切片取到
+    // 每镜一条支线:2 镜 → 各 2 个生图 / 图生视频 / 合成
+    expect(graph.nodes.filter((n) => n.type === "generate_image").length).toBe(2)
+    expect(graph.nodes.filter((n) => n.type === "generate_video_frames").length).toBe(2)
+    expect(graph.nodes.filter((n) => n.type === "compose").length).toBe(2)
+    const inputs = graph.nodes.filter((n) => n.type === "content_input")
+    expect(inputs.length).toBe(2)
+    for (const n of inputs) expect(n.config?.contentObjectId).toBe("content-x")
+    expect(inputs.map((n) => n.config?.selectorPath)).toEqual(["镜头.0", "镜头.1"])
   })
 
   it("规范覆盖脚本/镜头/生图/光影/节奏/CTA", () => {
@@ -120,6 +137,27 @@ describe("product-promo 技能包(纯规范集,无预设 → 自由搭图)", () 
     ]) {
       expect(ids).toContain(id)
     }
+  })
+})
+
+describe("蓝图页面接入(getPreset / listPagePresets / deriveParams)", () => {
+  it("listPagePresets 含 promo_shots(有 deriveParams 才上页)", () => {
+    expect(listPagePresets().map((p) => p.presetId)).toContain("promo_shots")
+  })
+
+  it("getPreset 跨技能包按 id 找到预设", () => {
+    expect(getPreset("promo_shots")?.skill.id).toBe("product_promo")
+    expect(getPreset("comic_episode")?.skill.id).toBe("comic_drama")
+    expect(getPreset("nope")).toBeUndefined()
+  })
+
+  it("promo_shots.deriveParams 从内容镜头数推 shotCount(1..8)", () => {
+    const preset = getPreset("promo_shots")!.preset
+    const shot = (data: unknown) =>
+      (preset.paramsSchema.parse(preset.deriveParams!(data)) as { shotCount: number }).shotCount
+    expect(shot({ 镜头: [{}, {}, {}] })).toBe(3)
+    expect(shot({ 镜头: new Array(12).fill({}) })).toBe(8) // 封顶 8
+    expect(shot({})).toBe(1) // 无镜头兜底 1
   })
 })
 

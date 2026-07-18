@@ -39,6 +39,9 @@ export type WorkflowPreset = {
   paramsSchema: z.ZodType
   /// 生成绑定到内容对象的图;产物必过 validateGraph(测试锁定)
   build(contentId: string, params: unknown): WorkflowGraph
+  /// 从内容对象的 data 自动推导实例化参数(有则可在页面上「选蓝图+选内容」一键建,免填参数;
+  /// 无则该预设只走 Agent 显式传参)。返回的参数仍会过 paramsSchema。
+  deriveParams?(contentData: unknown): unknown
 }
 
 export type AgentSkill = {

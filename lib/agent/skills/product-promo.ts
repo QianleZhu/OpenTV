@@ -1,8 +1,10 @@
-// 产品宣传片技能包:把广告短片的成熟打法固化成规范集(与漫剧同范式,渐进式披露)。
+// 产品宣传片技能包:把广告短片的成熟打法固化成规范集 + 蓝图预设(与漫剧同范式)。
 // L2 概览给方向,L3 规范按需披露(脚本结构 / 镜头 / 生图 / 光影 / 节奏 / CTA)。
-// v1 不带已验证预设:生产流水线因产品/素材差异大,交由 Agent 按规范用 build_workflow 自由搭。
+// 蓝图预设 promo_shots:逐镜头出片+配音的参数化图,Agent 首选实例化、再按需二次开发。
 
-import type { AgentSkill, SkillResource } from "./types"
+import { z } from "zod"
+import type { WorkflowGraph, GraphNode, GraphEdge } from "@/lib/workflow/graph"
+import type { AgentSkill, SkillResource, WorkflowPreset } from "./types"
 
 /* ---------------- L2 概览 ---------------- */
 
@@ -26,8 +28,9 @@ const OVERVIEW = `## 产品宣传片技能包(领域概览)
 **动手前先取规范**:写脚本/口播、排镜头、定产品生图与打光、把控节奏、写 CTA 等有手艺标准的
 步骤,先用 read_skill_resource 取对应规范(见系统提示的规范清单),严格照它执行,别凭记忆臆造。
 
-**搭图**:本技能包暂无预设,用 build_workflow 按节点目录自由组装(脚本→分镜口播→产品生图→
-图生视频→拼接),把规范落到各节点的提示词里。
+**搭图**:首选蓝图预设 promo_shots(逐镜头「产品生图→图生视频→口播配音→合成」的调通图,
+参数 shotCount=生产前几个镜头、voiceId=音色);它覆盖不了或要特殊结构时,再用 build_workflow
+自由组装。预设实例化后可用 read_workflow/update_workflow 二次开发(改提示词、加减节点)。
 
 **人工闸**:触发任何运行(run_workflow)前必须先向用户说明将发生什么并获得明确同意——
 运行消耗真实费用。内容/画布搭好后提示用户可去确认微调即可,不要停下来等确认。`
@@ -139,6 +142,102 @@ const resources: SkillResource[] = [
   },
 ]
 
+/* ---------------- 蓝图预设 promo_shots:逐镜头出片 + 配音 ---------------- */
+// 每个镜头一条支线:content_input(镜头.k) → [生图提示词→产品生图] + [运动提示词→图生视频] +
+// [口播文本→配音] → compose 合成一条带旁白的短片。拓扑调通、模板变量都用 {{input.X}} 且字段
+// 存在于镜头切片,过校验/必填/模板三道闸。整片拼接(N 条→1 条)待补拼接节点,暂产出每镜一条。
+
+/// 镜头切片的输出结构(content_input.outputSchema):决定下游能注入哪些 {{input.X}}
+const SHOT_SCHEMA = [
+  { key: "画面描述", type: "string", description: "本镜头画面" },
+  { key: "时长秒", type: "number", description: "本镜头时长" },
+  { key: "口播字幕", type: "string", description: "本镜头旁白 / 字幕文案" },
+]
+
+const IMG_SYSTEM = `你是产品广告的静物 / 场景摄影师。把镜头需求转写成一条英文生图提示词,直接可用。
+要求:产品是绝对主体、清晰锐利、材质质感到位;干净可控的背景(纯色 / 极简场景 / 真实使用语境);
+商业棚拍级三点布光、高光干净不过曝;9:16 竖屏;画面无文字、水印、多余 logo。只输出提示词本身,不要解释。`
+
+const VID_SYSTEM = `你是产品广告的运动指导。为「首帧图生视频」写一条英文运动提示词,只描述画面如何运动
+(镜头运动 + 主体微动 + 节奏),不要复述画面内容。产品镜头宜缓慢旋转 / 推近 / 轨道滑移,克制优雅;
+真人镜头宜自然微动 + 轻微跟随。冷静科技调、不慌张。只输出提示词本身,不要解释。`
+
+const TTS_SYSTEM = `从输入的口播字幕整理出用于配音的纯文本:去掉空字幕,合并成一段流畅口播,句间留自然停顿。
+只输出配音文本,不要解释。`
+
+/// 预设内 agent 节点的统一 config(纯文本输出、单轮、不挂工具)
+const promoAgent = (system: string, userPrompt: string) => ({
+  prompt: system,
+  userPrompt,
+  jsonOutput: false,
+  model: "gpt-5.1",
+  maxTurns: 1,
+  temperature: 1,
+  tools: [],
+})
+
+const promoParams = z.object({
+  /// 生产镜头[] 的前 N 个(每镜一条支线);无内容建骨架时用默认 2
+  shotCount: z.number().int().min(1).max(8).default(2),
+  /// 配音音色(音色注册表规范 ID)
+  voiceId: z.string().min(1).default("pangbai-male-1"),
+})
+
+function buildPromoGraph(contentId: string, raw: unknown): WorkflowGraph {
+  const params = promoParams.parse(raw)
+  const nodes: GraphNode[] = []
+  const edges: GraphEdge[] = []
+
+  for (let k = 0; k < params.shotCount; k++) {
+    const p = `s${k + 1}`
+    const y = k * 640
+    nodes.push(
+      { id: `${p}_src`, type: "content_input", position: { x: 0, y }, config: { contentObjectId: contentId, selectorPath: `镜头.${k}`, iterate: false, outputSchema: SHOT_SCHEMA } },
+      { id: `${p}_imgp`, type: "agent", position: { x: 340, y }, config: promoAgent(IMG_SYSTEM, "画面:{{input.画面描述}}\n口播:{{input.口播字幕}}\n请产出这一镜的生图提示词。") },
+      { id: `${p}_image`, type: "generate_image", position: { x: 680, y }, config: { model: "seedream-4.5", size: "9:16", quality: "2K", timeout: 300 } },
+      { id: `${p}_vidp`, type: "agent", position: { x: 340, y: y + 170 }, config: promoAgent(VID_SYSTEM, "画面:{{input.画面描述}}\n时长:{{input.时长秒}} 秒\n请产出这一镜的运动提示词。") },
+      { id: `${p}_dur`, type: "extract", position: { x: 340, y: y + 320 }, config: { path: "时长秒" } },
+      { id: `${p}_video`, type: "generate_video_frames", position: { x: 1020, y }, config: { model: "seedance-i2v", resolution: "1080p", aspectRatio: "9:16", generateAudio: false, duration: 5, timeout: 600 } },
+      { id: `${p}_ttsp`, type: "agent", position: { x: 340, y: y + 460 }, config: promoAgent(TTS_SYSTEM, "口播字幕:{{input.口播字幕}}\n请产出这一镜的配音文本。") },
+      { id: `${p}_tts`, type: "tts", position: { x: 680, y: y + 460 }, config: { voice: params.voiceId, speed: 1, timeout: 180 } },
+      { id: `${p}_compose`, type: "compose", position: { x: 1360, y }, config: {} },
+    )
+    edges.push(
+      { id: `${p}_e1`, source: `${p}_src`, sourcePort: "output", target: `${p}_imgp`, targetPort: "input" },
+      { id: `${p}_e2`, source: `${p}_imgp`, sourcePort: "text", target: `${p}_image`, targetPort: "prompt" },
+      { id: `${p}_e3`, source: `${p}_src`, sourcePort: "output", target: `${p}_vidp`, targetPort: "input" },
+      { id: `${p}_e4`, source: `${p}_src`, sourcePort: "output", target: `${p}_dur`, targetPort: "data" },
+      { id: `${p}_e5`, source: `${p}_image`, sourcePort: "image", target: `${p}_video`, targetPort: "image" },
+      { id: `${p}_e6`, source: `${p}_vidp`, sourcePort: "text", target: `${p}_video`, targetPort: "prompt" },
+      { id: `${p}_e7`, source: `${p}_dur`, sourcePort: "text", target: `${p}_video`, targetPort: "duration" },
+      { id: `${p}_e8`, source: `${p}_src`, sourcePort: "output", target: `${p}_ttsp`, targetPort: "input" },
+      { id: `${p}_e9`, source: `${p}_ttsp`, sourcePort: "text", target: `${p}_tts`, targetPort: "text" },
+      { id: `${p}_e10`, source: `${p}_video`, sourcePort: "video", target: `${p}_compose`, targetPort: "video" },
+      { id: `${p}_e11`, source: `${p}_video`, sourcePort: "cover", target: `${p}_compose`, targetPort: "image" },
+      { id: `${p}_e12`, source: `${p}_tts`, sourcePort: "audio", target: `${p}_compose`, targetPort: "audio" },
+    )
+  }
+
+  return { nodes, edges }
+}
+
+const presets: WorkflowPreset[] = [
+  {
+    id: "promo_shots",
+    name: "逐镜头产品宣传片(每镜出片 + 配音)",
+    description:
+      "一键为内容的每个镜头生产一条带配音的短片:生图提示词→产品生图→运动提示词→图生视频→口播配音→合成。参数:shotCount=生产前几个镜头,voiceId=配音音色(默认 pangbai-male-1)。产出每镜一条 compose 成片;拼成整片暂需手动(待补拼接节点)。",
+    paramsSchema: promoParams,
+    build: buildPromoGraph,
+    /// 页面「选蓝图+选内容」一键建:镜头数取内容里镜头[] 的条数(封顶 8),音色用默认
+    deriveParams(contentData) {
+      const shots = (contentData as { 镜头?: unknown[] } | null)?.镜头
+      const count = Array.isArray(shots) ? shots.length : 0
+      return { shotCount: Math.min(Math.max(count, 1), 8), voiceId: "pangbai-male-1" }
+    },
+  },
+]
+
 /* ---------------- Skill 导出 ---------------- */
 
 export const productPromoSkill: AgentSkill = {
@@ -149,5 +248,5 @@ export const productPromoSkill: AgentSkill = {
   overview: OVERVIEW,
   resources,
   contentTemplateId: "product_promo",
-  presets: [],
+  presets,
 }

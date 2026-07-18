@@ -2,6 +2,7 @@
 // 这里是数据访问层(生产传 prisma,测试注入内存假库),路由与页面只调这些函数。
 
 import { buildDefaultGraph, DEFAULT_WORKFLOW_NAME } from "./default-workflow"
+import type { WorkflowGraph } from "./graph"
 
 /// 切换器需要的最小工作流信息
 export type WorkflowSummary = { id: string; name: string }
@@ -94,7 +95,7 @@ export async function resolveWorkflowId(
 
 /// 新建工作流(种子图打底),返回切换器所需信息
 export async function createWorkflow(
-  input: { projectId: string; createdById: string; name: string },
+  input: { projectId: string; createdById: string; name: string; graph?: WorkflowGraph },
   db: WorkflowStoreDatabase,
 ): Promise<WorkflowSummary> {
   const created = await db.workflowDefinition.create({
@@ -102,7 +103,8 @@ export async function createWorkflow(
       projectId: input.projectId,
       name: input.name,
       status: "draft",
-      graph: buildDefaultGraph(),
+      // 传入图(从蓝图实例化)则用它,否则种子默认图(空白新建)
+      graph: input.graph ?? buildDefaultGraph(),
       createdById: input.createdById,
     },
     select: { id: true, name: true, graph: true },
@@ -126,4 +128,24 @@ export async function renameWorkflow(
     data: { name: input.name },
     select: { id: true, name: true },
   })
+}
+
+/// 软删除:先确认工作流属于该项目,不属于返回 null(路由据此 404)。
+/// 置 deletedAt——查询侧一律过滤 deletedAt: null,列表 / 选中都不再出现它。
+export async function deleteWorkflow(
+  input: { projectId: string; workflowId: string },
+  db: WorkflowStoreDatabase,
+): Promise<{ id: string } | null> {
+  const found = await db.workflowDefinition.findFirst({
+    where: { id: input.workflowId, projectId: input.projectId, deletedAt: null },
+    select: { id: true },
+  })
+  if (!found) return null
+
+  await db.workflowDefinition.update({
+    where: { id: input.workflowId },
+    data: { deletedAt: new Date() },
+    select: { id: true },
+  })
+  return { id: input.workflowId }
 }

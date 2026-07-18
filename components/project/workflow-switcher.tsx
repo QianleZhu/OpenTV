@@ -7,10 +7,20 @@
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { AnimatePresence, motion } from "motion/react"
-import { Check, ChevronsUpDown, Loader2, Pencil, Plus } from "lucide-react"
+import {
+  Check,
+  ChevronsUpDown,
+  LayoutTemplate,
+  Loader2,
+  Pencil,
+  Plus,
+  Trash2,
+} from "lucide-react"
 
 type WorkflowSummary = { id: string; name: string }
-type Mode = "list" | "create" | "rename"
+type PresetItem = { skillId: string; skillName: string; presetId: string; name: string; description: string }
+type ContentItem = { id: string; name: string; kind: string | null }
+type Mode = "list" | "create" | "rename" | "blueprint" | "confirm-delete"
 
 export function WorkflowSwitcher({
   projectId,
@@ -29,6 +39,11 @@ export function WorkflowSwitcher({
   const [name, setName] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 从蓝图新建:蓝图清单 / 内容清单 + 选中项
+  const [presets, setPresets] = useState<PresetItem[]>([])
+  const [contents, setContents] = useState<ContentItem[]>([])
+  const [presetId, setPresetId] = useState("")
+  const [contentId, setContentId] = useState("")
 
   const current = workflows.find((w) => w.id === workflowId)
 
@@ -55,6 +70,58 @@ export function WorkflowSwitcher({
     setMode("list")
     setName("")
     setError(null)
+    setPresetId("")
+    setContentId("")
+  }
+
+  /// 进入「从蓝图新建」:拉可用蓝图 + 项目内容对象(供两个下拉)
+  async function openBlueprint() {
+    setMode("blueprint")
+    setError(null)
+    setPresetId("")
+    setContentId("")
+    try {
+      const [pr, co] = await Promise.all([
+        fetch(`/api/projects/${projectId}/presets`).then((r) => r.json()),
+        fetch(`/api/projects/${projectId}/content`).then((r) => r.json()),
+      ])
+      setPresets((pr?.presets as PresetItem[]) ?? [])
+      setContents((co?.items as ContentItem[]) ?? [])
+    } catch {
+      setError("加载蓝图 / 内容失败")
+    }
+  }
+
+  /// 从蓝图 + 内容实例化一张工作流(参数由后端从内容自动推导)
+  async function submitBlueprint() {
+    if (!presetId) return // 内容可选:不绑内容也能建骨架
+    const preset = presets.find((p) => p.presetId === presetId)
+    const content = contents.find((c) => c.id === contentId)
+    const auto = content ? `${content.name} · ${preset?.name ?? "蓝图"}` : `${preset?.name ?? "蓝图"}(骨架)`
+    const wfName = (name.trim() || auto).slice(0, 40)
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await fetch(`/api/projects/${projectId}/workflows`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: wfName,
+          preset: contentId ? { presetId, contentId } : { presetId },
+        }),
+      })
+      const payload = (await res.json()) as { workflow?: WorkflowSummary; error?: string }
+      if (!res.ok || !payload.workflow) {
+        setError(payload.error ?? "从蓝图新建失败")
+        return
+      }
+      close()
+      router.push(`/projects/${projectId}/workflow?w=${payload.workflow.id}`)
+    } catch {
+      setError("网络异常,请重试")
+    } finally {
+      setBusy(false)
+    }
   }
 
   function switchTo(id: string) {
@@ -113,6 +180,38 @@ export function WorkflowSwitcher({
       setMode("list")
       setName("")
       router.refresh() // 服务端重发清单,切换器名称更新(编辑器不重挂)
+    } catch {
+      setError("网络异常,请重试")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /// 删除当前工作流(软删):删后跳到剩余的一张;没有了则回 /workflow(页面会补种默认)
+  async function submitDelete() {
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await fetch(`/api/projects/${projectId}/workflows/${workflowId}`, {
+        method: "DELETE",
+      })
+      if (!res.ok) {
+        const payload = (await res.json()) as { error?: string }
+        setError(payload.error ?? "删除失败")
+        return
+      }
+      // 清掉记忆的 lastWorkflow,否则会跳回已删的那张
+      try {
+        localStorage.removeItem(`inspira:lastWorkflow:${projectId}`)
+      } catch {
+        /* localStorage 不可用则忽略 */
+      }
+      const next = workflows.find((w) => w.id !== workflowId)
+      close()
+      router.push(
+        next ? `/projects/${projectId}/workflow?w=${next.id}` : `/projects/${projectId}/workflow`,
+      )
+      router.refresh()
     } catch {
       setError("网络异常,请重试")
     } finally {
@@ -190,11 +289,30 @@ export function WorkflowSwitcher({
                     <Plus className="h-3.5 w-3.5 text-muted-foreground" />
                     新建工作流
                   </button>
+                  <button
+                    onClick={openBlueprint}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-foreground/80 transition-colors hover:bg-accent/60"
+                  >
+                    <LayoutTemplate className="h-3.5 w-3.5 text-muted-foreground" />
+                    从蓝图新建
+                  </button>
+                  {current && (
+                    <button
+                      onClick={() => {
+                        setMode("confirm-delete")
+                        setError(null)
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-destructive/90 transition-colors hover:bg-destructive/10"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      删除当前
+                    </button>
+                  )}
                 </div>
               </>
             )}
 
-            {mode !== "list" && (
+            {(mode === "create" || mode === "rename") && (
               <div className="p-1">
                 <p className="mb-2 px-1 text-[11px] font-medium text-ink">
                   {mode === "create" ? "新建工作流" : "重命名工作流"}
@@ -223,6 +341,105 @@ export function WorkflowSwitcher({
                   >
                     {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                     {mode === "create" ? "创建" : "保存"}
+                  </button>
+                  <button
+                    onClick={() => {
+                      setMode("list")
+                      setError(null)
+                    }}
+                    className="rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:text-ink"
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {mode === "blueprint" && (
+              <div className="p-1">
+                <p className="mb-2 px-1 text-[11px] font-medium text-ink">从蓝图新建工作流</p>
+                {presets.length === 0 ? (
+                  <p className="px-1 py-2 text-[11px] text-muted-foreground">暂无可用蓝图</p>
+                ) : (
+                  <>
+                    <label className="mb-1 block px-1 text-[10px] text-muted-foreground">蓝图</label>
+                    <select
+                      value={presetId}
+                      onChange={(e) => setPresetId(e.target.value)}
+                      className="mb-2 h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-ink outline-none transition-colors hover:border-foreground/25 focus:border-foreground/40"
+                    >
+                      <option value="">选择蓝图…</option>
+                      {presets.map((p) => (
+                        <option key={p.presetId} value={p.presetId}>
+                          {p.skillName} · {p.name}
+                        </option>
+                      ))}
+                    </select>
+                    <label className="mb-1 block px-1 text-[10px] text-muted-foreground">
+                      绑定内容(可选)
+                    </label>
+                    <select
+                      value={contentId}
+                      onChange={(e) => setContentId(e.target.value)}
+                      className="mb-2 h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-ink outline-none transition-colors hover:border-foreground/25 focus:border-foreground/40"
+                    >
+                      <option value="">先不绑定 · 只建骨架看结构</option>
+                      {contents.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    {presetId && (
+                      <p className="mb-2 px-1 text-[10px] leading-relaxed text-muted-foreground">
+                        {presets.find((p) => p.presetId === presetId)?.description}
+                      </p>
+                    )}
+                    {!contentId && (
+                      <p className="mb-2 px-1 text-[10px] leading-relaxed text-muted-foreground">
+                        未绑定内容:先建骨架看结构,稍后在画布给「内容输入」节点绑定内容再运行。
+                      </p>
+                    )}
+                  </>
+                )}
+                {error && <p className="mb-2 px-1 text-[11px] text-vermilion">{error}</p>}
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={submitBlueprint}
+                    disabled={busy || !presetId}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-ink px-3 py-1.5 text-sm font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
+                  >
+                    {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    创建
+                  </button>
+                  <button
+                    onClick={() => {
+                      setMode("list")
+                      setError(null)
+                    }}
+                    className="rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:text-ink"
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {mode === "confirm-delete" && (
+              <div className="p-1">
+                <p className="mb-2 px-1 text-[11px] font-medium text-ink">删除工作流</p>
+                <p className="mb-3 px-1 text-[11px] leading-relaxed text-muted-foreground">
+                  确定删除「{current?.name}」?它将从列表移除(已生成的产物不受影响)。
+                </p>
+                {error && <p className="mb-2 px-1 text-[11px] text-vermilion">{error}</p>}
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={submitDelete}
+                    disabled={busy}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-destructive px-3 py-1.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+                  >
+                    {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    删除
                   </button>
                   <button
                     onClick={() => {
