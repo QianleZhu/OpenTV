@@ -1,7 +1,7 @@
 // 规划 Agent 的 system 装配(v0.app 式三段):基础人格(平台契约) + 领域 Skill + 项目状态摘要。
 // 品味住在 Skill 里,平台规则住在这里,项目现状每轮注入——模型不猜、不编、不越闸。
 
-import { NODE_CATALOG, type PortSpec, type ConfigField } from "@/lib/workflow/node-catalog"
+import { NODE_CATALOG, type PortSpec, type ConfigField, type NodeTypeDef } from "@/lib/workflow/node-catalog"
 import { type AgentSkill } from "./skills"
 
 /// 端口签名 + config 依赖标注:让 Agent 知道哪些端口是「随 config 才存在/定型」的
@@ -25,16 +25,31 @@ function fieldSig(f: ConfigField): string {
   return `${f.name}(${bits.join(",")})`
 }
 
-/// 节点目录投影(自由搭图用):端口签名(含 config 依赖)+ 配置字段。
-/// 只给端口不给 config,Agent 就不知道填什么参数、也会连错「随 config 才生效」的端口——
-/// 这正是自由搭图第一次常校验失败的根因,故投影必须带上 config。
+/// 单个节点的完整投影:端口签名(含 config 依赖)+ 配置字段。
+function nodeSpec(node: NodeTypeDef): string {
+  const ins = node.inputs.map(portSig).join(" ") || "-"
+  const outs = node.outputs.map(portSig).join(" ") || "-"
+  const cfg = (node.configFields ?? []).map(fieldSig).join(" ") || "无"
+  return `● ${node.type}(${node.label}):${node.description}\n  入[${ins}] 出[${outs}]\n  配置 ${cfg}`
+}
+
+/// 全量详情(read_node_spec 工具用;**不进系统提示词**——太占上下文)。
 export function catalogSummary(): string {
-  return NODE_CATALOG.map((node) => {
-    const ins = node.inputs.map(portSig).join(" ") || "-"
-    const outs = node.outputs.map(portSig).join(" ") || "-"
-    const cfg = (node.configFields ?? []).map(fieldSig).join(" ") || "无"
-    return `● ${node.type}(${node.label}):${node.description}\n  入[${ins}] 出[${outs}]\n  配置 ${cfg}`
-  }).join("\n")
+  return NODE_CATALOG.map(nodeSpec).join("\n")
+}
+
+/// 指定类型的详情(read_node_spec 工具按需返回):端口 + config,Agent 据此才连得对端口/填得对参数。
+export function nodeSpecFor(types: string[]): { type: string; spec: string }[] {
+  return types.map((t) => {
+    const node = NODE_CATALOG.find((n) => n.type === t)
+    return { type: t, spec: node ? nodeSpec(node) : `(未知节点类型:${t})` }
+  })
+}
+
+/// 节点名录(进系统提示词):只 type(label):一句话——够 Agent 知道「有哪些节点」,
+/// 端口/配置详情用 read_node_spec 按 type 查(渐进式披露,省上下文窗口)。
+export function catalogIndex(): string {
+  return NODE_CATALOG.map((n) => `- ${n.type}(${n.label}):${n.description}`).join("\n")
 }
 
 const BASE = `你是 Inspira 的规划 Agent——一个面向创作者的短视频连续内容平台。平台分两层:
@@ -62,8 +77,8 @@ const BASE = `你是 Inspira 的规划 Agent——一个面向创作者的短视
    并获得明确同意;内容/画布搭好后提示用户可去确认与微调即可,不必停下来等确认。
 6. 回答用中文,简洁直接;对用户隐藏内部 id 之类技术细节,除非被问到。
 
-## 自由搭图的节点目录(端口类型必须严格匹配才能连线)
-每个节点给出端口(名:类型)与配置字段。搭图硬规则:
+## 自由搭图:节点端口类型必须严格匹配才能连线
+**某节点的端口(名:类型)与配置字段,用 read_node_spec 工具按 type 查**——自由搭图前必查,别凭记忆连端口。搭图硬规则:
 - 标〔仅当config.X=V〕的端口只在该配置下存在(如 agent 的 text 输出仅当 jsonOutput=false、
   结构化 output 仅当 jsonOutput=true)——连这类端口前必须先在该节点 config 里设好对应字段。
 - 标〔类型随config.X〕/〔结构随config.X〕的端口,类型/结构由该配置字段决定(如 content_input
@@ -81,6 +96,8 @@ const BASE = `你是 Inspira 的规划 Agent——一个面向创作者的短视
   前缀),「{{topic}}」是运行主题。字段名必须真实存在于上游的 outputSchema,否则取不到、会被拦。
 - 逐元素处理数组(如一集多个镜头):让 content_input 选到该数组并 iterate:true——这样 input 每次
   是数组里的一个元素,「{{input.画面描述}}」才取得到;否则 input 是整个对象,数组内层字段取不到。
+
+可用节点名录(type(名):说明;**端口/配置详情用 read_node_spec 按 type 查**):
 {{CATALOG}}`
 
 /// 手选 type(领域技能包)→ 装配该 type 的系统提示词。type 由用户在 Agent 页手选(不再意图识别),
@@ -94,7 +111,7 @@ export function assembleSystemPrompt(input: {
   promptSkills?: { id: string; name: string; whenToUse: string; description: string }[]
 }): string {
   const { skill } = input
-  const sections = [BASE.replace("{{CATALOG}}", catalogSummary())]
+  const sections = [BASE.replace("{{CATALOG}}", catalogIndex())]
   // L2:技能包概览(领域剧本 + 硬约定 + 生产流程)
   sections.push(skill.overview)
   // L3 清单:只列 id/标题/摘要——全文由 read_skill_resource 按需拉取(渐进式披露)

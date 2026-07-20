@@ -82,6 +82,7 @@ describe("agent tools", () => {
       "instantiate_workflow_preset",
       "plan_todos",
       "read_content",
+      "read_node_spec",
       "read_run_results",
       "read_skill_resource",
       "read_workflow",
@@ -117,7 +118,7 @@ describe("agent tools", () => {
 
   it("配置只留部分工具时 read_skill_resource 仍恒开(基础设施不受开关影响)", () => {
     const tools = buildAgentTools(fakeDeps({ enabledTools: ["plan_todos"] }))
-    expect(Object.keys(tools).sort()).toEqual(["plan_todos", "read_skill_resource"])
+    expect(Object.keys(tools).sort()).toEqual(["plan_todos", "read_node_spec", "read_skill_resource"])
   })
 
   it("create_content:模板不存在被拒;合法则按模板 schema 落库(kind=模板id)", async () => {
