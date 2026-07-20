@@ -29,6 +29,7 @@ import { CONTENT_TEMPLATES, getTemplate, type ContentTemplate } from "@/lib/cont
 import { SchemaFieldsEditor } from "./schema-fields-editor"
 import { SchemaDataForm } from "./schema-data-form"
 import { ContentView } from "./content-view"
+import { CompiledPromptPreview } from "./compiled-prompt-preview"
 import { ContentTemplatePicker } from "./content-template-picker"
 import { useConfirm } from "@/components/ui/confirm-dialog"
 
@@ -331,6 +332,7 @@ export function ContentLibrary({
           </button>
         </div>
         <ContentView schema={view.schema} data={view.data} />
+        <CompiledPromptPreview data={view.data} />
         {dialog}
       </div>
     )
