@@ -7,6 +7,7 @@ import { tool, type ToolSet } from "ai"
 import { z } from "zod"
 import { getTemplate } from "@/lib/content/templates"
 import { contentCreateBody } from "@/lib/content/validation"
+import { contentDataZod, outlineSchema } from "@/lib/content/data-schema"
 import {
   createContentObject,
   updateContentObject,
@@ -124,6 +125,12 @@ function processAgentGraph(
 export function buildAgentTools(deps: AgentToolDeps): ToolSet {
   const { projectId, userId, skill, db, enabledTools, promptSkills, readSkillBody } = deps
 
+  // 选了 TYPE → create_content 强制用该类型的内容模板 schema(schema 即规范);Agent 只往字段填 data。
+  const typeTemplate = skill?.contentTemplateId ? getTemplate(skill.contentTemplateId) : undefined
+  const createContentDesc = typeTemplate
+    ? `把内容写进内容库。当前类型「${typeTemplate.name}」已固定内容 schema——你**只能按下列字段填 data**(值填中文;媒体字段填 null;不要发明字段、不要改 key)。字段清单:\n${outlineSchema(typeTemplate.schema)}`
+    : "把内容按模板写进内容库(未选类型时需传 templateId)。data 须符合模板 schema 的字段结构。"
+
   const all: ToolSet = {
     plan_todos: tool({
       description:
@@ -143,18 +150,27 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
     }),
 
     create_content: tool({
-      description:
-        "按内容模板创建内容对象(剧本/角色/分镜等落进内容库)。data 必须符合模板 schema 的字段结构;写回类媒体字段一律填 null。",
+      description: createContentDesc,
       inputSchema: z.object({
-        templateId: z.string().min(1),
         name: z.string().min(1).max(100),
         description: z.string().max(500).optional(),
+        /// 选了类型则忽略(强制用类型模板);仅在无类型时用于指定模板
+        templateId: z.string().min(1).optional(),
         data: z.record(z.string(), z.unknown()),
       }),
-      execute: async ({ templateId, name, description, data }) => {
+      execute: async ({ name, description, templateId, data }) => {
         try {
-          const template = getTemplate(templateId)
-          if (!template) return fail(`内容模板 "${templateId}" 不存在`)
+          // TYPE 固定模板;无类型才回退到传入的 templateId
+          const template = typeTemplate ?? (templateId ? getTemplate(templateId) : undefined)
+          if (!template) return fail("未确定内容模板:请先选择类型(TYPE),或传 templateId")
+          // schema 即规范:data 只能按声明字段填、类型要对、不能发明未声明字段
+          const dataCheck = contentDataZod(template.schema).safeParse(data)
+          if (!dataCheck.success) {
+            return fail(
+              "data 不符合当前类型的 schema:只能按声明字段填值,别发明字段/改 key(字段清单见本工具说明)",
+              { issues: dataCheck.error.issues.slice(0, 8) },
+            )
+          }
           const parsed = contentCreateBody.safeParse({
             name,
             kind: template.id,
@@ -177,7 +193,7 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
             },
             db,
           )
-          return { ok: true, contentId: created.id, name }
+          return { ok: true, contentId: created.id, name, templateId: template.id }
         } catch (error) {
           return fail(error instanceof Error ? error.message : String(error))
         }

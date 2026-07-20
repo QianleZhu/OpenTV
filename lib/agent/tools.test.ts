@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { buildAgentTools, type AgentToolDeps } from "./tools"
 import { comicDramaSkill } from "./skills/comic-drama"
+import { productPromoSkill } from "./skills/product-promo"
 
 /// 最小假库 + 假触发器:工具层只做编排,真实副作用全部经注入面
 function fakeDeps(over: Partial<AgentToolDeps> = {}): AgentToolDeps & {
@@ -121,22 +122,39 @@ describe("agent tools", () => {
     expect(Object.keys(tools).sort()).toEqual(["plan_todos", "read_node_spec", "read_skill_resource"])
   })
 
-  it("create_content:模板不存在被拒;合法则按模板 schema 落库(kind=模板id)", async () => {
-    const deps = fakeDeps()
+  it("create_content:选了 TYPE 则强制用其 schema;发明字段被拒;无 TYPE+无 templateId 被拒", async () => {
+    const deps = fakeDeps() // skill = comic_drama → 固定 comic_drama 模板
     const tools = buildAgentTools(deps)
-    const bad = (await call(tools, "create_content", { templateId: "nope", name: "x", data: {} })) as { ok: boolean; error?: string }
-    expect(bad.ok).toBe(false)
-    expect(bad.error).toContain("模板")
 
-    const good = (await call(tools, "create_content", {
-      templateId: "comic_drama",
-      name: "斗破测试",
-      data: { 标题: "斗破" },
-    })) as { ok: boolean; contentId: string }
+    // 合法:空 data(字段全可选)→ 按 comic_drama schema 落库,kind=模板id,schema 快照进对象
+    const good = (await call(tools, "create_content", { name: "斗破测试", data: {} })) as {
+      ok: boolean
+    }
     expect(good.ok).toBe(true)
     const row = deps.created.contents[0] as { kind: string; schema: unknown[] }
     expect(row.kind).toBe("comic_drama")
-    expect(Array.isArray(row.schema)).toBe(true) // 模板 schema 快照进对象
+    expect(Array.isArray(row.schema)).toBe(true)
+
+    // TYPE 强制:即便传别的 templateId 也被忽略,仍落成 comic_drama
+    const forced = (await call(tools, "create_content", {
+      templateId: "nope",
+      name: "x",
+      data: {},
+    })) as { ok: boolean }
+    expect(forced.ok).toBe(true)
+    expect((deps.created.contents[1] as { kind: string }).kind).toBe("comic_drama")
+
+    // 发明未声明字段 → 被 schema 严格校验拒
+    const bad = (await call(tools, "create_content", {
+      name: "x",
+      data: { __不存在的字段__: 1 },
+    })) as { ok: boolean }
+    expect(bad.ok).toBe(false)
+
+    // 无 TYPE 且无 templateId → 拒
+    const noType = buildAgentTools(fakeDeps({ skill: null }))
+    const r = (await call(noType, "create_content", { name: "x", data: {} })) as { ok: boolean }
+    expect(r.ok).toBe(false)
   })
 
   it("instantiate_workflow_preset:参数过 zod、图过校验、内容 id 注入,落库返回节点数", async () => {
@@ -250,10 +268,9 @@ describe("agent tools", () => {
   })
 
   it("read_content:读回内容对象 data;不存在则拒", async () => {
-    const deps = fakeDeps()
+    const deps = fakeDeps({ skill: productPromoSkill }) // TYPE=产品宣传片 → 固定 product_promo 模板
     const tools = buildAgentTools(deps)
     await call(tools, "create_content", {
-      templateId: "product_promo",
       name: "耳机片",
       data: { 产品名: "降噪耳机" },
     })
