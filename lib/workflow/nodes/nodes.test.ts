@@ -182,15 +182,12 @@ describe("aggregate nodes", () => {
     expect(video.videos).toEqual([{ url: "https://oss.test/b.mp4" }])
   })
 
-  it("declares five typed inputs and one array output", () => {
+  it("declares numbered image inputs (AGGREGATE_MAX=9) and one array output", () => {
     const def = node("aggregate_image")
-    expect(def.inputs.map((p) => [p.name, p.type])).toEqual([
-      ["image1", "image"],
-      ["image2", "image"],
-      ["image3", "image"],
-      ["image4", "image"],
-      ["image5", "image"],
+    expect(def.inputs.map((p) => p.name)).toEqual([
+      "image1", "image2", "image3", "image4", "image5", "image6", "image7", "image8", "image9",
     ])
+    expect(def.inputs.every((p) => p.type === "image")).toBe(true)
     expect(def.outputs).toEqual([{ name: "images", type: "image[]" }])
   })
 })

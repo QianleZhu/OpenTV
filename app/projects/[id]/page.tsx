@@ -8,6 +8,7 @@ import {
   Plug,
   ArrowUpRight,
   Sparkles,
+  Wand2,
 } from "lucide-react"
 import { prisma } from "@/lib/db"
 import { formatRelativeTime, toProjectStatus } from "@/lib/projects"
@@ -62,6 +63,7 @@ export default async function ProjectOverview({
     { href: `${base}/chat`, label: "Agent 对话", desc: "聊出下一集灵感", icon: MessagesSquare },
     { href: `${base}/workflow`, label: "工作流", desc: "看节点执行成片", icon: Workflow },
     { href: `${base}/knowledge`, label: "知识库", desc: `${KB_DOCS.length} 个资料`, icon: BookOpen },
+    { href: `${base}/skills`, label: "技巧库", desc: "提示词与手艺", icon: Wand2 },
     { href: `${base}/mcp`, label: "MCP", desc: `${connected} 个已连接`, icon: Plug },
   ]
 

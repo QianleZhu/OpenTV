@@ -5,7 +5,8 @@ import type { PortType, WorkflowNodeDefinition } from "../node-spec"
 /// 故用 5 个编号输入端口而非一个多连端口;execute 按 1→5 顺序收集已连接的,跳过空位。
 /// 一个工厂产出图片/音频/视频三个节点,静态类型、逻辑复用。
 
-const AGGREGATE_MAX = 5
+// 上限 = Seedance 参考图硬上限(9),也够装 ≤9 分镜组的成片聚合。
+const AGGREGATE_MAX = 9
 
 const KIND_LABEL: Record<"image" | "audio" | "video", string> = {
   image: "图片",

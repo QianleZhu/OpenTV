@@ -10,6 +10,7 @@ const tabs = [
   { seg: "chat", label: "对话" },
   { seg: "workflow", label: "工作流" },
   { seg: "knowledge", label: "知识库" },
+  { seg: "skills", label: "技巧库" },
   { seg: "mcp", label: "MCP" },
   { seg: "assets", label: "资产" },
 ]

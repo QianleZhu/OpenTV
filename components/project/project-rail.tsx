@@ -19,6 +19,7 @@ import {
   Users,
   PanelLeftClose,
   PanelLeftOpen,
+  Wand2,
 } from "lucide-react"
 
 const tabs = [
@@ -27,6 +28,7 @@ const tabs = [
   { seg: "content", label: "内容库", icon: Library },
   { seg: "workflow", label: "工作流", icon: Workflow },
   { seg: "knowledge", label: "知识库", icon: BookOpen },
+  { seg: "skills", label: "技巧库", icon: Wand2 },
   { seg: "mcp", label: "MCP", icon: Plug },
   { seg: "assets", label: "资产库", icon: FolderOpen },
   { seg: "team", label: "团队", icon: Users },

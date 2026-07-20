@@ -45,6 +45,7 @@ export async function PUT(
     maxTurns: patch.maxTurns,
     instructions: patch.instructions,
     tools: patch.tools,
+    enabledSkillIds: patch.enabledSkillIds,
   })
   return NextResponse.json({ config })
 }

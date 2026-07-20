@@ -63,6 +63,10 @@ export type AgentToolDeps = {
   }) => Promise<TriggerRunResult>
   /// 启用的工具名;缺省(undefined)= 全部启用。由 Agent 配置(可用工具开关)决定
   enabledTools?: readonly string[]
+  /// 为本 Agent 勾选启用的技巧库(元数据;全文经 readSkillBody 按需取)
+  promptSkills?: { id: string; name: string; description: string }[]
+  /// 按 id 取技巧全文(渐进披露;生产闭包 prisma+projectId,测试注入假件)
+  readSkillBody?: (id: string) => Promise<string | null>
 }
 
 const fail = (error: string, extra: Record<string, unknown> = {}) => ({ ok: false as const, error, ...extra })
@@ -117,7 +121,7 @@ function processAgentGraph(
 }
 
 export function buildAgentTools(deps: AgentToolDeps): ToolSet {
-  const { projectId, userId, skill, db, enabledTools } = deps
+  const { projectId, userId, skill, db, enabledTools, promptSkills, readSkillBody } = deps
 
   const all: ToolSet = {
     plan_todos: tool({
@@ -408,6 +412,24 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
         } catch (error) {
           return fail(error instanceof Error ? error.message : String(error))
         }
+      },
+    })
+  }
+
+  // read_skill 是技巧库的渐进披露入口(与 read_skill_resource 同范式):不进配置开关,有启用技巧时恒开。
+  // system 里只放技巧清单(id/名/描述),Agent 用它按需把某条技巧全文拉进上下文。
+  const skills = promptSkills ?? []
+  if (skills.length > 0 && readSkillBody) {
+    infra.read_skill = tool({
+      description:
+        "读取技巧库中某条技巧的完整内容(渐进式披露)。写分镜/生图/视频提示词等有手艺标准的步骤前,先看 system「已启用的技巧库」清单的描述,判断该用哪条,再按 id 取全文,严格照它做,别凭记忆臆造。",
+      inputSchema: z.object({ id: z.string().min(1) }),
+      execute: async ({ id }) => {
+        const meta = skills.find((s) => s.id === id)
+        if (!meta) return fail(`技巧 "${id}" 未启用或不存在`, { available: skills.map((s) => s.id) })
+        const body = await readSkillBody(id)
+        if (body == null) return fail(`技巧 "${id}" 读取失败`)
+        return { ok: true, id, name: meta.name, content: body }
       },
     })
   }

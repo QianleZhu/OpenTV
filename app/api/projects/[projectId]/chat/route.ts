@@ -31,8 +31,9 @@ import { buildAgentTools } from "@/lib/agent/tools"
 import { getAgentConfig } from "@/lib/agent/config-store"
 import { assembleSystemPrompt } from "@/lib/agent/system-prompt"
 import { buildProjectSummary } from "@/lib/agent/project-summary"
-import { resolveSkill, conversationWindow } from "@/lib/agent/intent"
-import { intentClassify } from "@/lib/agent/intent-classifier"
+import { getSkill } from "@/lib/agent/skills"
+import { filmSkill } from "@/lib/agent/skills/film"
+import { listPromptSkills, getPromptSkill } from "@/lib/skills/store"
 import { triggerWorkflowRun } from "@/lib/workflow/trigger-run"
 
 /// UIMessage 的纯文本投影(落库的 content 字段,检索/降级展示用)
@@ -83,7 +84,7 @@ export async function POST(
   if (!project) return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
 
   const body = (await request.json().catch(() => null)) as
-    | { messages?: UIMessage[]; model?: string; thinking?: boolean; sessionId?: string }
+    | { messages?: UIMessage[]; model?: string; thinking?: boolean; sessionId?: string; type?: string }
     | null
   const messages = body?.messages
   if (!Array.isArray(messages) || messages.length === 0) {
@@ -109,22 +110,36 @@ export async function POST(
   // Agent 配置(每人每项目):自定义指令 / 温度 / 最大轮次 / 可用工具
   const config = await getAgentConfig(projectId, session.user.id)
 
-  // 领域按对话锁定:已锁则直接复用;未锁则据「最近对话窗口」分类一次(跨轮意图靠它看清),
-  // 命中则落库锁定、整段对话复用后续不再重判。分类失败/未表达需求时不锁,保持通用对话。
-  const { skill, changed } = await resolveSkill({
-    lockedSkillId: chat.skillId,
-    conversation: conversationWindow(messages.map((m) => ({ role: m.role, text: textOf(m) }))),
-    classify: intentClassify,
-  })
-  if (changed && skill) {
-    await setSessionSkill(chat.id, skill.id, prisma).catch((error) =>
-      console.error("锁定会话技能包失败:", error),
+  // 类型(type)由前端手选(已删意图识别):新选覆盖并落库锁定;未带则复用会话已锁的 type,兜底微电影。
+  const selectedType = typeof body?.type === "string" ? body.type.trim() : ""
+  const skill = getSkill(selectedType) ?? getSkill(chat.skillId ?? "") ?? filmSkill
+  if (selectedType && getSkill(selectedType) && selectedType !== chat.skillId) {
+    await setSessionSkill(chat.id, selectedType, prisma).catch((error) =>
+      console.error("锁定会话类型失败:", error),
     )
   }
 
-  // system 装配:技能包(概览 + 规范清单)+ 创作者自定指令 + 项目现状
+  // 技巧库:取本 Agent 勾选启用的技巧(元数据进 system,全文经 read_skill 按需取)
+  const enabledSkills =
+    config.enabledSkillIds.length > 0
+      ? (await listPromptSkills(projectId, prisma)).filter((s) =>
+          config.enabledSkillIds.includes(s.id),
+        )
+      : []
+  const promptSkillMeta = enabledSkills.map((s) => ({
+    id: s.id,
+    name: s.name,
+    description: s.description,
+  }))
+
+  // system 装配:技能包(概览 + 规范清单)+ 技巧库清单 + 创作者自定指令 + 项目现状
   const projectSummary = await buildProjectSummary(projectId, prisma)
-  const system = assembleSystemPrompt({ skill, projectSummary, instructions: config.instructions })
+  const system = assembleSystemPrompt({
+    skill,
+    projectSummary,
+    instructions: config.instructions,
+    promptSkills: promptSkillMeta,
+  })
 
   // 模型选择:前端传规范 ID(gpt-5.1/claude-opus-4-8/gemini-3.1-pro…);getAgentModel 内部
   // 按模型族分派到对应原生 SDK。思考开关仅对 reasoning=optional 的模型下发 thinking;
@@ -152,6 +167,8 @@ export async function POST(
         db: prisma,
         triggerRun: triggerWorkflowRun,
         enabledTools: config.tools,
+        promptSkills: promptSkillMeta,
+        readSkillBody: (id) => getPromptSkill(projectId, id, prisma).then((s) => s?.body ?? null),
       }),
       // 一轮内最多调几次工具(可在 Agent 配置里改);防失控
       stopWhen: stepCountIs(config.maxTurns),

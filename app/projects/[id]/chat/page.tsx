@@ -23,6 +23,7 @@ import {
   ChevronRight,
   CircleDashed,
   ExternalLink,
+  FileText,
   ListChecks,
   Loader2,
   MessagesSquare,
@@ -35,6 +36,7 @@ import {
   SquarePen,
   Workflow,
   Wrench,
+  Wand2,
   X,
 } from "lucide-react"
 import { chatModelReasoning, modelOptions } from "@/lib/ai/model-registry"
@@ -127,6 +129,10 @@ function useStickToBottom<S extends HTMLElement, C extends HTMLElement>() {
 export default function AgentChatPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
   const [input, setInput] = useState("")
+  const [types, setTypes] = useState<{ id: string; name: string }[]>([])
+  const [selectedType, setSelectedType] = useState<string>("")
+  const [systemPrompt, setSystemPrompt] = useState<string>("")
+  const [systemPromptOpen, setSystemPromptOpen] = useState(false)
   // 初始渲染用确定的默认值(SSR 与首帧客户端一致,避免水合不匹配);
   // 挂载后再从 localStorage 恢复上次选择(见下方 effect)。
   const [model, setModel] = useState(CHAT_MODELS[0]?.value ?? "gpt-5.1")
@@ -135,6 +141,24 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
   const fileRef = useRef<HTMLInputElement>(null)
   // 贴底跟随:主消息滚动区 → scrollerRef(容器)/ contentRef(内容);逻辑全在 useStickToBottom 内
   const { scrollerRef, contentRef, scrollToBottom } = useStickToBottom<HTMLDivElement, HTMLDivElement>()
+
+  // 开发期:获取 systemPrompt 和 types
+  useEffect(() => {
+    let alive = true
+    const url = `/api/projects/${id}/agent/system-prompt${selectedType ? `?type=${selectedType}` : ""}`
+    fetch(url)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error())))
+      .then((p: { types?: { id: string; name: string }[]; selected?: string; systemPrompt?: string }) => {
+        if (!alive) return
+        if (p.types) setTypes(p.types)
+        if (p.selected && !selectedType) setSelectedType(p.selected)
+        if (p.systemPrompt) setSystemPrompt(p.systemPrompt)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [id, selectedType])
 
   // 会话列表 + 当前会话:允许切换/新建
   const [sessions, setSessions] = useState<SessionItem[]>([])
@@ -406,7 +430,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
     setAttachments([])
     setAgentNotice(null) // 新一轮:清掉上轮的重试提示
     scrollToBottom() // 主动发消息时重新贴底,即使此前上滑过也把视图拉回最新
-    void sendMessage({ text: text || "(见附件)", files }, { body: { model, thinking, sessionId: activeSessionId } })
+    void sendMessage({ text: text || "(见附件)", files }, { body: { model, thinking, sessionId: activeSessionId, type: selectedType } })
     // 新用户气泡从右侧轻微滑入
     requestAnimationFrame(() => {
       const bubbles = contentRef.current?.querySelectorAll<HTMLElement>('[data-msg="user"]')
@@ -538,7 +562,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
                     userName={session?.user?.name ?? "我"}
                     isLastAssistant={message.role === "assistant" && index === messages.length - 1}
                     busy={busy}
-                    onRegenerate={() => void regenerate({ body: { model, thinking, sessionId: activeSessionId } })}
+                    onRegenerate={() => void regenerate({ body: { model, thinking, sessionId: activeSessionId, type: selectedType } })}
                   />
                 ))}
                 {status === "submitted" && !showAgentNotice && (
@@ -564,6 +588,23 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
         {/* composer(Claude 式):附件与文本在上,左下加号、右下模型选择+发送。shrink-0 固定不压缩 */}
         <div className="shrink-0 border-t border-border px-4 py-4 sm:px-6">
           <div className="mx-auto max-w-2xl">
+            {systemPromptOpen && (
+              <div className="mb-3 flex flex-col rounded-xl border border-border bg-card shadow-sm">
+                <div className="flex shrink-0 items-center justify-between border-b border-border px-3 py-2">
+                  <span className="text-xs font-semibold text-muted-foreground">系统提示词(开发)</span>
+                  <button
+                    onClick={() => setSystemPromptOpen(false)}
+                    className="rounded-sm p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="max-h-[50vh] overflow-auto p-3">
+                  <pre className="whitespace-pre-wrap font-mono text-xs text-ink">{systemPrompt}</pre>
+                </div>
+              </div>
+            )}
+
             {uploadError && <p className="mb-2 text-xs text-destructive">{uploadError}</p>}
 
             <div className="flex flex-col gap-1.5 rounded-2xl border border-border bg-card p-3 shadow-sm focus-within:border-foreground/40">
@@ -634,6 +675,31 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
                 </button>
 
                 <div className="flex items-center gap-1.5">
+                  {types.length > 0 && (
+                    <select
+                      value={selectedType}
+                      onChange={(e) => setSelectedType(e.target.value)}
+                      title="Agent 类型(开发)"
+                      className="h-8 max-w-28 cursor-pointer truncate rounded-lg border border-border bg-background px-2 text-xs text-muted-foreground outline-none transition-colors hover:border-foreground/20 hover:text-ink focus:border-foreground/40"
+                    >
+                      {types.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    onClick={() => setSystemPromptOpen(!systemPromptOpen)}
+                    title="查看系统提示词(开发)"
+                    className={cn(
+                      "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-transparent transition-colors hover:bg-accent hover:text-ink",
+                      systemPromptOpen ? "bg-accent text-ink" : "text-muted-foreground"
+                    )}
+                  >
+                    <FileText className="h-4 w-4" />
+                  </button>
+
                   {/* 模型 + 深度思考开关都收进这个菜单(Claude 式) */}
                   <ModelMenu
                     value={model}
@@ -696,6 +762,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
 
       {configOpen && (
         <AgentConfigModal
+          projectId={id}
           config={agentConfig}
           onClose={() => setConfigOpen(false)}
           onSave={(patch) => {
@@ -819,15 +886,17 @@ function AgentCanvasPanel({
   )
 }
 
-type ConfigTab = "general" | "tools" | "knowledge"
+type ConfigTab = "general" | "tools" | "knowledge" | "skills"
 
 /// Agent 配置弹窗:宽版横向布局 + 左侧 tab 栏(常规 / 工具 / 知识库),v0 黑白卡片风。
 /// 本地草稿编辑,保存时回传补丁。
 function AgentConfigModal({
+  projectId,
   config,
   onClose,
   onSave,
 }: {
+  projectId: string
   config: AgentConfigData
   onClose: () => void
   onSave: (patch: Partial<AgentConfigData>) => void
@@ -837,6 +906,20 @@ function AgentConfigModal({
   const [temperature, setTemperature] = useState(config.temperature)
   const [maxTurns, setMaxTurns] = useState(config.maxTurns)
   const [tools, setTools] = useState<AgentToolName[]>(config.tools)
+  const [enabledSkillIds, setEnabledSkillIds] = useState<string[]>(config.enabledSkillIds || [])
+  const [skillsList, setSkillsList] = useState<{ id: string; name: string; description?: string }[]>([])
+  const [loadingSkills, setLoadingSkills] = useState(false)
+
+  useEffect(() => {
+    if (tab === "skills" && skillsList.length === 0) {
+      setLoadingSkills(true)
+      fetch(`/api/projects/${projectId}/skills`)
+        .then((r) => r.json())
+        .then((data) => setSkillsList(data.skills || []))
+        .catch(console.error)
+        .finally(() => setLoadingSkills(false))
+    }
+  }, [tab, projectId, skillsList.length])
 
   const toggleTool = (name: AgentToolName) =>
     setTools((prev) => (prev.includes(name) ? prev.filter((t) => t !== name) : [...prev, name]))
@@ -845,6 +928,7 @@ function AgentConfigModal({
     { id: "general", label: "常规", icon: SlidersHorizontal },
     { id: "tools", label: "工具", icon: Wrench },
     { id: "knowledge", label: "知识库", icon: BookText },
+    { id: "skills", label: "技巧库", icon: Wand2 },
   ]
 
   return (
@@ -988,6 +1072,54 @@ function AgentConfigModal({
                 </div>
               </div>
             )}
+
+            {tab === "skills" && (
+              <div>
+                <p className="mb-3 text-xs text-muted-foreground">勾选启用的技巧,Agent 会看到其描述、需要时读取全文。</p>
+                {loadingSkills ? (
+                  <div className="flex h-32 items-center justify-center">
+                    <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                  </div>
+                ) : skillsList.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-border py-8 text-center">
+                    <p className="text-sm text-muted-foreground">暂无技巧,可前往左侧「技巧库」添加。</p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {skillsList.map((skill) => {
+                      const on = enabledSkillIds.includes(skill.id)
+                      return (
+                        <button
+                          key={skill.id}
+                          onClick={() => setEnabledSkillIds((prev) => on ? prev.filter(id => id !== skill.id) : [...prev, skill.id])}
+                          className={cn(
+                            "flex w-full items-center justify-between rounded-xl border p-3 text-left transition-colors",
+                            on
+                              ? "border-foreground/30 bg-card shadow-sm"
+                              : "border-border bg-background hover:border-foreground/20",
+                          )}
+                        >
+                          <div className="min-w-0 pr-4">
+                            <span className="block text-sm font-medium text-ink truncate">{skill.name}</span>
+                            {skill.description && (
+                              <span className="mt-0.5 block text-xs text-muted-foreground truncate">{skill.description}</span>
+                            )}
+                          </div>
+                          <span
+                            className={cn(
+                              "flex h-5 w-9 shrink-0 items-center rounded-full px-0.5 transition-colors",
+                              on ? "justify-end bg-ink" : "justify-start bg-border"
+                            )}
+                          >
+                            <span className="h-4 w-4 rounded-full bg-paper shadow-sm" />
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1000,7 +1132,7 @@ function AgentConfigModal({
             取消
           </button>
           <button
-            onClick={() => onSave({ instructions, temperature, maxTurns, tools })}
+            onClick={() => onSave({ instructions, temperature, maxTurns, tools, enabledSkillIds })}
             className="rounded-full bg-ink px-3.5 py-1.5 text-sm text-paper transition-opacity hover:opacity-90"
           >
             保存

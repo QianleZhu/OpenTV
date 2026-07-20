@@ -2,7 +2,7 @@
 // 品味住在 Skill 里,平台规则住在这里,项目现状每轮注入——模型不猜、不编、不越闸。
 
 import { NODE_CATALOG, type PortSpec, type ConfigField } from "@/lib/workflow/node-catalog"
-import { AGENT_SKILLS, type AgentSkill } from "./skills"
+import { type AgentSkill } from "./skills"
 
 /// 端口签名 + config 依赖标注:让 Agent 知道哪些端口是「随 config 才存在/定型」的
 function portSig(p: PortSpec): string {
@@ -83,43 +83,48 @@ const BASE = `你是 Inspira 的规划 Agent——一个面向创作者的短视
   是数组里的一个元素,「{{input.画面描述}}」才取得到;否则 input 是整个对象,数组内层字段取不到。
 {{CATALOG}}`
 
+/// 手选 type(领域技能包)→ 装配该 type 的系统提示词。type 由用户在 Agent 页手选(不再意图识别),
+/// 故 skill 恒有值:平台契约(BASE)+ 该 type 的 L2 概览 + L3 规范清单 + 预设清单 + 自定指令 + 项目现状。
 export function assembleSystemPrompt(input: {
-  skill: AgentSkill | null
+  skill: AgentSkill
   projectSummary: string
   /// 创作者在 Agent 配置里写的自定义指令 / 人设(高优先级)
   instructions?: string
+  /// 为本 Agent 勾选启用的技巧库(元数据;全文经 read_skill 按需取)
+  promptSkills?: { id: string; name: string; description: string }[]
 }): string {
+  const { skill } = input
   const sections = [BASE.replace("{{CATALOG}}", catalogSummary())]
-  if (input.skill) {
-    // L2:技能包概览(领域剧本 + 硬约定 + 生产流程)
-    sections.push(input.skill.overview)
-    // L3 清单:只列 id/标题/摘要——全文由 read_skill_resource 按需拉取(渐进式披露)
-    if (input.skill.resources.length > 0) {
-      const manifest = input.skill.resources
-        .map((r) => `- ${r.id}(${r.title}):${r.summary}`)
-        .join("\n")
-      sections.push(
-        `## 可按需调取的规范(用 read_skill_resource 取全文;别凭记忆臆造标准)\n${manifest}`,
-      )
-    }
-    // 有预设 → 列出(首选 instantiate);无预设 → 明确告知走 build_workflow 自由搭
-    if (input.skill.presets.length > 0) {
-      const presets = input.skill.presets
-        .map((p) => `- ${p.id}「${p.name}」:${p.description}`)
-        .join("\n")
-      sections.push(`## 当前技能包的工作流预设(首选 instantiate_workflow_preset)\n${presets}`)
-    } else {
-      sections.push(
-        "## 当前技能包的工作流预设\n(暂无预设)——用 build_workflow 按节点目录自由组装,把上面的规范落到各节点提示词里。",
-      )
-    }
-  } else {
-    // 领域未定:进入「了解需求」引导——别在领域未明时建内容/搭图,先问清用户想做哪类视频
-    const domains = AGENT_SKILLS.map((s) => `- ${s.name}:${s.whenToUse}`).join("\n")
+  // L2:技能包概览(领域剧本 + 硬约定 + 生产流程)
+  sections.push(skill.overview)
+  // L3 清单:只列 id/标题/摘要——全文由 read_skill_resource 按需拉取(渐进式披露)
+  if (skill.resources.length > 0) {
+    const manifest = skill.resources
+      .map((r) => `- ${r.id}(${r.title}):${r.summary}`)
+      .join("\n")
     sections.push(
-      `## 还未确定创作领域\n用户尚未说清要做哪类视频。先用一两句友好地了解他想做什么类型` +
-        `(或手上的素材/目标),别在领域未明时就建内容或搭图。可供选择的领域:\n${domains}\n` +
-        `一旦用户表达明确需求,系统会自动切入对应技能包并注入其规范,你再按该领域展开。`,
+      `## 可按需调取的规范(用 read_skill_resource 取全文;别凭记忆臆造标准)\n${manifest}`,
+    )
+  }
+  // 有预设 → 列出(首选 instantiate);无预设 → 明确告知走 build_workflow 自由搭
+  if (skill.presets.length > 0) {
+    const presets = skill.presets
+      .map((p) => `- ${p.id}「${p.name}」:${p.description}`)
+      .join("\n")
+    sections.push(`## 当前技能包的工作流预设(首选 instantiate_workflow_preset)\n${presets}`)
+  } else {
+    sections.push(
+      "## 当前技能包的工作流预设\n(暂无预设)——用 build_workflow 按节点目录自由组装,把上面的规范落到各节点提示词里。",
+    )
+  }
+  // 技巧库(用户勾选启用):只放元数据清单,全文经 read_skill 按需取(渐进式披露)
+  const promptSkills = input.promptSkills ?? []
+  if (promptSkills.length > 0) {
+    const manifest = promptSkills
+      .map((s) => `- ${s.id}(${s.name}):${s.description || "(无描述)"}`)
+      .join("\n")
+    sections.push(
+      `## 已启用的技巧库(用 read_skill 按 id 取全文;先看描述判断该用哪条,写提示词/分镜前照它做)\n${manifest}`,
     )
   }
   const instructions = input.instructions?.trim()

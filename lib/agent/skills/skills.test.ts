@@ -148,13 +148,16 @@ describe("product-promo 技能包(规范集 + 逐镜头蓝图预设)", () => {
 })
 
 describe("蓝图页面接入(getPreset / listPagePresets / deriveParams)", () => {
-  it("listPagePresets 含 promo_shots(有 deriveParams 才上页)", () => {
-    expect(listPagePresets().map((p) => p.presetId)).toContain("promo_shots")
+  it("listPagePresets 含 promo_shots + film_production(有 deriveParams 才上页)", () => {
+    const ids = listPagePresets().map((p) => p.presetId)
+    expect(ids).toContain("promo_shots")
+    expect(ids).toContain("film_production")
   })
 
   it("getPreset 跨技能包按 id 找到预设", () => {
     expect(getPreset("promo_shots")?.skill.id).toBe("product_promo")
     expect(getPreset("comic_episode")?.skill.id).toBe("comic_drama")
+    expect(getPreset("film_production")?.skill.id).toBe("film")
     expect(getPreset("nope")).toBeUndefined()
   })
 
@@ -168,23 +171,53 @@ describe("蓝图页面接入(getPreset / listPagePresets / deriveParams)", () =>
   })
 })
 
-describe("film 技能包(纯规范集,无预设 → 自由搭图)", () => {
-  it("概览含三幕结构、绑定 film 模板、presets 为空", () => {
-    expect(filmSkill.overview).toContain("三幕")
+describe("film(微电影)技能包:规范集 + 哑生产蓝图预设", () => {
+  it("概览讲微电影/分镜组/创作vs生产分离,绑定 film 模板,带 film_production 预设", () => {
+    for (const kw of ["微电影", "分镜组", "生产"]) expect(filmSkill.overview).toContain(kw)
     expect(filmSkill.contentTemplateId).toBe("film")
-    expect(filmSkill.presets).toEqual([])
+    expect(filmSkill.presets.map((p) => p.id)).toContain("film_production")
   })
 
-  it("规范覆盖三幕/剧本/镜头/光影/调色/声音", () => {
+  it("film_production 蓝图:零 agent、消费定稿视频提示词、过三道闸(6 组 × 2 实体)", () => {
+    const preset = filmSkill.presets.find((p) => p.id === "film_production")!
+    const params = preset.paramsSchema.parse({ groupCount: 6, entities: ["巡岸者号", "渊蜓"] })
+    const graph = preset.build("content-x", params)
+    expect(validateGraph(graph)).toEqual({ ok: true })
+    expect(findDanglingRequiredInputs(graph)).toEqual([])
+    expect(findTemplateIssues(graph)).toEqual([])
+    // 生产图零 agent 节点(创作 vs 生产分离的硬约束)
+    expect(graph.nodes.filter((n) => n.type === "agent").length).toBe(0)
+    // 6 组 → 6 次参考图生视频;2 实体 → 2 个 asset_image;1 个 compose
+    expect(graph.nodes.filter((n) => n.type === "generate_video_reference").length).toBe(6)
+    expect(graph.nodes.filter((n) => n.type === "asset_image").length).toBe(2)
+    expect(graph.nodes.filter((n) => n.type === "compose").length).toBe(1)
+    // content_input 逐组选路径 + 一致内容 id
+    const groupSrc = graph.nodes.filter(
+      (n) => n.type === "content_input" && String(n.config?.selectorPath).startsWith("分镜组."),
+    )
+    for (const n of groupSrc) expect(n.config?.contentObjectId).toBe("content-x")
+    expect(groupSrc.map((n) => n.config?.selectorPath)).toEqual([
+      "分镜组.0",
+      "分镜组.1",
+      "分镜组.2",
+      "分镜组.3",
+      "分镜组.4",
+      "分镜组.5",
+    ])
+  })
+
+  it("film_production.deriveParams 从内容推分镜组数与角色实体", () => {
+    const preset = filmSkill.presets.find((p) => p.id === "film_production")!
+    const p = preset.paramsSchema.parse(
+      preset.deriveParams!({ 分镜组: [{}, {}, {}], 角色实体: [{ 名字: "巡岸者号" }, { 名字: "渊蜓" }] }),
+    ) as { groupCount: number; entities: string[] }
+    expect(p.groupCount).toBe(3)
+    expect(p.entities).toEqual(["巡岸者号", "渊蜓"])
+  })
+
+  it("规范覆盖结构/镜头/光影/调色/声音", () => {
     const ids = filmSkill.resources.map((r) => r.id)
-    for (const id of [
-      "three-act-spec",
-      "screenplay-spec",
-      "shot-design-spec",
-      "lighting-spec",
-      "color-spec",
-      "sound-spec",
-    ]) {
+    for (const id of ["structure-spec", "shot-design-spec", "lighting-spec", "color-spec", "sound-spec"]) {
       expect(ids).toContain(id)
     }
   })

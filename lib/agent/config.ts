@@ -39,6 +39,8 @@ export type AgentConfigData = {
   instructions: string
   /// 启用的工具名(全选即数组含全部)
   tools: AgentToolName[]
+  /// 为本 Agent 勾选启用的技巧库(PromptSkill)id;Agent 只读这些的元数据 + 按需取全文
+  enabledSkillIds: string[]
 }
 
 export const TEMPERATURE_RANGE = { min: 0, max: 2, step: 0.1 } as const
@@ -52,6 +54,7 @@ export const DEFAULT_AGENT_CONFIG: AgentConfigData = {
   maxTurns: 16,
   instructions: "",
   tools: ALL_AGENT_TOOL_NAMES,
+  enabledSkillIds: [],
 }
 
 function clamp(n: number, lo: number, hi: number): number {
@@ -72,5 +75,8 @@ export function normalizeAgentConfig(input: Partial<AgentConfigData> | null | un
     tools: Array.isArray(c.tools)
       ? (c.tools.filter((t) => allow.has(t as string)) as AgentToolName[])
       : ALL_AGENT_TOOL_NAMES,
+    enabledSkillIds: Array.isArray(c.enabledSkillIds)
+      ? c.enabledSkillIds.filter((id): id is string => typeof id === "string")
+      : [],
   }
 }

@@ -9,10 +9,20 @@
 
 ## 0. 一句话现状
 
-正在用「**内容库 + 工作流**」方式**认真制作**一条《环太平洋 · 危险流浪者号》**同人短片**(~58s,16:9,纯视听奇观)。
-**阶段 0 创意概念 + 4 个概念问题已定**(致敬向原创机甲 / 16:9+2.39黑边 / 纯SFX+音乐 / 结构待细化);
-并已装两个专业导演级提示词 skill(见 §2)。**下一步进阶段 1(逐镜详细脚本,用 skill 写导演级提示词)。**
-**不赶时间,每阶段人工审过再往下。**
+**已从「Claude 手动出片」转向「建产品功能让 Agent 出片」**(2026-07-20 下半场,见 §8 + 记忆 [[type-and-skills-modules]])。
+产品侧已建成并全绿(typecheck + 334 单测):**微电影 TYPE**(schema + 零-agent 哑生产蓝图)、
+**手选类型**(意图识别已删)+ **系统提示词查看面板**、独立 **技巧库(Skills)模块** + Agent 渐进式 `read_skill`。
+环太平洋短片本身仍是那条在做的内容(~58s,16:9);**下一步:走通产品流程做一条(手选微电影 TYPE → 起草分镜组进内容库 → 定妆 → 生产)。**
+
+> 环太平洋前期资料仍有效(§2-§6):概念、5/6 段结构、承接链、定妆方向、已验证的生产能力。
+> **单帧视觉质量未达标**(用户嫌塑料,见记忆 [[user-high-visual-quality-bar]])——换杠杆:参考图图生图 / 更强图像模型,待用户定。
+
+## 8. 产品功能(本次会话新建,全绿)
+
+- **微电影 TYPE**:内容模板 `film` 重构为「基础设定 / 氛围画质 / 分镜组[时间码·景别·构图·运镜·画面·同期声·衔接] / 定稿视频提示词」(`lib/content/templates.ts`);`filmSkill` 加 **`film_production` 零-agent 哑生产预设**(`lib/agent/skills/film.ts`);`AGGREGATE_MAX` 5→9。
+- **意图识别删除 + 手选 type**:删 `lib/agent/intent*.ts`;chat route 从前端 `type` 取 `getSkill`;新 `GET /api/projects/[id]/agent/system-prompt`(类型列表 + 装配后系统提示词,前端有选择器 + 查看面板)。
+- **技巧库(Skills)**:`PromptSkill` 模型(迁移已应用)+ store/校验/CRUD API + 独立页 `/projects/[id]/skills` + 配置弹窗 Skills tab(勾选);`AgentConfig.enabledSkillIds` + **`read_skill` 工具**(元数据进系统提示词、按需取全文);已灌 4 条种子技巧。
+- UI 交给 agy、Claude 审+集成+验证(见 [[delegate-agy-direct-edits]])。**未提交**(工作树含本次全部改动)。
 
 > 版权:同人翻拍 + 用了环太平洋主题曲——**自用/demo/练管线 OK,公开发布需授权**。别复制任何原片素材,是"AI 生成的致敬向新素材"。
 

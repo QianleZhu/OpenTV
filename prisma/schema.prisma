@@ -352,6 +352,7 @@ model Project {
   assets              Asset[]
   chatSessions        ChatSession[]
   agentConfigs        AgentConfig[]
+  promptSkills        PromptSkill[]
 
   @@unique([organizationId, slug])
   @@index([organizationId, deletedAt])
@@ -447,6 +448,9 @@ model AgentConfig {
 
   /// 启用的工具名数组(string[]);缺省视为全部启用
   tools Json?
+
+  /// 为本 Agent 勾选启用的技巧库(PromptSkill)id 数组;Agent 读其元数据、按需 read_skill 取全文
+  enabledSkillIds String[] @default([])
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -574,6 +578,50 @@ model ContentObject {
   @@index([projectId, deletedAt])
   @@index([createdById])
   @@map("content_object")
+}
+
+/// 提示词技巧库(Skills 模块,与知识库是两个模块)。项目内、用户可查看/编辑的提示词手艺文档。
+/// Agent 按 Anthropic 渐进式披露读取:系统提示词里只放元数据(name/description),需要时用
+/// read_skill 工具按 id 取全文(body)。与内置「领域技能包(AgentSkill / TYPE)」不同——
+/// 后者是代码定义、决定系统提示词;这里是用户可增删改、按 Agent 勾选启用的技巧文档。
+model PromptSkill {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属项目 ID
+  projectId String
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  /// 技巧名(元数据,进 Agent 清单,如「电影分镜 5 段法」)
+  name String
+
+  /// 一行描述 / 何时用(元数据,进 Agent 清单,让 Agent 判断要不要 read_skill 取全文)
+  description String @default("")
+
+  /// 分类标签(video / image / general…),便于筛选与展示
+  category String @default("general")
+
+  /// 技巧正文(Markdown);Agent 经 read_skill 按 id 取全文,用户在 Skills 页编辑
+  body String
+
+  /// 来源:github(从仓库拉取的技巧)| user(用户手写)
+  source String @default("user")
+
+  /// 创建人用户 ID
+  createdById String
+
+  /// 创建时间
+  createdAt DateTime @default(now())
+
+  /// 最后更新时间
+  updatedAt DateTime @updatedAt
+
+  /// 软删除时间戳,非 null 表示已删除,查询需过滤 deletedAt IS NULL
+  deletedAt DateTime?
+
+  @@index([projectId, deletedAt])
+  @@map("prompt_skill")
 }
 
 /// 工作流定义。
