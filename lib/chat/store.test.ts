@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   appendMessage,
   createSession,
+  deleteSession,
   getOrCreateDefaultSession,
   listMessages,
   type ChatStoreDatabase,
@@ -15,10 +16,12 @@ function fakeDb() {
   const db: ChatStoreDatabase = {
     chatSession: {
       async findFirst(args) {
-        const where = (args as { where: { projectId: string } }).where
-        const hit = sessions
-          .filter((s) => s.projectId === where.projectId)
-          .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0]
+        const where = (args as { where: { projectId: string; id?: string } }).where
+        const hit = where.id
+          ? sessions.find((s) => s.id === where.id && s.projectId === where.projectId)
+          : sessions
+              .filter((s) => s.projectId === where.projectId)
+              .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0]
         return hit ? { id: hit.id, title: hit.title, skillId: hit.skillId } : null
       },
       async findMany(args) {
@@ -41,6 +44,14 @@ function fakeDb() {
         if (data && typeof data.skillId === "string") hit.skillId = data.skillId
         if (!data || data.skillId === undefined) hit.updatedAt = new Date(Date.now() + ++seq) // 顶新;锁定技能包不算活跃
         return { id: hit.id }
+      },
+      async delete(args) {
+        const { where } = args as { where: { id: string } }
+        const i = sessions.findIndex((s) => s.id === where.id)
+        if (i >= 0) sessions.splice(i, 1)
+        for (let j = messages.length - 1; j >= 0; j--)
+          if (messages[j].sessionId === where.id) messages.splice(j, 1)
+        return { id: where.id }
       },
     },
     chatMessage: {
@@ -94,5 +105,17 @@ describe("chat store", () => {
     const history = await listMessages(session.id, db)
     expect(history.map((m) => m.role)).toEqual(["user", "assistant"])
     expect(history[1].parts).toEqual([{ type: "text", text: "好的" }])
+  })
+
+  it("deleteSession:校验归属后硬删,消息随之删除;不属于该项目返回 null", async () => {
+    const db = fakeDb()
+    const s = await createSession("p1", "u1", db)
+    await appendMessage({ sessionId: s.id, role: "user", content: "hi" }, db)
+    const gone = await deleteSession(s.id, "p1", db)
+    expect(gone?.id).toBe(s.id)
+    expect(await listMessages(s.id, db)).toEqual([]) // 消息级联删除
+    // 另一个项目的会话不能被本项目删
+    const s2 = await createSession("p2", "u1", db)
+    expect(await deleteSession(s2.id, "p1", db)).toBeNull()
   })
 })

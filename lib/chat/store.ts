@@ -21,6 +21,7 @@ export type ChatStoreDatabase = {
     findMany(args: unknown): Promise<ChatSessionListItem[]>
     create(args: unknown): Promise<ChatSessionSummary>
     update(args: unknown): Promise<{ id: string }>
+    delete(args: unknown): Promise<{ id: string }>
   }
   chatMessage: {
     create(args: unknown): Promise<{ id: string }>
@@ -84,6 +85,20 @@ export async function autoTitleSession(
   const title = firstUserText.replace(/\s+/g, " ").trim().slice(0, 24)
   if (!title) return
   await db.chatSession.update({ where: { id: sessionId }, data: { title } })
+}
+
+/// 删除会话(校验归属;硬删——消息随外键级联删除)。不属于该项目返回 null。
+export async function deleteSession(
+  sessionId: string,
+  projectId: string,
+  db: ChatStoreDatabase,
+): Promise<{ id: string } | null> {
+  const found = await db.chatSession.findFirst({
+    where: { id: sessionId, projectId },
+    select: { id: true, title: true, skillId: true },
+  })
+  if (!found) return null
+  return db.chatSession.delete({ where: { id: sessionId }, select: { id: true } })
 }
 
 /// 取项目的默认会话(最新一个);没有则创建

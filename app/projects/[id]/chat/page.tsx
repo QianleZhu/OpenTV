@@ -38,6 +38,7 @@ import {
   Wrench,
   Wand2,
   X,
+  Trash2,
 } from "lucide-react"
 import { chatModelReasoning, modelOptions } from "@/lib/ai/model-registry"
 import {
@@ -55,6 +56,7 @@ import { UserAvatar } from "@/components/auth/user-avatar"
 import { WorkflowEditor, type InitialRun } from "@/components/project/workflow-editor"
 import { setRailCollapsed } from "@/components/project/use-rail-collapse"
 import type { WorkflowGraph } from "@/lib/workflow/graph"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 
 const CHAT_MODELS = modelOptions("chat")
 
@@ -141,6 +143,8 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
   const fileRef = useRef<HTMLInputElement>(null)
   // 贴底跟随:主消息滚动区 → scrollerRef(容器)/ contentRef(内容);逻辑全在 useStickToBottom 内
   const { scrollerRef, contentRef, scrollToBottom } = useStickToBottom<HTMLDivElement, HTMLDivElement>()
+  
+  const { confirm, dialog } = useConfirm()
 
   // 开发期:获取 systemPrompt 和 types
   useEffect(() => {
@@ -470,6 +474,41 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
     }
   }
 
+  async function deleteSession(sid: string) {
+    if (busy) return
+    const ok = await confirm({
+      title: "确定删除此会话？",
+      danger: true,
+    })
+    if (!ok) return
+    
+    try {
+      const r = await fetch(`/api/projects/${id}/chat/sessions/${encodeURIComponent(sid)}`, { method: "DELETE" })
+      if (!r.ok) return
+      
+      const refreshReq = await fetch(`/api/projects/${id}/chat/sessions`)
+      const refreshRes = (await refreshReq.json()) as { sessions?: SessionItem[] }
+      const newSessions = refreshRes.sessions ?? []
+      setSessions(newSessions)
+      
+      if (sid === activeSessionId) {
+        if (newSessions.length > 0) {
+          void switchSession(newSessions[0].id)
+        } else {
+          const r2 = await fetch(`/api/projects/${id}/chat`)
+          if (r2.ok) {
+            const p = (await r2.json()) as { sessionId: string; messages: UIMessage[] }
+            setActiveSessionId(p.sessionId)
+            presentConversation(p.messages)
+            void refreshSessions()
+          }
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
   return (
     // 与内容/工作流页同款高度模式:min-h-0 flex-1 填充被布局约束的高度,flex-col 分区;
     // overflow-hidden 兜底,只有中间消息区(min-h-0 flex-1 overflow-y-auto)内部滚动,
@@ -525,6 +564,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
               disabled={busy}
               compact={compact}
               onSwitch={(sid) => void switchSession(sid)}
+              onDelete={deleteSession}
             />
             <button
               onClick={newConversation}
@@ -771,6 +811,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
           }}
         />
       )}
+      {dialog}
     </div>
   )
 }
@@ -912,6 +953,7 @@ function AgentConfigModal({
 
   useEffect(() => {
     if (tab === "skills" && skillsList.length === 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetching data safely
       setLoadingSkills(true)
       fetch(`/api/projects/${projectId}/skills`)
         .then((r) => r.json())
@@ -1179,12 +1221,14 @@ function SessionMenu({
   disabled,
   compact = false,
   onSwitch,
+  onDelete,
 }: {
   sessions: SessionItem[]
   activeId: string | null
   disabled: boolean
   compact?: boolean
   onSwitch: (id: string) => void
+  onDelete: (id: string) => void
 }) {
   const [open, setOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -1229,19 +1273,31 @@ function SessionMenu({
               sessions.map((s) => {
                 const active = s.id === activeId
                 return (
-                  <button
-                    key={s.id}
-                    onClick={() => {
-                      setOpen(false)
-                      onSwitch(s.id)
-                    }}
-                    className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
-                      active ? "bg-accent text-ink" : "text-foreground hover:bg-accent/60"
-                    }`}
-                  >
-                    <span className="min-w-0 flex-1 truncate">{s.title}</span>
-                    {active && <Check className="h-3.5 w-3.5 shrink-0 text-vermilion" />}
-                  </button>
+                  <div key={s.id} className="group relative flex items-center">
+                    <button
+                      onClick={() => {
+                        setOpen(false)
+                        onSwitch(s.id)
+                      }}
+                      className={`flex w-full items-center gap-2 rounded-lg py-2 pl-3 pr-8 text-left text-sm transition-colors ${
+                        active ? "bg-accent text-ink" : "text-foreground hover:bg-accent/60"
+                      }`}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{s.title}</span>
+                      {active && <Check className="h-3.5 w-3.5 shrink-0 text-vermilion" />}
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setOpen(false)
+                        onDelete(s.id)
+                      }}
+                      title="删除会话"
+                      className="absolute right-1 flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-destructive group-hover:opacity-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 )
               })
             )}

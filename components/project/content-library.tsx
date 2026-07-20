@@ -30,6 +30,7 @@ import { SchemaFieldsEditor } from "./schema-fields-editor"
 import { SchemaDataForm } from "./schema-data-form"
 import { ContentView } from "./content-view"
 import { ContentTemplatePicker } from "./content-template-picker"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 
 type ContentItem = { id: string; name: string; kind: string | null; updatedAt: string }
 
@@ -82,6 +83,8 @@ export function ContentLibrary({
   const [advanced, setAdvanced] = useState(false) // 展开「调整结构」高级区
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  
+  const { confirm, dialog } = useConfirm()
 
   const base = `/api/projects/${projectId}/content`
 
@@ -160,7 +163,12 @@ export function ContentLibrary({
   }
 
   async function remove(id: string) {
-    if (!confirm("确定删除此内容？(软删除,需要时可重建)")) return
+    const ok = await confirm({
+      title: "确定删除此内容？",
+      message: "软删除,需要时可重建",
+      danger: true,
+    })
+    if (!ok) return
     setBusy(true)
     try {
       const res = await fetch(`${base}/${id}`, { method: "DELETE" })
@@ -183,6 +191,7 @@ export function ContentLibrary({
           onPick={pickTemplate}
           onCancel={() => setPicking(false)}
         />
+        {dialog}
       </div>
     )
   }
@@ -292,6 +301,7 @@ export function ContentLibrary({
             )}
           </div>
         </div>
+        {dialog}
       </div>
     )
   }
@@ -321,6 +331,7 @@ export function ContentLibrary({
           </button>
         </div>
         <ContentView schema={view.schema} data={view.data} />
+        {dialog}
       </div>
     )
   }
@@ -392,6 +403,7 @@ export function ContentLibrary({
           })}
         </div>
       )}
+      {dialog}
     </div>
   )
 }

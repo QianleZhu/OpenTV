@@ -8,6 +8,7 @@ import {
   Trash2,
   Wand2,
 } from "lucide-react"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 
 type SkillSummary = {
   id: string
@@ -45,6 +46,7 @@ export function SkillsLibrary({
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const { confirm, dialog } = useConfirm()
 
   const base = `/api/projects/${projectId}/skills`
 
@@ -117,7 +119,11 @@ export function SkillsLibrary({
   }
 
   async function remove(id: string) {
-    if (!confirm("确定删除此技巧？")) return
+    const ok = await confirm({
+      title: "确定删除此技巧？",
+      danger: true,
+    })
+    if (!ok) return
     setBusy(true)
     try {
       const res = await fetch(`${base}/${id}`, { method: "DELETE" })
@@ -226,6 +232,7 @@ export function SkillsLibrary({
             </div>
           </div>
         </div>
+        {dialog}
       </div>
     )
   }
@@ -265,24 +272,41 @@ export function SkillsLibrary({
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
           {items.map((item) => (
-            <button
+            <div
               key={item.id}
-              onClick={() => openEdit(item.id)}
-              className="group flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-3.5 text-left shadow-sm transition-all hover:border-foreground/20 hover:shadow-md"
+              className="group relative flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-3.5 shadow-sm transition-all hover:border-foreground/20 hover:shadow-md"
             >
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground transition-colors group-hover:text-ink">
-                <Wand2 className="h-5 w-5" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium text-ink">{item.name}</span>
-                <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                  {item.category} · {item.whenToUse || item.description || "无描述"}
+              <button
+                onClick={() => openEdit(item.id)}
+                className="flex min-w-0 flex-1 items-center gap-3 text-left"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground transition-colors group-hover:text-ink">
+                  <Wand2 className="h-5 w-5" />
                 </span>
-              </span>
-            </button>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium text-ink">{item.name}</span>
+                  <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                    {item.category} · {item.whenToUse || item.description || "无描述"}
+                  </span>
+                </span>
+              </button>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation()
+                  remove(item.id)
+                }}
+                disabled={busy}
+                title="删除"
+                aria-label="删除"
+                className="shrink-0 rounded-md p-1.5 text-muted-foreground/50 opacity-0 transition-all hover:bg-accent hover:text-destructive group-hover:opacity-100 disabled:opacity-40"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
           ))}
         </div>
       )}
+      {dialog}
     </div>
   )
 }
