@@ -148,15 +148,17 @@ describe("product-promo 技能包(规范集 + 逐镜头蓝图预设)", () => {
 })
 
 describe("蓝图页面接入(getPreset / listPagePresets / deriveParams)", () => {
-  it("listPagePresets 含 promo_shots + film_production(有 deriveParams 才上页)", () => {
+  it("listPagePresets 含 promo_shots + film_keyframe + film_production(有 deriveParams 才上页)", () => {
     const ids = listPagePresets().map((p) => p.presetId)
     expect(ids).toContain("promo_shots")
+    expect(ids).toContain("film_keyframe")
     expect(ids).toContain("film_production")
   })
 
   it("getPreset 跨技能包按 id 找到预设", () => {
     expect(getPreset("promo_shots")?.skill.id).toBe("product_promo")
     expect(getPreset("comic_episode")?.skill.id).toBe("comic_drama")
+    expect(getPreset("film_keyframe")?.skill.id).toBe("film")
     expect(getPreset("film_production")?.skill.id).toBe("film")
     expect(getPreset("nope")).toBeUndefined()
   })
@@ -172,10 +174,11 @@ describe("蓝图页面接入(getPreset / listPagePresets / deriveParams)", () =>
 })
 
 describe("film(微电影)技能包:规范集 + 哑生产蓝图预设", () => {
-  it("概览讲微电影/分镜组/创作vs生产分离,绑定 film 模板,带 film_production 预设", () => {
-    for (const kw of ["微电影", "分镜组", "生产"]) expect(filmSkill.overview).toContain(kw)
+  it("概览讲微电影/分镜组/创作vs生产分离/两条线,绑定 film 模板,带 film_keyframe + film_production 预设", () => {
+    for (const kw of ["微电影", "分镜组", "生产", "film_keyframe", "film_production"]) expect(filmSkill.overview).toContain(kw)
     expect(filmSkill.contentTemplateId).toBe("film")
-    expect(filmSkill.presets.map((p) => p.id)).toContain("film_production")
+    // 顺序即流程:先定妆生图线,后视频生产线
+    expect(filmSkill.presets.map((p) => p.id)).toEqual(["film_keyframe", "film_production"])
   })
 
   it("film_production 蓝图:零 agent、消费定稿视频提示词、过三道闸(6 组 × 2 实体)", () => {
@@ -213,6 +216,37 @@ describe("film(微电影)技能包:规范集 + 哑生产蓝图预设", () => {
     ) as { groupCount: number; entities: string[] }
     expect(p.groupCount).toBe(3)
     expect(p.entities).toEqual(["巡岸者号", "渊蜓"])
+  })
+
+  it("film_keyframe 定妆生图线:逐角色 content_input→extract(keyframePrompt)→生图→预览,过校验,零 agent,只用 gpt-image-2", () => {
+    const preset = filmSkill.presets.find((p) => p.id === "film_keyframe")!
+    const graph = preset.build("content-k", preset.paramsSchema.parse({ characterCount: 2 }))
+    expect(validateGraph(graph)).toEqual({ ok: true })
+    expect(findDanglingRequiredInputs(graph)).toEqual([]) // 生图 prompt / 预览图 输入都连上
+    expect(findTemplateIssues(graph)).toEqual([])
+    expect(graph.nodes.filter((n) => n.type === "agent").length).toBe(0)
+    // 2 角色 → 2 生图 + 2 预览图
+    expect(graph.nodes.filter((n) => n.type === "generate_image").length).toBe(2)
+    expect(graph.nodes.filter((n) => n.type === "preview_image").length).toBe(2)
+    for (const n of graph.nodes.filter((n) => n.type === "generate_image"))
+      expect(n.config?.model).toBe("gpt-image-2")
+    // content_input 逐角色选路径 + 一致内容 id;extract 取 keyframePrompt
+    const src = graph.nodes.filter((n) => n.type === "content_input")
+    expect(src.map((n) => n.config?.selectorPath)).toEqual(["characters.0", "characters.1"])
+    for (const n of src) expect(n.config?.contentObjectId).toBe("content-k")
+    expect(graph.nodes.filter((n) => n.type === "extract").map((n) => n.config?.path)).toEqual([
+      "keyframePrompt",
+      "keyframePrompt",
+    ])
+  })
+
+  it("film_keyframe.deriveParams 从内容 characters 数推 characterCount(1..9)", () => {
+    const preset = filmSkill.presets.find((p) => p.id === "film_keyframe")!
+    const count = (data: unknown) =>
+      (preset.paramsSchema.parse(preset.deriveParams!(data)) as { characterCount: number }).characterCount
+    expect(count({ characters: [{}, {}, {}] })).toBe(3)
+    expect(count({ characters: new Array(12).fill({}) })).toBe(9) // 封顶 9
+    expect(count({})).toBe(1) // 无角色兜底 1
   })
 
   it("L3 只留 TYPE 专属结构规范;镜头/布光/剪辑/生图等手艺下沉到技巧库(去重)", () => {

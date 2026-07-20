@@ -15,14 +15,14 @@ const OVERVIEW = `## 微电影技能包(领域概览)
 卡音乐弧线的短片,靠镜头语言与情绪打动人。
 
 **创作(设计时)vs 生产(运行时)分离——你是设计时大脑**:
-- 你把每个分镜组的逐镜脚本(分镜[])+ 组间承接(衔接)+ 全片共享的基础设定/氛围画质,
-  汇成每组一条【定稿视频提示词】写进内容库,供人审。
-- 生产工作流是哑执行器:直接消费「视频提示词」,**零 agent 节点**。你绝不在生产图里放 agent。
+- 你为每个【角色实体】汇一条【定稿定妆图提示词】(keyframePrompt:造型+材质+关键特征+光影质感+镜头),
+  为每个【分镜组】汇一条【定稿视频提示词】(共享头 + 逐镜脚本 + 组间承接),都写进内容库供人审。
+- 生产工作流是哑执行器:直接消费这些定稿提示词,**零 agent 节点**。你绝不在生产图里放 agent。
 
 **内容载体**:微电影 内容模板(字段 key 英文,值填中文)——title / logline / characters[](name·
-refTag·form·motion·sound)/ scene / soundPolicy / styleCore·visualBase·colorGrade·cameraRules /
-negativePrompt / shotGroups[](section·music·durationSec·refImages·continuity·shots[](timecode·
-shotSize·composition·cameraMove·action·sound)·videoPrompt)。媒体字段(video/finalVideo)创作时留 null。
+refTag·form·keyframePrompt·motion·sound)/ scene / soundPolicy / styleCore·visualBase·colorGrade·
+cameraRules / negativePrompt / shotGroups[](section·music·durationSec·refImages·continuity·shots[]
+(timecode·shotSize·composition·cameraMove·action·sound)·videoPrompt)。媒体字段(video/finalVideo)创作时留 null。
 
 **开工前先确认**:题材/风格、视觉基调(机身+镜头+调色)、角色实体与参考图、分镜组数与音乐弧线、
 声音策略。简短问一轮给默认建议,再动手——设定没立住就别拆分镜。
@@ -31,9 +31,13 @@ shotSize·composition·cameraMove·action·sound)·videoPrompt)。媒体字段(v
 先看系统提示的「已启用的技巧库」清单的「何时用」,命中就用 read_skill 按 id 取全文,严格照做,别凭记忆臆造。
 本技能包内置的 read_skill_resource 只留一份「微电影结构规范」(内容合同:schema / 分镜组 / 定稿提示词 / 一致性)。
 
-**搭图**:首选蓝图预设 film_production(定妆图为参考的哑生产线:content_input→extract(视频提示词/
-时长)→参考图生视频→拼接合成),参数由内容自动推导。定妆图先在「定妆」步生成→人审→存资产,
-再到该图 asset_image 节点绑定;运行前务必绑好,否则参考图生视频缺参考图会报错。
+**搭图 = 两条线协同,顺序不能乱**(都用 instantiate_workflow_preset,参数由内容自动推导):
+① 定妆生图线 film_keyframe:逐个角色消费 keyframePrompt → 生图 → 预览。跑完人审:在运行结果里挑
+   满意的图「保存到素材库」(必需的人审闸,过了才进下一步)。
+② 视频生产线 film_production:把上一步存进素材库的定妆图绑定到各 asset_image 节点 →
+   content_input→extract(视频提示词/时长)→参考图生视频→拼接合成。运行前务必绑好定妆图,
+   否则参考图生视频缺参考图会报错。
+别把生图和生视频塞进一张图——定妆图先人审再进生产,是硬闸(创作 vs 生产分离)。
 
 **人工闸**:触发任何运行(run_workflow)前必须先说明将发生什么、大约花费并获得明确同意——
 运行消耗真实费用。内容/画布搭好后提示用户去确认微调即可,不要停下来等确认。`
@@ -43,10 +47,19 @@ shotSize·composition·cameraMove·action·sound)·videoPrompt)。媒体字段(v
 const STRUCTURE_SPEC = `# 微电影结构规范(分镜组 + 定稿提示词)
 
 ## 内容结构(微电影模板;字段 key 英文,工作流路径直接用)
-title(片名)/ logline(一句话故事)/ characters[](角色实体:name·refTag·form·motion·sound)/
+title(片名)/ logline(一句话故事)/ characters[](角色实体:name·refTag·form·keyframePrompt·motion·sound)/
 scene(场景)/ soundPolicy(声音总则)/ styleCore·visualBase·colorGrade·cameraRules(氛围与画质)/
 negativePrompt(负面词)/ shotGroups[](分镜组:section·music·durationSec·refImages·continuity·
   shots[](分镜:timecode·shotSize·composition·cameraMove·action·sound)·videoPrompt)。
+
+## 两条生产线(顺序:先定妆生图、后视频生产)
+① film_keyframe(定妆生图线):逐角色消费 keyframePrompt → 生图 → 预览 → 人审挑图存素材库。
+② film_production(视频生产线):绑定定妆图 → 逐组参考图生视频 → 合成。定妆图必须先人审通过再进 ②。
+
+## 定稿「定妆图提示词」怎么汇成(keyframePrompt,设计时你来做)
+一条 = 【主体造型:材质/结构/关键辨识特征(离 IP 足够远)】+【全片共享的视觉基调/调色(与 visualBase·colorGrade 一致)】
++【光影质感:主光/轮廓光/环境反射/次表面等具体物理事实,忌塑料感/游戏CG】+【镜头:真实机身+镜头焦段】+【负面】。
+按技巧库的「生图/画面质感」规范写(read_skill 取全文),别堆「电影级/超写实/8K」这类空词。
 
 ## 分镜组 = 一次参考图生视频调用(4-15s)
 每组内用「分镜」逐段写(时间码 mm:ss-mm:ss + 景别/构图/运镜/画面/同期声),相邻分镜首尾相接;
@@ -148,7 +161,68 @@ function buildFilmGraph(contentId: string, raw: unknown): WorkflowGraph {
   return { nodes, edges }
 }
 
+/* ---------------- 蓝图预设 film_keyframe:定妆生图线(先跑,产出定妆图给人审)---------------- */
+// 逐个角色消费内容库定稿的「定妆图提示词」(characters[].keyframePrompt)→ 生图 → 预览。
+// 跑完人审:在运行结果里挑满意的图「保存到素材库」(source=promoted),再供视频生产线 asset_image 绑定。
+// 与生产线拆成两张图是硬闸:定妆图必须先人审通过,才进后续生产(创作 vs 生产分离)。
+
+/// 角色切片的输出结构(content_input.outputSchema):定妆线下游取 keyframePrompt 生图
+const CHAR_OUT = [
+  { key: "name", type: "string", description: "角色名" },
+  { key: "refTag", type: "string", description: "参考图标签 @图片N" },
+  { key: "form", type: "string", description: "形态细节" },
+  { key: "keyframePrompt", type: "string", description: "定稿定妆图提示词(生图直接消费)" },
+]
+
+const keyframeParams = z.object({
+  /// 生图的前 N 个角色实体(每个 → 一条独立生图支线);上限 9
+  characterCount: z.number().int().min(1).max(9).default(1),
+  /// 画幅:定妆图多为主体居中,默认方图;可改横/竖
+  size: z.enum(["1:1", "16:9", "9:16"]).default("1:1"),
+  /// gpt-image-2 质量档位
+  quality: z.enum(["low", "medium", "high"]).default("high"),
+})
+
+function buildKeyframeGraph(contentId: string, raw: unknown): WorkflowGraph {
+  const params = keyframeParams.parse(raw)
+  const nodes: GraphNode[] = []
+  const edges: GraphEdge[] = []
+
+  // 每个角色一条独立支线:content_input(第 i 个角色)→ extract(定妆图提示词)→ 生图 → 预览
+  for (let i = 0; i < params.characterCount; i++) {
+    const p = `c${i + 1}`
+    const y = i * 320
+    nodes.push(
+      { id: `${p}_src`, type: "content_input", position: { x: 0, y }, config: { contentObjectId: contentId, selectorPath: `characters.${i}`, iterate: false, outputSchema: CHAR_OUT } },
+      { id: `${p}_prompt`, type: "extract", position: { x: 360, y }, config: { path: "keyframePrompt" } },
+      { id: `${p}_img`, type: "generate_image", position: { x: 720, y }, config: { model: "gpt-image-2", size: params.size, quality: params.quality, timeout: 300 } },
+      { id: `${p}_pv`, type: "preview_image", position: { x: 1080, y }, config: {} },
+    )
+    edges.push(
+      { id: `${p}_e1`, source: `${p}_src`, sourcePort: "output", target: `${p}_prompt`, targetPort: "data" },
+      { id: `${p}_e2`, source: `${p}_prompt`, sourcePort: "text", target: `${p}_img`, targetPort: "prompt" },
+      { id: `${p}_e3`, source: `${p}_img`, sourcePort: "image", target: `${p}_pv`, targetPort: "image" },
+    )
+  }
+
+  return { nodes, edges }
+}
+
 const presets: WorkflowPreset[] = [
+  {
+    id: "film_keyframe",
+    name: "微电影 · 定妆生图线(逐角色生图 + 预览)",
+    description:
+      "第一步(先跑这条):逐个角色消费内容库定稿的『定妆图提示词』(keyframePrompt)生图并预览。跑完在运行结果里挑满意的图『保存到素材库』(必需人审闸),再供视频生产线 asset_image 绑定。参数由内容自动推导(角色数)。",
+    paramsSchema: keyframeParams,
+    build: buildKeyframeGraph,
+    /// 页面一键建:角色数从内容 characters[] 自动推导(封顶 9)
+    deriveParams(contentData) {
+      const d = contentData as { characters?: unknown[] } | null
+      const count = Array.isArray(d?.characters) ? d!.characters.length : 0
+      return { characterCount: Math.min(Math.max(count, 1), 9), size: "1:1", quality: "high" }
+    },
+  },
   {
     id: "film_production",
     name: "微电影 · 哑生产线(参考图生视频 + 合成)",
