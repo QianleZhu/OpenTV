@@ -87,8 +87,8 @@ describe.skipIf(!enabled || !apiKey)("Agent 循环真实模型(计费,需 RUN_AG
       console.log("工具调用序列:", toolNames.join(" → "))
       console.log("落库内容对象:", contents.length, "工作流:", workflows.length)
 
-      // 契约:至少调用了 create_content 且内容真的进了(假)库,kind = 漫剧模板
-      expect(toolNames).toContain("create_content")
+      // 契约:至少调用了 upsert_content 且内容真的进了(假)库,kind = 漫剧模板
+      expect(toolNames).toContain("upsert_content")
       expect(contents.length).toBeGreaterThan(0)
       expect((contents[0] as { kind?: string }).kind).toBe("comic_drama")
       // 计划先行(plan_todos)是 system 铁律,真模型应遵守

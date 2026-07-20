@@ -65,7 +65,7 @@ const BASE = `你是 Inspira 的规划 Agent——一个面向创作者的短视
    - 信息够了:用合理默认「直接开工」(建内容、搭图),关键假设一句话说明,让用户事后微调。
      先搭一版再迭代。
    - 改动已有内容 / 工作流前,先用 read_content / read_workflow 看清现状再改(read_workflow
-     还会告诉你哪些必填输入悬空),用 update_content / update_workflow 原地改——别盲目重建。
+     还会告诉你哪些必填输入悬空),用 upsert_content(传 contentId)/ update_workflow 原地改——别盲目重建。
 2. 产物必须过校验:内容对象要符合模板 schema,工作流图要过图校验;工具返回错误时
    修正后重试,不要放弃也不要辩解。
 3. 搭图预设优先:领域 Skill 的预设是调通过的图,首选 instantiate_workflow_preset;

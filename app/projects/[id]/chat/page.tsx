@@ -1706,7 +1706,8 @@ type ToolPart = {
 
 const TOOL_LABEL: Record<string, string> = {
   plan_todos: "任务清单",
-  create_content: "写入内容库",
+  upsert_content: "写入/更新内容库",
+  create_content: "写入内容库", // 历史会话的旧工具名(已并入 upsert_content)
   update_content: "更新内容",
   instantiate_workflow_preset: "实例化工作流预设",
   build_workflow: "搭建工作流",
@@ -1777,7 +1778,7 @@ function ToolCardBody({ part, projectId }: { part: ToolPart; projectId: string }
   }
 
   if (output?.ok === true) {
-    if (name === "create_content" || name === "update_content") {
+    if (name === "upsert_content" || name === "create_content" || name === "update_content") {
       return (
         <ResultCard
           icon={<BookText className="h-3.5 w-3.5" />}

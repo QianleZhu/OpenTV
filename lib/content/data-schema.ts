@@ -1,7 +1,7 @@
 // 把内容模板的 SchemaFieldRow[] 转成:
 //  ① contentDataZod —— 一个 zod 校验器,校验 Agent 填的 data 是否符合该 TYPE 的 schema
 //     (字段类型要对、**不能发明未声明的字段**);字段全 optional(允许增量填、人审补全),媒体字段可为 null。
-//  ② outlineSchema —— 一份紧凑的字段大纲(带中文 description),放进 create_content 工具说明,
+//  ② outlineSchema —— 一份紧凑的字段大纲(带中文 description),放进 upsert_content 工具说明,
 //     让 Agent 在调用「写入内容库」前就知道「只能往这些字段填值」(相当于把 json_schema 摆在它面前)。
 
 import { z } from "zod"

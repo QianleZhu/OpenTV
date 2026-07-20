@@ -79,7 +79,6 @@ describe("agent tools", () => {
     const tools = buildAgentTools(fakeDeps())
     expect(Object.keys(tools).sort()).toEqual([
       "build_workflow",
-      "create_content",
       "instantiate_workflow_preset",
       "plan_todos",
       "read_content",
@@ -88,8 +87,8 @@ describe("agent tools", () => {
       "read_skill_resource",
       "read_workflow",
       "run_workflow",
-      "update_content",
       "update_workflow",
+      "upsert_content",
     ])
   })
 
@@ -135,38 +134,45 @@ describe("agent tools", () => {
     expect(Object.keys(tools).sort()).toEqual(["plan_todos", "read_node_spec", "read_skill_resource"])
   })
 
-  it("create_content:选了 TYPE 则强制用其 schema;发明字段被拒;无 TYPE+无 templateId 被拒", async () => {
+  it("upsert_content:无 id 按当前 TYPE schema 新建;有 id 原地更新;发明字段被拒;无 TYPE 新建被拒", async () => {
     const deps = fakeDeps() // skill = comic_drama → 固定 comic_drama 模板
     const tools = buildAgentTools(deps)
 
-    // 合法:空 data(字段全可选)→ 按 comic_drama schema 落库,kind=模板id,schema 快照进对象
-    const good = (await call(tools, "create_content", { name: "斗破测试", data: {} })) as {
+    // 新建(无 contentId):空 data(字段全可选)→ 按 comic_drama schema 落库,kind=模板id,schema 快照进对象
+    const good = (await call(tools, "upsert_content", { name: "斗破测试", data: {} })) as {
       ok: boolean
+      contentId: string
+      created?: boolean
     }
     expect(good.ok).toBe(true)
+    expect(good.created).toBe(true)
     const row = deps.created.contents[0] as { kind: string; schema: unknown[] }
     expect(row.kind).toBe("comic_drama")
     expect(Array.isArray(row.schema)).toBe(true)
 
-    // TYPE 强制:即便传别的 templateId 也被忽略,仍落成 comic_drama
-    const forced = (await call(tools, "create_content", {
-      templateId: "nope",
-      name: "x",
-      data: {},
-    })) as { ok: boolean }
-    expect(forced.ok).toBe(true)
-    expect((deps.created.contents[1] as { kind: string }).kind).toBe("comic_drama")
+    // 更新(传 contentId):按该对象自己的 schema 校验后原地改 data,不新建
+    const upd = (await call(tools, "upsert_content", { contentId: good.contentId, data: {} })) as {
+      ok: boolean
+      updated?: boolean
+    }
+    expect(upd.ok).toBe(true)
+    expect(upd.updated).toBe(true)
+    expect(deps.created.contents.length).toBe(1) // 仍只有一条,没有新建
 
-    // 发明未声明字段 → 被 schema 严格校验拒
-    const bad = (await call(tools, "create_content", {
+    // 更新不存在的 id → 拒
+    const nope = (await call(tools, "upsert_content", { contentId: "nope", data: {} })) as { ok: boolean }
+    expect(nope.ok).toBe(false)
+
+    // 新建时发明未声明字段 → 被 schema 严格校验拒
+    const bad = (await call(tools, "upsert_content", {
       name: "x",
       data: { __不存在的字段__: 1 },
     })) as { ok: boolean }
     expect(bad.ok).toBe(false)
 
-    // 无 TYPE 且无 templateId → 拒
+    // 无 TYPE 且是新建(无 contentId)→ 拒
     const noType = buildAgentTools(fakeDeps({ skill: null }))
-    const r = (await call(noType, "create_content", { name: "x", data: {} })) as { ok: boolean }
+    const r = (await call(noType, "upsert_content", { name: "x", data: {} })) as { ok: boolean }
     expect(r.ok).toBe(false)
   })
 
@@ -283,7 +289,7 @@ describe("agent tools", () => {
   it("read_content:读回内容对象 data;不存在则拒", async () => {
     const deps = fakeDeps({ skill: productPromoSkill }) // TYPE=产品宣传片 → 固定 product_promo 模板
     const tools = buildAgentTools(deps)
-    await call(tools, "create_content", {
+    await call(tools, "upsert_content", {
       name: "耳机片",
       data: { 产品名: "降噪耳机" },
     })

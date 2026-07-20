@@ -4,9 +4,8 @@
 /// 可配置的工具名(与 buildAgentTools 的键一一对应)
 export type AgentToolName =
   | "plan_todos"
-  | "create_content"
+  | "upsert_content"
   | "read_content"
-  | "update_content"
   | "instantiate_workflow_preset"
   | "build_workflow"
   | "read_workflow"
@@ -17,9 +16,8 @@ export type AgentToolName =
 /// 工具目录:配置弹窗勾选用(名 + 展示名 + 一句说明)
 export const AGENT_TOOL_CATALOG: { name: AgentToolName; label: string; desc: string }[] = [
   { name: "plan_todos", label: "任务清单", desc: "列计划、逐项推进" },
-  { name: "create_content", label: "写入内容库", desc: "创建剧本 / 角色 / 分镜等" },
+  { name: "upsert_content", label: "写入/更新内容库", desc: "新建或更新内容对象(有 id 则更新)" },
   { name: "read_content", label: "读取内容", desc: "读回内容对象再改" },
-  { name: "update_content", label: "更新内容", desc: "修改已有内容对象" },
   { name: "instantiate_workflow_preset", label: "实例化工作流预设", desc: "从 Skill 预设建图" },
   { name: "build_workflow", label: "自由搭建工作流", desc: "按节点目录组装图" },
   { name: "read_workflow", label: "读取工作流", desc: "读回图的节点/连线/配置" },
@@ -73,7 +71,15 @@ export function normalizeAgentConfig(input: Partial<AgentConfigData> | null | un
     maxTurns: Math.round(clamp(Number(c.maxTurns), MAX_TURNS_RANGE.min, MAX_TURNS_RANGE.max)),
     instructions: typeof c.instructions === "string" ? c.instructions.slice(0, INSTRUCTIONS_MAXLEN) : "",
     tools: Array.isArray(c.tools)
-      ? (c.tools.filter((t) => allow.has(t as string)) as AgentToolName[])
+      ? ([
+          ...new Set(
+            // 旧配置里的 create_content/update_content 已合并为 upsert_content
+            c.tools.map((t) => {
+              const s = t as string
+              return s === "create_content" || s === "update_content" ? "upsert_content" : s
+            }),
+          ),
+        ].filter((t) => allow.has(t)) as AgentToolName[])
       : ALL_AGENT_TOOL_NAMES,
     enabledSkillIds: Array.isArray(c.enabledSkillIds)
       ? c.enabledSkillIds.filter((id): id is string => typeof id === "string")

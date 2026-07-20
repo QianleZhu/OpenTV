@@ -55,7 +55,7 @@ export type AgentSkill = {
   overview: string
   /// L3:按需披露的规范/脚本/mcp(清单进 system,全文经 read_skill_resource 调取)
   resources: SkillResource[]
-  /// 推荐的内容模板 id(create_content 首选)
+  /// 推荐的内容模板 id(upsert_content 首选)
   contentTemplateId?: string
   /// 已验证的工作流预设
   presets: WorkflowPreset[]

@@ -125,11 +125,13 @@ function processAgentGraph(
 export function buildAgentTools(deps: AgentToolDeps): ToolSet {
   const { projectId, userId, skill, db, enabledTools, promptSkills, readSkillBody } = deps
 
-  // 选了 TYPE → create_content 强制用该类型的内容模板 schema(schema 即规范);Agent 只往字段填 data。
+  // 选了 TYPE → upsert_content 用该类型的内容模板 schema(schema 即规范);Agent 只往字段填 data。
   const typeTemplate = skill?.contentTemplateId ? getTemplate(skill.contentTemplateId) : undefined
-  const createContentDesc = typeTemplate
-    ? `把内容写进内容库。当前类型「${typeTemplate.name}」已固定内容 schema——你**只能按下列字段填 data**(值填中文;媒体字段填 null;不要发明字段、不要改 key)。字段清单:\n${outlineSchema(typeTemplate.schema)}`
-    : "把内容按模板写进内容库(未选类型时需传 templateId)。data 须符合模板 schema 的字段结构。"
+  const upsertContentDesc =
+    (typeTemplate
+      ? `把内容写进内容库(新建或更新)。当前类型「${typeTemplate.name}」已固定 schema——**只能按下列字段填 data**(值填中文;媒体字段填 null;不要发明字段、不要改 key)。字段清单:\n${outlineSchema(typeTemplate.schema)}`
+      : "把内容写进内容库(新建或更新)。data 须符合内容 schema 的字段结构。") +
+    "\n传 contentId = 更新该对象 data(按它自己的 schema 校验);不传 = 新建(需 name,用当前类型 schema)。"
 
   const all: ToolSet = {
     plan_todos: tool({
@@ -149,33 +151,49 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
       execute: async ({ todos }) => ({ ok: true, todos }),
     }),
 
-    create_content: tool({
-      description: createContentDesc,
+    // upsert:传 contentId=更新(按该对象自己的 schema 校验),不传=新建(用当前 TYPE schema)。
+    upsert_content: tool({
+      description: upsertContentDesc,
       inputSchema: z.object({
-        name: z.string().min(1).max(100),
+        contentId: z.string().min(1).optional(),
+        name: z.string().min(1).max(100).optional(),
         description: z.string().max(500).optional(),
-        /// 选了类型则忽略(强制用类型模板);仅在无类型时用于指定模板
-        templateId: z.string().min(1).optional(),
         data: z.record(z.string(), z.unknown()),
       }),
-      execute: async ({ name, description, templateId, data }) => {
+      execute: async ({ contentId, name, description, data }) => {
         try {
-          // TYPE 固定模板;无类型才回退到传入的 templateId
-          const template = typeTemplate ?? (templateId ? getTemplate(templateId) : undefined)
-          if (!template) return fail("未确定内容模板:请先选择类型(TYPE),或传 templateId")
-          // schema 即规范:data 只能按声明字段填、类型要对、不能发明未声明字段
-          const dataCheck = contentDataZod(template.schema).safeParse(data)
-          if (!dataCheck.success) {
+          if (contentId) {
+            // 更新:读回拿该对象的 schema 校验 data
+            const obj = await getContentObject(projectId, contentId, db)
+            if (!obj) return fail("内容对象不存在或不属于本项目")
+            const check = contentDataZod(obj.schema).safeParse(data)
+            if (!check.success) {
+              return fail("data 不符合该内容的 schema:按声明字段填,别发明字段/改 key", {
+                issues: check.error.issues.slice(0, 8),
+              })
+            }
+            const patch: { data: unknown; name?: string; description?: string | null } = { data }
+            if (name !== undefined) patch.name = name
+            if (description !== undefined) patch.description = description
+            const updated = await updateContentObject({ projectId, id: contentId, patch }, db)
+            if (!updated) return fail("内容对象不存在或不属于本项目")
+            return { ok: true, contentId, updated: true }
+          }
+          // 新建:用当前 TYPE 的模板 schema(schema 即规范)
+          if (!typeTemplate) return fail("未确定内容模板:请先选择类型(TYPE)")
+          if (!name) return fail("新建内容需要 name")
+          const check = contentDataZod(typeTemplate.schema).safeParse(data)
+          if (!check.success) {
             return fail(
               "data 不符合当前类型的 schema:只能按声明字段填值,别发明字段/改 key(字段清单见本工具说明)",
-              { issues: dataCheck.error.issues.slice(0, 8) },
+              { issues: check.error.issues.slice(0, 8) },
             )
           }
           const parsed = contentCreateBody.safeParse({
             name,
-            kind: template.id,
+            kind: typeTemplate.id,
             description,
-            schema: template.schema,
+            schema: typeTemplate.schema,
             data,
           })
           if (!parsed.success) {
@@ -186,31 +204,14 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
               projectId,
               createdById: userId,
               name,
-              kind: template.id,
+              kind: typeTemplate.id,
               description: description ?? null,
-              schema: template.schema,
+              schema: typeTemplate.schema,
               data,
             },
             db,
           )
-          return { ok: true, contentId: created.id, name, templateId: template.id }
-        } catch (error) {
-          return fail(error instanceof Error ? error.message : String(error))
-        }
-      },
-    }),
-
-    update_content: tool({
-      description: "整体替换某个内容对象的 data(修改剧本/补字段)。先读清当前内容再改,别凭记忆。",
-      inputSchema: z.object({
-        contentId: z.string().min(1),
-        data: z.record(z.string(), z.unknown()),
-      }),
-      execute: async ({ contentId, data }) => {
-        try {
-          const updated = await updateContentObject({ projectId, id: contentId, patch: { data } }, db)
-          if (!updated) return fail("内容对象不存在或不属于本项目")
-          return { ok: true, contentId }
+          return { ok: true, contentId: created.id, name, created: true, templateId: typeTemplate.id }
         } catch (error) {
           return fail(error instanceof Error ? error.message : String(error))
         }
@@ -339,7 +340,7 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
 
     read_content: tool({
       description:
-        "读回某个内容对象的完整 data(改内容前先读,别凭记忆;id 见项目现状 / create_content 返回)。",
+        "读回某个内容对象的完整 data(改内容前先读,别凭记忆;id 见项目现状 / upsert_content 返回)。",
       inputSchema: z.object({ contentId: z.string().min(1) }),
       execute: async ({ contentId }) => {
         try {
