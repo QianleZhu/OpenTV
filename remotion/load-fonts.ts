@@ -3,7 +3,8 @@
 // 从根上解决"无头 chromium 不带中文字体 → 中文变豆腐"的问题。
 import { continueRender, delayRender, staticFile } from "remotion"
 
-const handle = delayRender("load-noto-sans-sc")
+// 超时放宽到 120s:60s 成片渲染会开多个并行标签页,每个都要加载字体,默认 28s 易超时
+const handle = delayRender("load-noto-sans-sc", { timeoutInMilliseconds: 120_000 })
 
 const font = new FontFace(
   "Noto Sans SC",

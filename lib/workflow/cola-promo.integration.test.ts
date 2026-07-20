@@ -42,6 +42,7 @@ function readOut(prefix: string): string {
 const GROUP_SCHEMA = [
   { key: "场景", type: "string", description: "本组场景/环境" },
   { key: "运镜", type: "string", description: "整体运镜风格" },
+  { key: "衔接", type: "string", description: "如何承接上一组的色调/能量/运动方向(首组留空)" },
   { key: "时长秒", type: "number", description: "本组时长(4-15)" },
   {
     key: "分镜",
@@ -78,41 +79,74 @@ const CONTENT_SCHEMA = [
 const CONTENT_DATA = {
   产品名: "经典可乐",
   一句话主张: "年轻,就要够爽",
-  画面基调: "黑金电影感 · 高对比 · 金色轮廓光 · premium · 鲜明活力",
-  英雄图方向: "冰镇经典红罐,水珠,冰块,黑金布光,电影级产品广告特写",
+  画面基调:
+    "黑金电影质感 · 高对比 · 金色轮廓光 · 胶片颗粒 · 浅景深 · 暖金与冷蓝对撞 · premium 商业广告级 · 鲜明活力",
+  英雄图方向: "冰镇经典红罐,水珠凝结,金色顶盖,深黑背景金色轮廓光,冰块点缀,微距锐利",
+  // 5 组 × 12s = 60s;一条连续弧线:破晓唤醒 → 街头热浪 → 霓虹夜 → 黄昏相聚 → 海边高潮+产品收尾。
+  // 每组「衔接」显式承接上一组结尾的色调/能量/运动。
   分镜组: [
     {
-      场景: "黄昏城市街头篮球场,暖金逆光,水泥地反光",
-      运镜: "跟拍 + 微升格,快切多机位",
-      时长秒: 6,
+      场景: "城市黎明,高楼天台与玻璃幕墙,第一缕金色晨光穿薄雾",
+      运镜: "由静到动:大远景极缓推进 → 产品微距 → 人物中近景",
+      衔接: "",
+      时长秒: 12,
       分镜: [
-        { 起止秒: "0-1.5秒", 画面描述: "广角:年轻球员起跳扣篮,汗水在金色逆光中飞溅" },
-        { 起止秒: "1.5-3.5秒", 画面描述: "篮筐下低角度仰拍:球穿网瞬间,升格慢镜" },
-        { 起止秒: "3.5-6秒", 画面描述: "特写:球员落地仰头畅饮冰镇可乐,喉结滚动,水珠沿罐身滑落" },
+        { 起止秒: "0-3秒", 画面描述: "大远景:城市天际线黎明微光,金色阳光刺破薄雾,镜头极缓推进,冷蓝天空边缘渐暖,胶片颗粒" },
+        { 起止秒: "3-7秒", 画面描述: "微距特写:冰镇可乐罐立于天台栏杆,水珠沿罐身滚落,金色轮廓光勾勒,背景城市虚化成金色光斑" },
+        { 起止秒: "7-12秒", 画面描述: "中近景:年轻人逆光拉环开罐,雾气升腾,仰头畅饮,喉结滚动,晨光在脸颊描金边,风吹发丝" },
+      ],
+      口播字幕: "新的一天,从这一口开始",
+      视频: null,
+    },
+    {
+      场景: "正午城市街头篮球场与滑板巷道,烈日暖调,水泥地反光",
+      运镜: "跟拍 + 升格 + 甩镜快切,多机位,动感强烈",
+      衔接: "接上一组畅饮后的畅快能量,镜头从饮者脸部向右甩镜,顺势切入烈日街头;色调由清晨柔金转为正午高对比暖色,能量陡然升级",
+      时长秒: 12,
+      分镜: [
+        { 起止秒: "0-3秒", 画面描述: "甩镜入场,广角跟拍年轻人街头运球突破,汗水在阳光下飞溅,升格" },
+        { 起止秒: "3-6秒", 画面描述: "篮筐下低角度仰拍,扣篮球穿网瞬间,升格慢镜,逆光尘埃" },
+        { 起止秒: "6-9秒", 画面描述: "硬切,滑板少年贴地滑行,贴地跟拍,手握冰镇可乐,巷道涂鸦飞速掠过" },
+        { 起止秒: "9-12秒", 画面描述: "特写,少年腾空抓板同时仰头灌一口可乐,水珠飞溅,定格微升格" },
       ],
       口播字幕: "热爱,从不停歇",
       视频: null,
     },
     {
-      场景: "纯黑影棚,黑金布光,冰块与反光台面",
-      运镜: "macro 侧移 + 极缓推近",
-      时长秒: 5,
+      场景: "入夜城市,livehouse 与天桥霓虹,湿漉街道倒影,赛博紫红蓝",
+      运镜: "手持穿越人群 + 甩镜 + 追焦光轨,快切",
+      衔接: "接上一组腾空定格,由白日烈日直接昼夜转场切入夜色霓虹;暖调转为霓虹紫红蓝,能量从运动转为躁动的夜",
+      时长秒: 12,
       分镜: [
-        { 起止秒: "0-2.5秒", 画面描述: "极致产品特写:冰镇可乐罐,水珠滚落,金色轮廓光勾勒罐身,气泡上升" },
-        { 起止秒: "2.5-5秒", 画面描述: "开罐瞬间:拉环开启,雾气升腾,气泡炸开,慢镜" },
+        { 起止秒: "0-4秒", 画面描述: "手持穿越 livehouse 人群,霓虹频闪,人群跃动剪影,可乐在灯光下举起成剪影" },
+        { 起止秒: "4-7秒", 画面描述: "脸部特写随鼓点晃动,霓虹在皮肤上流动,汗光,浅景深" },
+        { 起止秒: "7-12秒", 画面描述: "切夜骑,追焦拍摄,城市霓虹拉出光轨拖尾,手握可乐,湿地倒影,速度感" },
       ],
-      口播字幕: "冰爽,一触即发",
+      口播字幕: "夜色再长,活力不减",
       视频: null,
     },
     {
-      场景: "海边黄昏,一群年轻人,暖金逆光,尘埃光斑",
-      运镜: "低角仰拍拉开 + 微升格,快切",
-      时长秒: 7,
+      场景: "黄昏屋顶聚会,暖阳金光,朋友围坐,烧烤野餐,海风",
+      运镜: "横移长镜扫过一排笑脸 + 手持自然微动,温暖轻快",
+      衔接: "接上一组夜骑光轨,光轨收束、色调由冷霓虹转回黄昏暖金;从个体的躁动转为群体的温暖欢聚,节奏放缓",
+      时长秒: 12,
       分镜: [
-        { 起止秒: "0-1.5秒", 画面描述: "低角仰拍:一群年轻人海边奔跑欢笑" },
-        { 起止秒: "1.5-3秒", 画面描述: "中景:所有人同时举起冰镇可乐罐" },
-        { 起止秒: "3-5秒", 画面描述: "脸部特写快切:大笑、逆光、碰罐" },
-        { 起止秒: "5-7秒", 画面描述: "拉开大全景:众人跳跃定格欢呼,可乐高举,黄昏爆发暖光" },
+        { 起止秒: "0-4秒", 画面描述: "横移长镜扫过屋顶一排年轻人笑脸,黄昏逆光,金色尘埃,人人手握可乐" },
+        { 起止秒: "4-8秒", 画面描述: "特写两人碰罐,冰镇可乐相碰水珠飞溅,慢镜,笑声" },
+        { 起止秒: "8-12秒", 画面描述: "拉开中景,众人举罐欢笑,海风吹动衣角,暖阳漫射" },
+      ],
+      口播字幕: "快乐,要一起分享",
+      视频: null,
+    },
+    {
+      场景: "海边黄昏情绪最高潮 → 产品英雄收尾,暖金爆发光与尘埃光斑",
+      运镜: "低角仰拍拉开 + 升格定格 → 缓推产品英雄镜头",
+      衔接: "接上一组群体欢笑,情绪推向最高点,镜头拉开成大全景,黄昏暖光爆发;最后收束到产品英雄镜头",
+      时长秒: 12,
+      分镜: [
+        { 起止秒: "0-4秒", 画面描述: "低角仰拍,一群年轻人海边同时举罐跳跃,逆光剪影,黄昏暖光爆发,尘埃光斑" },
+        { 起止秒: "4-7秒", 画面描述: "空中定格微升格,所有人腾空、可乐高举,欢呼" },
+        { 起止秒: "7-12秒", 画面描述: "缓切产品英雄镜头,冰镇可乐罐立于黑金背景,水珠与金色轮廓光,缓推定格(留白供叠 logo/slogan)" },
       ],
       口播字幕: "此刻,属于我们",
       视频: null,
@@ -127,13 +161,25 @@ const HERO_SYSTEM = `你是顶级产品广告摄影师。产出一条英文生�
 反光台面,微距锐利,商业棚拍布光,premium 黑金电影感,高对比;16:9 横构图;画面无文字/logo/水印。
 只输出提示词本身,不要解释。`
 
-const VID_SYSTEM = `你是顶级产品广告导演,为「参考图生视频(Seedance)」写一条中文视频提示词。规则:
-1) 参考图 @图片1 是产品「可乐」(冰镇红罐,黑金质感),画面里的可乐必须与 @图片1 完全一致;
-2) 提示词第一行必须写:参考素材映射:可乐=@图片1。
-3) 随后按「组内快剪时间线」逐段描述(如 0-1.5秒:…;1.5-3.5秒:…),体现多机位/快切的冲击感;
-4) 融入黑金电影质感(高对比、金色轮廓光、premium)、按「运镜」字段运镜、产品自然露出;
-5) 音效:保留真实同期特效音(开罐、气泡、冰块、脚步、欢呼、环境声);明确不要任何背景音乐/BGM/配乐/旋律;
-只输出提示词本身,不要解释。`
+const VID_SYSTEM = `你是顶级产品广告导演 + 摄影指导,为「参考图生视频(Seedance)」写一条【详细】的中文视频提示词。硬性要求:
+
+【一致性】参考图 @图片1 是产品「可乐」(冰镇红罐,黑金质感,水珠凝结)。画面里的可乐必须与 @图片1 完全一致——同样造型/配色/材质/顶盖,只换场景与角度,绝不重新设计产品。
+
+【格式】提示词第一行必须写:参考素材映射:可乐=@图片1。
+随后严格按「组内快剪时间线」逐个时间段展开(如 0-3秒:… / 3-7秒:… / 7-12秒:…)。每一段都要写足以下维度,缺一不可:
+· 景别与镜头(大远景/全景/中景/特写/微距;广角/长焦)
+· 相机运动(推/拉/摇/移/跟/环绕/甩镜/升格降格,并写清方向与速度节奏)
+· 主体动作(人物或产品的具体动作、情绪、细节,如水珠滚落/汗水飞溅/拉环开启)
+· 光影(具体光位:逆光/侧光/顶光;色温:暖金/冷蓝;对比、高光、金色轮廓光;粒子/尘埃/雾气/耀斑)
+· 色调与质感(黑金电影调、胶片颗粒、浅景深虚化)
+· 产品露出(可乐如何自然出现在这一段画面里)
+· 段间转场(硬切/甩镜/匹配剪辑,让快剪有冲击力)
+
+【承接】若给了「衔接」,第一个镜头的运镜方向、色调、能量必须顺承上一组结尾,让整片流畅不断裂;并在结尾留出可衔接下一组的动势/情绪走向。
+
+【音效】结尾用一句写清同期特效音:按画面保留真实特效音(开罐"噗"、气泡、冰块碰撞、脚步、欢呼、风声、环境声等);明确不要任何背景音乐/BGM/配乐/旋律。
+
+【篇幅与风格】整体 200-400 字,细节饱满、画面感强、可直接指导拍摄;写成连贯的导演阐述(可用时间段作分隔),不要分点小标题,不要解释,只输出提示词本身。`
 
 const agent = (system: string, userPrompt: string) => ({
   prompt: system,
@@ -164,7 +210,7 @@ function buildColaGraph(contentId: string, groupCount: number) {
     const p = `g${k + 1}`
     nodes.push(
       { id: `${p}_src`, type: "content_input", config: { contentObjectId: contentId, selectorPath: `分镜组.${k}`, iterate: false, outputSchema: GROUP_SCHEMA } },
-      { id: `${p}_vidp`, type: "agent", config: agent(VID_SYSTEM, "场景:{{input.场景}}\n运镜:{{input.运镜}}\n时长:{{input.时长秒}} 秒\n组内分镜(快剪时间线):{{input.分镜}}\n请产出这一组的 Seedance 视频提示词。") },
+      { id: `${p}_vidp`, type: "agent", config: agent(VID_SYSTEM, "本组场景:{{input.场景}}\n整体运镜:{{input.运镜}}\n时长:{{input.时长秒}} 秒\n与上一组的衔接:{{input.衔接}}\n组内分镜(快剪时间线):{{input.分镜}}\n口播字幕(把握情绪基调):{{input.口播字幕}}\n产品一致性基准 = @图片1。请产出这一组【详细】的 Seedance 视频提示词。") },
       { id: `${p}_dur`, type: "extract", config: { path: "时长秒" } },
       { id: `${p}_ttsx`, type: "extract", config: { path: "口播字幕" } },
       { id: `${p}_video`, type: "generate_video_reference", config: { model: "seedance-ref", resolution: "1080p", aspectRatio: "16:9", generateAudio: true, duration: 6, timeout: 600 } },
@@ -224,9 +270,9 @@ describe.skipIf(stage !== "build")("可乐宣传片:建内容库 + 搭工作流(
       {
         projectId: PROJECT_ID,
         createdById: USER_ID,
-        name: "经典可乐 · 年轻宣传片(分镜组)",
+        name: "经典可乐 · 60s 年轻宣传片(5 分镜组)",
         kind: "product_promo",
-        description: "黑金电影感 · 分镜组快剪 · 参考图一致性",
+        description: "黑金电影感 · 5 组×12s 连续弧线 · 组间衔接 · 详细导演提示词 · 参考图一致性",
         schema: CONTENT_SCHEMA as never,
         data: CONTENT_DATA,
       },
@@ -234,8 +280,8 @@ describe.skipIf(stage !== "build")("可乐宣传片:建内容库 + 搭工作流(
     )
     record(`CONTENT_ID ${content.id}`)
 
-    // 2) 搭图 + 复刻 processAgentGraph 校验链
-    const raw = buildColaGraph(content.id, 3)
+    // 2) 搭图 + 复刻 processAgentGraph 校验链(组数取内容里分镜组的条数)
+    const raw = buildColaGraph(content.id, CONTENT_DATA.分镜组.length)
     const structural = workflowGraphSchema.safeParse(raw)
     expect(structural.success, JSON.stringify(structural.success ? {} : structural.error.issues.slice(0, 5))).toBe(true)
     if (!structural.success) return
@@ -253,7 +299,7 @@ describe.skipIf(stage !== "build")("可乐宣传片:建内容库 + 搭工作流(
 
     // 3) 落库工作流定义
     const wf = await prisma.workflowDefinition.create({
-      data: { projectId: PROJECT_ID, createdById: USER_ID, name: "经典可乐 · 分镜组工作流", status: "draft", graph: graph as never },
+      data: { projectId: PROJECT_ID, createdById: USER_ID, name: "经典可乐 · 60s 分镜组工作流", status: "draft", graph: graph as never },
       select: { id: true, name: true },
     })
     record(`WORKFLOW_ID ${wf.id}`)
@@ -356,4 +402,72 @@ describe.skipIf(stage !== "compose-test")("compose 节点:拼接+字幕+三层�
     const url = (out.video as { url?: string })?.url
     expect(url).toMatch(/^https?:\/\//)
   }, 900_000)
+})
+
+// 廉价预览:让升级后的导演 agent 为某一组写详细提示词(仅 chat,验证"提示词详细度")
+describe.skipIf(stage !== "prompt-preview")("预览:详细视频提示词(chat only)", () => {
+  it("为第 2 组(街头·热浪)产出详细提示词", async () => {
+    const { createEvolinkClient } = await import("@/lib/ai/evolink")
+    const c = createEvolinkClient({
+      apiKey: process.env.EVOLINK_API_KEY ?? "",
+      baseUrl: process.env.EVOLINK_BASE_URL || undefined,
+    })
+    const g = CONTENT_DATA.分镜组[1]
+    const userPrompt =
+      `本组场景:${g.场景}\n整体运镜:${g.运镜}\n时长:${g.时长秒} 秒\n与上一组的衔接:${g.衔接}\n` +
+      `组内分镜(快剪时间线):${JSON.stringify(g.分镜)}\n口播字幕(把握情绪基调):${g.口播字幕}\n` +
+      `产品一致性基准 = @图片1。请产出这一组【详细】的 Seedance 视频提示词。`
+    const text = await c.chatComplete({
+      messages: [
+        { role: "system", content: VID_SYSTEM },
+        { role: "user", content: userPrompt },
+      ],
+    })
+    record(`PROMPT_PREVIEW_LEN ${text.length}`)
+    record(`PROMPT_PREVIEW_TEXT\n${text}`)
+    expect(text.length).toBeGreaterThan(150)
+  }, 120_000)
+})
+
+// 从最近一次 run 已生成的素材重跑 compose(不重生成 Seedance),用于诊断/修复剪辑
+describe.skipIf(stage !== "recompose")("从最近 run 的产物重跑 compose", () => {
+  it("取最近 run 的 g*_video/g*_tts → compose", async () => {
+    const { prisma } = await import("@/lib/db")
+    const { composeNode } = await import("@/lib/workflow/nodes/compose")
+
+    const run = (await prisma.workflowRun.findFirst({
+      where: { projectId: PROJECT_ID },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, status: true, steps: { select: { nodeId: true, output: true } } },
+    })) as { id: string; status: string; steps: { nodeId: string; output: unknown }[] } | null
+    if (!run) throw new Error("找不到运行")
+    record(`RECOMPOSE_RUN ${run.id} status=${run.status}`)
+
+    const stepMap = new Map(
+      run.steps.map((s) => [s.nodeId, s.output as Record<string, unknown> | null]),
+    )
+    const n = CONTENT_DATA.分镜组.length
+    const videos: unknown[] = []
+    const audios: unknown[] = []
+    for (let k = 1; k <= n; k++) {
+      videos.push(stepMap.get(`g${k}_video`)?.video)
+      audios.push(stepMap.get(`g${k}_tts`)?.audio)
+    }
+    record(`RECOMPOSE_INPUTS videos=${videos.filter(Boolean).length}/${n} audios=${audios.filter(Boolean).length}/${n}`)
+
+    const out = await composeNode.execute({
+      inputs: { videos, audios, captions: CONTENT_DATA.分镜组 },
+      config: { bgmUrl: BGM_URL, subtitleTemplate: "lowerThird", subtitlePosition: "bottom-left", accentColor: "#C9A24B", fps: 30, width: 1920, height: 1080 },
+      inputParams: {},
+      ai: null,
+      agentModel: null,
+      projectId: PROJECT_ID,
+      renderVideo: async (o) => {
+        const { renderPromoVideo } = await import("@/lib/video/render")
+        return renderPromoVideo(o)
+      },
+    })
+    record(`RECOMPOSE ${JSON.stringify(out.video)}`)
+    expect((out.video as { url?: string })?.url).toMatch(/^https?:\/\//)
+  }, 1_800_000)
 })

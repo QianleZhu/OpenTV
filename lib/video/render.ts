@@ -35,11 +35,26 @@ function runRenderCli(propsPath: string, outPath: string, codec: string): Promis
     const cli = path.join(process.cwd(), "remotion", "render-cli.mjs")
     const child = spawn(process.execPath, [cli, propsPath, outPath, codec], {
       cwd: process.cwd(),
-      stdio: "inherit",
+    })
+    // 捕获子进程输出:既透传到父进程日志,又留尾部拼进报错(否则只有"退出码 N",无从诊断)
+    let buf = ""
+    const cap = (d: Buffer) => {
+      buf += d.toString()
+      if (buf.length > 8000) buf = buf.slice(-8000)
+    }
+    child.stdout?.on("data", (d) => {
+      cap(d)
+      process.stdout.write(d)
+    })
+    child.stderr?.on("data", (d) => {
+      cap(d)
+      process.stderr.write(d)
     })
     child.on("error", reject)
     child.on("exit", (code) =>
-      code === 0 ? resolve() : reject(new Error(`Remotion 渲染子进程退出码 ${code}`)),
+      code === 0
+        ? resolve()
+        : reject(new Error(`Remotion 渲染子进程退出码 ${code}\n--- 子进程输出(尾部)---\n${buf.slice(-3000)}`)),
     )
   })
 }
