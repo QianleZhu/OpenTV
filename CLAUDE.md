@@ -20,6 +20,59 @@ assets/team pages, market, and billing (`lib/app-data.ts` / `market-data.ts` /
 `project-data.ts`; `workflow-data.ts` now only feeds the landing showcase).
 Full inventory: [docs/features-and-todo.md](docs/features-and-todo.md).
 
+## Core architecture principle: authoring (intelligence) vs production (execution)
+
+**The single most important design decision** (2026-07-20; full rationale in
+[docs/specs/2026-07-20-authoring-vs-production-split.md](docs/specs/2026-07-20-authoring-vs-production-split.md)).
+The two layers are split by a **hard boundary — the finalized, human-reviewed shot script
+(a content-library object)**. Keep intelligence on the authoring side; keep the production
+workflow dumb.
+
+- **Agent = design-time brain (authoring).** The open-ended, creative, ambiguous work:
+  understand intent, draft the detailed per-shot prompts, choose reference assets, iterate
+  with the human. Its output is written **into the content library as editable fields** —
+  never fed straight to generation.
+- **Human review gate.** The user reads/tunes the finalized prompts + reference assets in
+  the content library. This is a **required** step: we have no prompt-craft 沉淀 yet, and
+  high-quality AI video currently *requires* manual prompt review + adjustment.
+- **Workflow = run-time dumb executor (production).** Consumes the finalized content
+  **deterministically**: parse fields → pass (reference images + reference audio/music +
+  finalized prompt + duration) to Seedance/TTS → compose. **No Agent nodes in the
+  production DAG.**
+
+Why: an Agent *inside* the production DAG (generating prompts at run time) is the worst of
+both worlds — you lose the workflow's determinism/reviewability AND inherit the Agent's
+non-determinism, with nothing to review before spending on generation. Separating them
+buys review, reproducibility, and cheap per-shot re-runs.
+
+Rules that follow:
+- **Content library = single source of truth** (the finalized shot script). Detailed
+  prompts live there as editable fields, not as an Agent node's runtime output.
+- **Reference assets are finalized too** (hero/product sheets, character sheets, music):
+  generate → review → save as asset, or use real photos / licensed audio. Consistency
+  depends on them, so they are never a per-run gamble — they come from a separate "定妆"
+  step (generate → review → save as asset), then the production workflow just references them.
+- **The production workflow is "dumb" but not trivial.** It still orchestrates three
+  deterministic things whose value is real: reference plumbing (consistency / `@图片N`
+  mapping), fan-out + dependencies (shared hero → N parallel shots → aggregate), and the
+  compose/finishing layer (stitch + subtitles + 3-layer audio + BGM, via Remotion). Its
+  job is **orchestration + guarantees** (deterministic, reproducible, locally re-runnable,
+  observable), NOT intelligence.
+- **A dumb deterministic workflow is reusable** — a stable, tested "production line"
+  template; per-video work = authoring content, not rebuilding the graph. This is what a
+  workflow "blueprint" *should* be (the earlier `promo_shots`/`comic_episode` blueprints
+  were test-only precisely because they baked Agent nodes into the line).
+- **Higher quality bar → MORE workflow, not less.** "Let the Agent do it all" trades
+  control for flexibility — fine for quick/exploratory output, wrong for high-quality
+  craft. Agent + conditional logic only re-enter the DAG for **mass auto-production**
+  (quantity over quality) — a different product than the one we are building.
+
+End state: the content library holds `{finalized prompt, reference-asset refs, duration,
+caption}` per shot group; the production workflow is `content_input → resolve_refs →
+generate_video_reference → tts → compose` with **zero agent nodes**; the true human-in-the-
+loop pause-and-approve (Agent drafts → pause → human edits → resume) is a later LangGraph
+`interrupt` capability — for now the content library *is* the review gate.
+
 ## Commands (npm only)
 
 ```bash
