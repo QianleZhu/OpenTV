@@ -220,7 +220,7 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
 
     instantiate_workflow_preset: tool({
       description:
-        "首选的搭图方式:从当前领域 Skill 的已验证预设实例化工作流并绑定内容对象。预设与参数规格见 system 提示;参数不合法会被拒并说明原因。",
+        "首选的搭图方式:从当前领域 Skill 的已验证预设实例化工作流并绑定内容对象。**默认按所选内容自动推导参数**(角色数、分镜组数等——让工作流真正贴合内容:每个角色一个参考图槽、每个分镜组一条生视频支线),无需手填;要覆盖再显式传 params(逐键覆盖推导值)。预设与参数规格见 system 提示;参数不合法会被拒并说明原因。返回里带上实际用到的 params。",
       inputSchema: z.object({
         presetId: z.string().min(1),
         contentId: z.string().min(1),
@@ -235,7 +235,18 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
               available: skill?.presets.map((p) => p.id) ?? [],
             })
           }
-          const parsedParams = preset.paramsSchema.safeParse(params)
+          // 默认从所选内容推导参数(角色数/分镜组数…),让工作流贴合内容;Agent 显式传的字段再逐键覆盖。
+          // 不推导会退回 zod 默认(如 entities=["主角"]、characterCount=1),把内容架空——参考图槽数对不上
+          // 角色数,@图片N 参考映射也就错了(这正是之前 depth 生产线只出「主角」一个空槽的原因)。
+          let derived: unknown = undefined
+          if (preset.deriveParams) {
+            const obj = await getContentObject(projectId, contentId, db)
+            if (obj) derived = preset.deriveParams(obj.data)
+          }
+          const isObj = (v: unknown): v is Record<string, unknown> =>
+            !!v && typeof v === "object" && !Array.isArray(v)
+          const effective = isObj(derived) && isObj(params) ? { ...derived, ...params } : (params ?? derived)
+          const parsedParams = preset.paramsSchema.safeParse(effective)
           if (!parsedParams.success) {
             return fail("预设参数不合法", { issues: parsedParams.error.issues.slice(0, 5) })
           }
@@ -252,7 +263,13 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
             },
             select: { id: true, name: true },
           })
-          return { ok: true, workflowId: created.id, name: created.name, nodeCount: graph.nodes.length }
+          return {
+            ok: true,
+            workflowId: created.id,
+            name: created.name,
+            nodeCount: graph.nodes.length,
+            params: parsedParams.data,
+          }
         } catch (error) {
           return fail(error instanceof Error ? error.message : String(error))
         }

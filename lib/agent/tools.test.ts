@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { buildAgentTools, type AgentToolDeps } from "./tools"
 import { comicDramaSkill } from "./skills/comic-drama"
 import { productPromoSkill } from "./skills/product-promo"
+import { filmSkill } from "./skills/film"
 
 /// 最小假库 + 假触发器:工具层只做编排,真实副作用全部经注入面
 function fakeDeps(over: Partial<AgentToolDeps> = {}): AgentToolDeps & {
@@ -196,6 +197,30 @@ describe("agent tools", () => {
       params: { chapterIndex: 0, groupCount: 0 },
     })) as { ok: boolean }
     expect(badParams.ok).toBe(false)
+  })
+
+  it("instantiate_workflow_preset:不传 params 时按内容自动推导(角色→参考图槽,不再退回默认『主角』)", async () => {
+    const deps = fakeDeps({ skill: filmSkill })
+    const tools = buildAgentTools(deps)
+    // 建一份 2 角色 + 1 分镜组的微电影内容
+    const made = (await call(tools, "upsert_content", {
+      name: "深渊之握",
+      data: { characters: [{ name: "铁锚哨兵" }, { name: "渊蜓" }], shotGroups: [{ section: "G1" }] },
+    })) as { contentId: string }
+    // 不传 params → 应从内容推导 entities=["铁锚哨兵","渊蜓"]、groupCount=1
+    const out = (await call(tools, "instantiate_workflow_preset", {
+      presetId: "film_production",
+      contentId: made.contentId,
+    })) as { ok: boolean; params?: { entities?: string[]; groupCount?: number } }
+    expect(out.ok).toBe(true)
+    expect(out.params?.entities).toEqual(["铁锚哨兵", "渊蜓"])
+    expect(out.params?.groupCount).toBe(1)
+    // 落库图里参考图槽按角色生成(每个角色一个 asset_image,label=名字)→ @图片1/@图片2 才对得上
+    const graph = (deps.created.workflows[0] as {
+      graph: { nodes: { type: string; config?: { label?: string } }[] }
+    }).graph
+    const labels = graph.nodes.filter((n) => n.type === "asset_image").map((n) => n.config?.label)
+    expect(labels).toEqual(["铁锚哨兵", "渊蜓"])
   })
 
   it("build_workflow:非法图返回错误清单供自愈,不落库;合法图落库", async () => {
