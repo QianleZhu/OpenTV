@@ -230,6 +230,15 @@ describe.skipIf(!run)("技巧库种子(免费·DB 写:删旧建新)", () => {
       expect(row, `种子 ${s.name} 应存在`).toBeTruthy()
       expect(row?.whenToUse).toBe(s.whenToUse)
     }
-    console.log(`技巧库种子:软删旧 ${removed}、新建 ${created},现共 ${after.length} 条`)
+
+    // 开箱即用:默认给本项目/用户的微电影 Agent 勾上这些技巧(enabledSkillIds)
+    const { upsertAgentConfig } = await import("@/lib/agent/config-store")
+    const enabledIds = after.filter((s) => s.source === "github").map((s) => s.id)
+    const config = await upsertAgentConfig(PROJECT_ID, USER_ID, { enabledSkillIds: enabledIds })
+    expect(config.enabledSkillIds.sort()).toEqual([...enabledIds].sort())
+
+    console.log(
+      `技巧库种子:软删旧 ${removed}、新建 ${created},现共 ${after.length} 条;默认启用 ${enabledIds.length} 条`,
+    )
   }, 60_000)
 })

@@ -215,10 +215,8 @@ describe("film(微电影)技能包:规范集 + 哑生产蓝图预设", () => {
     expect(p.entities).toEqual(["巡岸者号", "渊蜓"])
   })
 
-  it("规范覆盖结构/镜头/光影/调色/声音", () => {
+  it("L3 只留 TYPE 专属结构规范;镜头/布光/剪辑/生图等手艺下沉到技巧库(去重)", () => {
     const ids = filmSkill.resources.map((r) => r.id)
-    for (const id of ["structure-spec", "shot-design-spec", "lighting-spec", "color-spec", "sound-spec"]) {
-      expect(ids).toContain(id)
-    }
+    expect(ids).toEqual(["structure-spec"])
   })
 })
