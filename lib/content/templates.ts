@@ -204,11 +204,10 @@ export const CONTENT_TEMPLATES: ContentTemplate[] = [
       objectList(
         "shotGroups",
         [
-          str("section", "段落:如 G1 风暴中苏醒"),
-          str("music", "音乐:对应音乐段落(铺垫 / drop / 驱动 / 高潮 / 收束)"),
-          num("durationSec", "时长秒:本组时长 4-15"),
-          str("refImages", "参考图:本组用到的,如 @图片1 + @图片2"),
-          str("continuity", "衔接:承接上一组结尾状态 + 交棒下一组 + 左右站位 / 能量弧线"),
+          str("section", "段落名:仅用于人查看/区分本组,如 G1 风暴中苏醒(不进提示词)"),
+          str("music", "音乐段落:铺垫 / drop / 驱动 / 高潮 / 收束(供 BGM/合成参考,不进 Seedance 提示词)"),
+          num("durationSec", "时长秒:本组时长 4-15(编译为 Seedance 时长)"),
+          str("continuity", "衔接:承接上一组结尾状态 + 交棒下一组 + 左右站位 / 能量弧线(编译进【衔接】)"),
           objectList(
             "shots",
             [
@@ -219,9 +218,10 @@ export const CONTENT_TEMPLATES: ContentTemplate[] = [
               str("action", "画面内容:这一小段发生什么——主体动作 / 光影 / 细节"),
               str("sound", "同期声:该段的同期特效音"),
             ],
-            "分镜:组内逐镜结构化脚本(每条 = 时间码 + 景别/构图/运镜/画面/同期声;人工创作,汇成定稿提示词)",
+            "分镜:组内逐镜结构化脚本(每条 = 时间码 + 景别/构图/运镜/画面/同期声)。这是唯一真源——生产会把它连同全片共享风格自动编译成定稿视频提示词",
           ),
-          str("videoPrompt", "视频提示词:定稿 Seedance 提示词(共享头 + 本组分镜 + 衔接汇成一条,生产直接消费)"),
+          // videoPrompt 已移除:不再手填,由 compile_film_prompt 节点在生产时从共享风格 + 本组 shots[] +
+          // 衔接 + 声音 + 负面 自动编译。@图片N 参考映射由 asset_image 标签自动生成,故 refImages 也去掉。
           media("video", "video", "本组成片,由生产写回"),
         ],
         "分镜组:每组 = 一次参考图生视频调用(4-15s)",

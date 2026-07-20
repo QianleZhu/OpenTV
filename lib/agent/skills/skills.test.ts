@@ -183,7 +183,7 @@ describe("film(微电影)技能包:规范集 + 哑生产蓝图预设", () => {
     expect(filmSkill.presets.map((p) => p.id)).toEqual(["film_keyframe", "film_production"])
   })
 
-  it("film_production 蓝图:零 agent、消费定稿视频提示词、过三道闸(6 组 × 2 实体)", () => {
+  it("film_production 蓝图:零 agent、逐组编译提示词(无 extract/无手写 videoPrompt)、过三道闸(6 组 × 2 实体)", () => {
     const preset = filmSkill.presets.find((p) => p.id === "film_production")!
     const params = preset.paramsSchema.parse({ groupCount: 6, entities: ["巡岸者号", "渊蜓"] })
     const graph = preset.build("content-x", params)
@@ -192,23 +192,23 @@ describe("film(微电影)技能包:规范集 + 哑生产蓝图预设", () => {
     expect(findTemplateIssues(graph)).toEqual([])
     // 生产图零 agent 节点(创作 vs 生产分离的硬约束)
     expect(graph.nodes.filter((n) => n.type === "agent").length).toBe(0)
+    // videoPrompt 改为自动编译:6 个 compile_film_prompt(每组一个),不再有 extract
+    expect(graph.nodes.filter((n) => n.type === "compile_film_prompt").length).toBe(6)
+    expect(graph.nodes.filter((n) => n.type === "extract").length).toBe(0)
     // 6 组 → 6 次参考图生视频;2 实体 → 2 个 asset_image;1 个 compose
     expect(graph.nodes.filter((n) => n.type === "generate_video_reference").length).toBe(6)
     expect(graph.nodes.filter((n) => n.type === "asset_image").length).toBe(2)
     expect(graph.nodes.filter((n) => n.type === "compose").length).toBe(1)
-    // content_input 逐组选路径 + 一致内容 id
-    const groupSrc = graph.nodes.filter(
-      (n) => n.type === "content_input" && String(n.config?.selectorPath).startsWith("shotGroups."),
-    )
-    for (const n of groupSrc) expect(n.config?.contentObjectId).toBe("content-x")
-    expect(groupSrc.map((n) => n.config?.selectorPath)).toEqual([
-      "shotGroups.0",
-      "shotGroups.1",
-      "shotGroups.2",
-      "shotGroups.3",
-      "shotGroups.4",
-      "shotGroups.5",
-    ])
+    // 整份内容只取一次(selectorPath 留空=整对象),内容 id 一致
+    const srcs = graph.nodes.filter((n) => n.type === "content_input")
+    expect(srcs.length).toBe(1)
+    expect(srcs[0].config?.selectorPath).toBe("")
+    expect(srcs[0].config?.contentObjectId).toBe("content-x")
+    // 每个编译节点绑定不同分镜组序号 0..5
+    const idx = graph.nodes
+      .filter((n) => n.type === "compile_film_prompt")
+      .map((n) => n.config?.groupIndex)
+    expect(idx).toEqual([0, 1, 2, 3, 4, 5])
   })
 
   it("film_production.deriveParams 从内容推分镜组数与角色实体", () => {

@@ -12,6 +12,7 @@ import { generateVideoFramesNode } from "./generate-video-frames"
 import { generateVideoReferenceNode } from "./generate-video-reference"
 import { ttsNode } from "./tts"
 import { extractNode } from "./extract"
+import { compileFilmPromptNode } from "./compile-film-prompt"
 import { filterNode } from "./filter"
 import { composeNode } from "./compose"
 import {
@@ -40,6 +41,8 @@ export const WORKFLOW_NODES: WorkflowNodeDefinition[] = [
   generateVideoReferenceNode,
   ttsNode,
   extractNode,
+  // 微电影专用:结构化字段 → 一条 Seedance 定稿提示词(videoPrompt 自动编译,不再手填)
+  compileFilmPromptNode,
   filterNode,
   composeNode,
   // 预览:在画布上直接看图 / 播视频(按原始比例)

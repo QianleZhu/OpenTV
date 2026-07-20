@@ -19,14 +19,16 @@ const OVERVIEW = `## 微电影技能包(领域概览)
 (跨组拼接只发生在最后的合成节点)。所以「拆几个分镜组」= 拆几次生成调用——按音乐弧线与单次 4-15s 上限来分。
 
 **创作(设计时)vs 生产(运行时)分离——你是设计时大脑**:
-- 你为每个【角色实体】汇一条【定稿定妆图提示词】(keyframePrompt:造型+材质+关键特征+光影质感+镜头),
-  为每个【分镜组】汇一条【定稿视频提示词】(共享头 + 逐镜脚本 + 组间承接),都写进内容库供人审。
-- 生产工作流是哑执行器:直接消费这些定稿提示词,**零 agent 节点**。你绝不在生产图里放 agent。
+- 你为每个【角色实体】汇一条【定稿定妆图提示词】(keyframePrompt:造型+材质+关键特征+光影质感+镜头)写进内容库供人审。
+- 分镜组你**只写结构化字段**:逐镜 shots[](景别/构图/运镜/画面/同期声)+ 组间 continuity + 每组 durationSec;
+  外加全片共享的 styleCore/visualBase/colorGrade/cameraRules/negativePrompt/scene。**绝不要手写 videoPrompt**——
+  它由生产线的 compile_film_prompt 节点自动把上述字段编译成一条 Seedance 提示词(所以这些字段个个都被用上)。
+- 生产工作流是哑执行器,**零 agent 节点**。你绝不在生产图里放 agent。
 
 **内容载体**:微电影 内容模板(字段 key 英文,值填中文)——title / logline / characters[](name·
 refTag·form·keyframePrompt·motion·sound)/ scene / soundPolicy / styleCore·visualBase·colorGrade·
-cameraRules / negativePrompt / shotGroups[](section·music·durationSec·refImages·continuity·shots[]
-(timecode·shotSize·composition·cameraMove·action·sound)·videoPrompt)。媒体字段(video/finalVideo)创作时留 null。
+cameraRules / negativePrompt / shotGroups[](section·music·durationSec·continuity·shots[]
+(timecode·shotSize·composition·cameraMove·action·sound))。videoPrompt 不填(自动编译);媒体字段(video/finalVideo)留 null。
 
 **开工前先确认**:题材/风格、视觉基调(机身+镜头+调色)、角色实体与参考图、分镜组数与音乐弧线、
 声音策略。简短问一轮给默认建议,再动手——设定没立住就别拆分镜。
@@ -39,8 +41,8 @@ cameraRules / negativePrompt / shotGroups[](section·music·durationSec·refImag
 ① 定妆生图线 film_keyframe:逐个角色消费 keyframePrompt → 生图 → 预览。跑完人审:在运行结果里挑
    满意的图「保存到素材库」(必需的人审闸,过了才进下一步)。
 ② 视频生产线 film_production:把上一步存进素材库的定妆图绑定到各 asset_image 节点 →
-   content_input→extract(视频提示词/时长)→参考图生视频→拼接合成。运行前务必绑好定妆图,
-   否则参考图生视频缺参考图会报错。
+   compile_film_prompt(自动把结构化字段编译成定稿提示词+时长)→参考图生视频→拼接合成。运行前务必
+   绑好定妆图,否则参考图生视频缺参考图会报错。
 别把生图和生视频塞进一张图——定妆图先人审再进生产,是硬闸(创作 vs 生产分离)。
 
 **人工闸**:触发任何运行(run_workflow)前必须先说明将发生什么、大约花费并获得明确同意——
@@ -53,8 +55,9 @@ const STRUCTURE_SPEC = `# 微电影结构规范(分镜组 + 定稿提示词)
 ## 内容结构(微电影模板;字段 key 英文,工作流路径直接用)
 title(片名)/ logline(一句话故事)/ characters[](角色实体:name·refTag·form·keyframePrompt·motion·sound)/
 scene(场景)/ soundPolicy(声音总则)/ styleCore·visualBase·colorGrade·cameraRules(氛围与画质)/
-negativePrompt(负面词)/ shotGroups[](分镜组:section·music·durationSec·refImages·continuity·
-  shots[](分镜:timecode·shotSize·composition·cameraMove·action·sound)·videoPrompt)。
+negativePrompt(负面词)/ shotGroups[](分镜组:section·music·durationSec·continuity·
+  shots[](分镜:timecode·shotSize·composition·cameraMove·action·sound))。
+注意:**没有 videoPrompt 字段**——它由生产线自动编译,你只填上面的结构化字段。
 
 ## 两条生产线(顺序:先定妆生图、后视频生产)
 ① film_keyframe(定妆生图线):逐角色消费 keyframePrompt → 生图 → 预览 → 人审挑图存素材库。
@@ -69,10 +72,11 @@ negativePrompt(负面词)/ shotGroups[](分镜组:section·music·durationSec·r
 每组内用「分镜」逐段写(时间码 mm:ss-mm:ss + 景别/构图/运镜/画面/同期声),相邻分镜首尾相接;
 组内多切靠一次调用内的时间线提示词实现(不是跨组剪辑,跨组剪辑在合成节点)。
 
-## 定稿「视频提示词」怎么汇成(设计时你来做,人审后生产直接消费)
-一条 = 【共享头:氛围与画质 + 基础设定里本组用到的实体】+【本组分镜时间线(逐段:画面+运镜+景别+光影+同期声)】
-+【衔接:承接上一组结尾状态/交棒下一组/固定左右站位/能量弧线】+【负面】。
-用 @图片N 引用参考图(生产按 asset 上传顺序自动生成「名字=@图片N」映射行)。
+## 视频提示词 = 自动编译(你不手写,只写结构化字段)
+生产线的 compile_film_prompt 会把每组编译成:【共享头:visualBase+styleCore+colorGrade+cameraRules+角色(名字·参考图)+scene】
++【时间线:该组 shots[] 逐镜(时间码+画面+景别/构图/运镜+同期声)】+【衔接:continuity】+【声音:soundPolicy】+【负面:negativePrompt】。
+所以你的活是**把这些结构化字段写好写准**(尤其 shots[] 与共享风格),编译由机器做,不会漏、不会漂移。
+@图片N 参考映射由 asset_image 标签自动生成并拼在最前——写 shots[] 时用角色名或 @图片N 指代即可。
 
 ## 一致性三锁
 ① 参考图(定妆图)全组必带 → 主体一致;② 共享头(机身+调色)每组内联 → 跨镜不色差;③ 衔接 → 动作/方向/能量承接。
@@ -93,18 +97,22 @@ const resources: SkillResource[] = [
 ]
 
 /* ---------------- 蓝图预设 film_production:零-agent 哑生产线 ---------------- */
-// 消费内容库每个分镜组的定稿「视频提示词」+ 时长,以定妆图(asset_image,需用户绑定)为参考,
-// 逐组参考图生视频 → 拼接合成成片。生产图里零 agent 节点(提示词已在内容库定稿并人审)。
+// 取整份内容一次(共享风格 + 全部分镜组),逐组用 compile_film_prompt 把结构化字段**自动编译**成
+// 一条定稿 Seedance 提示词 + 时长,以定妆图(asset_image,需用户绑定)为参考逐组参考图生视频 →
+// 拼接合成成片。生产图里零 agent 节点。videoPrompt 不再手填——它是编译产物,故图里没有 extract。
 // 参数由内容自动推导:分镜组数 + 角色实体(→ 参考图槽,标签=名字,生产据此生成 @图片N 映射)。
 
-/// 分镜组切片的输出结构(content_input.outputSchema):决定下游能取哪些字段
-const GROUP_OUT = [
-  { key: "section", type: "string", description: "段落名" },
-  { key: "music", type: "string", description: "音乐段落" },
-  { key: "durationSec", type: "number", description: "本组时长(4-15)" },
-  { key: "refImages", type: "string", description: "本组用到的 @图片N" },
-  { key: "continuity", type: "string", description: "组间承接" },
-  { key: "videoPrompt", type: "string", description: "定稿 Seedance 提示词(生产直接消费)" },
+/// 整份内容的输出结构(content_input.outputSchema,selectorPath 留空=整对象):编译节点据此取字段
+const ROOT_OUT = [
+  { key: "styleCore", type: "string", description: "风格核心" },
+  { key: "visualBase", type: "string", description: "视觉基调" },
+  { key: "colorGrade", type: "string", description: "色彩影调" },
+  { key: "cameraRules", type: "string", description: "运镜通则" },
+  { key: "scene", type: "string", description: "场景" },
+  { key: "soundPolicy", type: "string", description: "声音总则" },
+  { key: "negativePrompt", type: "string", description: "负面词" },
+  { key: "characters", type: "array", description: "角色实体(name·refTag…)" },
+  { key: "shotGroups", type: "array", description: "分镜组(shots[]·continuity·durationSec…)" },
 ]
 
 const filmParams = z.object({
@@ -121,34 +129,34 @@ function buildFilmGraph(contentId: string, raw: unknown): WorkflowGraph {
   const nodes: GraphNode[] = []
   const edges: GraphEdge[] = []
 
+  // 整份内容只取一次(共享风格 + 全部分镜组);各组的编译节点都从它取数
+  nodes.push({ id: "src", type: "content_input", position: { x: 0, y: 0 }, config: { contentObjectId: contentId, selectorPath: "", iterate: false, outputSchema: ROOT_OUT } })
+
   // 参考图(定妆图):每个实体一个 asset_image(assetId 待用户绑定,label=名字)→ 收成 image[]
   nodes.push({ id: "ref_agg", type: "aggregate_image", position: { x: 720, y: 0 }, config: {} })
   params.entities.forEach((label, i) => {
     const id = `ref_${i + 1}`
-    nodes.push({ id, type: "asset_image", position: { x: 0, y: i * 160 }, config: { assetId: "", label } })
+    nodes.push({ id, type: "asset_image", position: { x: 0, y: 220 + i * 160 }, config: { assetId: "", label } })
     edges.push({ id: `ref_e${i + 1}`, source: id, sourcePort: "image", target: "ref_agg", targetPort: `image${i + 1}` })
   })
 
-  // 各分镜组:content_input → extract(视频提示词/时长)→ 参考图生视频 → 预览 + 聚合
+  // 各分镜组:compile_film_prompt(整份内容 → 定稿提示词 + 时长)→ 参考图生视频 → 预览 + 聚合
   nodes.push({ id: "agg_v", type: "aggregate_video", position: { x: 1800, y: 0 }, config: {} })
   for (let k = 0; k < params.groupCount; k++) {
     const p = `g${k + 1}`
     const y = 320 + k * 420
     nodes.push(
-      { id: `${p}_src`, type: "content_input", position: { x: 0, y }, config: { contentObjectId: contentId, selectorPath: `shotGroups.${k}`, iterate: false, outputSchema: GROUP_OUT } },
-      { id: `${p}_prompt`, type: "extract", position: { x: 360, y }, config: { path: "videoPrompt" } },
-      { id: `${p}_dur`, type: "extract", position: { x: 360, y: y + 150 }, config: { path: "durationSec" } },
+      { id: `${p}_c`, type: "compile_film_prompt", position: { x: 360, y }, config: { groupIndex: k } },
       { id: `${p}_video`, type: "generate_video_reference", position: { x: 1080, y }, config: { model: "seedance-ref", resolution: "1080p", aspectRatio: "16:9", generateAudio: true, duration: 8, timeout: 900 } },
       { id: `${p}_pv`, type: "preview_video", position: { x: 1440, y }, config: {} },
     )
     edges.push(
-      { id: `${p}_e1`, source: `${p}_src`, sourcePort: "output", target: `${p}_prompt`, targetPort: "data" },
-      { id: `${p}_e2`, source: `${p}_src`, sourcePort: "output", target: `${p}_dur`, targetPort: "data" },
-      { id: `${p}_e3`, source: `${p}_prompt`, sourcePort: "text", target: `${p}_video`, targetPort: "prompt" },
-      { id: `${p}_e4`, source: `${p}_dur`, sourcePort: "text", target: `${p}_video`, targetPort: "duration" },
-      { id: `${p}_e5`, source: "ref_agg", sourcePort: "images", target: `${p}_video`, targetPort: "images" },
-      { id: `${p}_e6`, source: `${p}_video`, sourcePort: "video", target: `${p}_pv`, targetPort: "video" },
-      { id: `${p}_e7`, source: `${p}_video`, sourcePort: "video", target: "agg_v", targetPort: `video${k + 1}` },
+      { id: `${p}_e1`, source: "src", sourcePort: "output", target: `${p}_c`, targetPort: "content" },
+      { id: `${p}_e2`, source: `${p}_c`, sourcePort: "prompt", target: `${p}_video`, targetPort: "prompt" },
+      { id: `${p}_e3`, source: `${p}_c`, sourcePort: "duration", target: `${p}_video`, targetPort: "duration" },
+      { id: `${p}_e4`, source: "ref_agg", sourcePort: "images", target: `${p}_video`, targetPort: "images" },
+      { id: `${p}_e5`, source: `${p}_video`, sourcePort: "video", target: `${p}_pv`, targetPort: "video" },
+      { id: `${p}_e6`, source: `${p}_video`, sourcePort: "video", target: "agg_v", targetPort: `video${k + 1}` },
     )
   }
 
@@ -231,7 +239,7 @@ const presets: WorkflowPreset[] = [
     id: "film_production",
     name: "微电影 · 哑生产线(参考图生视频 + 合成)",
     description:
-      "零 agent 哑生产线:消费内容库每个分镜组的定稿「视频提示词」+ 时长,以定妆图(asset_image 节点需绑定资产)为参考逐组参考图生视频,拼接合成成片。参数由内容自动推导(分镜组数、角色实体→参考图槽)。⚠️ 运行前先在各 asset_image 节点绑定定妆图资产;BGM 可在 compose 节点填 URL。",
+      "零 agent 哑生产线:逐组用 compile_film_prompt 把内容(共享风格 + 该组分镜/衔接/声音/负面)**自动编译**成定稿 Seedance 提示词 + 时长,以定妆图(asset_image 节点需绑定资产)为参考逐组参考图生视频,拼接合成成片。参数由内容自动推导(分镜组数、角色实体→参考图槽)。⚠️ 运行前先在各 asset_image 节点绑定定妆图资产;BGM 可在 compose 节点填 URL。",
     paramsSchema: filmParams,
     build: buildFilmGraph,
     /// 页面「选蓝图 + 选内容」一键建:分镜组数 + 角色实体名从内容自动推导(封顶 9)

@@ -1109,6 +1109,41 @@ describe("extract", () => {
   })
 })
 
+/* ---------------- 编译微电影提示词 compile_film_prompt ---------------- */
+describe("compile_film_prompt (real)", () => {
+  const film = {
+    visualBase: "IMAX 35mm",
+    styleCore: "重型机甲电影",
+    negativePrompt: "禁塑料质感",
+    characters: [{ name: "铁锚哨兵", refTag: "@图片1" }],
+    shotGroups: [
+      { durationSec: 12, shots: [{ timecode: "00:00-00:04", action: "机甲抬钳", sound: "滚雷" }] },
+    ],
+  }
+
+  it("按 groupIndex 把整份内容编译成一条提示词 + 时长(字符串)", async () => {
+    const out = await node("compile_film_prompt").execute(
+      ctx({ inputs: { content: film }, config: { groupIndex: 0 } }),
+    )
+    expect(out.prompt).toContain("【共享头】")
+    expect(out.prompt).toContain("铁锚哨兵(参考@图片1)")
+    expect(out.prompt).toContain("机甲抬钳")
+    expect(out.prompt).toContain("【负面】禁塑料质感")
+    expect(out.duration).toBe("12") // duration 输出为文本(喂给参考图生视频的 text 输入)
+  })
+
+  it("缺 content 输入 / 该组编译为空 → 报错(便于自愈)", async () => {
+    await expect(
+      node("compile_film_prompt").execute(ctx({ config: { groupIndex: 0 } })),
+    ).rejects.toThrow("缺少内容输入")
+    await expect(
+      node("compile_film_prompt").execute(
+        ctx({ inputs: { content: { shotGroups: [] } }, config: { groupIndex: 3 } }),
+      ),
+    ).rejects.toThrow("空提示词")
+  })
+})
+
 /* ---------------- Interface(永真,不依赖 ai) ---------------- */
 
 describe("interface (always real)", () => {
