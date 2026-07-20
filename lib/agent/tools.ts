@@ -25,7 +25,7 @@ import { findTemplateIssues } from "@/lib/workflow/template-vars"
 import { autoLayout } from "@/lib/workflow/auto-layout"
 import type { TriggerRunResult } from "@/lib/workflow/trigger-run"
 import type { AgentSkill } from "./skills"
-import { nodeSpecFor } from "./system-prompt"
+import { nodeSpecFor, catalogIndex } from "./system-prompt"
 
 type AgentDatabase = ContentStoreDatabase & {
   workflowDefinition: {
@@ -415,12 +415,15 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
   // system 里只放规范清单(id/标题/摘要),Agent 用它按需把某份规范全文拉进上下文。
   const infra: ToolSet = {}
 
-  // read_node_spec:节点端口/配置详情按需查(自由搭图 build_workflow 前用;详情不进系统提示词,省上下文)。恒开。
+  // read_node_spec:节点清单 + 端口/配置详情都按需查(连名录都不进系统提示词,持续瘦身)。恒开。
   infra.read_node_spec = tool({
     description:
-      "查节点的端口(名:类型,含 config 依赖标注)与配置字段详情。用 build_workflow 自由搭图前,对要用到的节点先按 type 查清端口与参数,别凭记忆连端口(第一次搭图校验失败多因此)。type 见 system 的「节点名录」。",
-    inputSchema: z.object({ types: z.array(z.string().min(1)).min(1).max(20) }),
-    execute: async ({ types }) => ({ ok: true, nodes: nodeSpecFor(types) }),
+      "查节点。不传 types → 列出所有可用节点(type + 一句话说明);传 types → 返回这些节点的端口(名:类型,含 config 依赖标注)+ 配置字段详情。用 build_workflow 自由搭图前:先不传参列节点,再按 type 查详情,别凭记忆连端口(第一次搭图校验失败多因此)。",
+    inputSchema: z.object({ types: z.array(z.string().min(1)).max(20).optional() }),
+    execute: async ({ types }) =>
+      types && types.length > 0
+        ? { ok: true, nodes: nodeSpecFor(types) }
+        : { ok: true, index: catalogIndex() },
   })
 
   if (skill && skill.resources.length > 0) {

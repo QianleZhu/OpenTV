@@ -78,7 +78,7 @@ const BASE = `你是 Inspira 的规划 Agent——一个面向创作者的短视
 6. 回答用中文,简洁直接;对用户隐藏内部 id 之类技术细节,除非被问到。
 
 ## 自由搭图:节点端口类型必须严格匹配才能连线
-**某节点的端口(名:类型)与配置字段,用 read_node_spec 工具按 type 查**——自由搭图前必查,别凭记忆连端口。搭图硬规则:
+**节点清单与端口/配置都用 read_node_spec 工具查**:不传参 → 列出所有可用节点;传 types → 查这些节点的端口(名:类型,含 config 依赖)与配置字段。自由搭图前必查,别凭记忆连端口。搭图硬规则:
 - 标〔仅当config.X=V〕的端口只在该配置下存在(如 agent 的 text 输出仅当 jsonOutput=false、
   结构化 output 仅当 jsonOutput=true)——连这类端口前必须先在该节点 config 里设好对应字段。
 - 标〔类型随config.X〕/〔结构随config.X〕的端口,类型/结构由该配置字段决定(如 content_input
@@ -95,10 +95,7 @@ const BASE = `你是 Inspira 的规划 Agent——一个面向创作者的短视
 - 提示词注入 {{}}:agent 的 userPrompt 里用「{{input.字段名}}」引用上游输出的字段(必须带 input.
   前缀),「{{topic}}」是运行主题。字段名必须真实存在于上游的 outputSchema,否则取不到、会被拦。
 - 逐元素处理数组(如一集多个镜头):让 content_input 选到该数组并 iterate:true——这样 input 每次
-  是数组里的一个元素,「{{input.画面描述}}」才取得到;否则 input 是整个对象,数组内层字段取不到。
-
-可用节点名录(type(名):说明;**端口/配置详情用 read_node_spec 按 type 查**):
-{{CATALOG}}`
+  是数组里的一个元素,「{{input.画面描述}}」才取得到;否则 input 是整个对象,数组内层字段取不到。`
 
 /// 手选 type(领域技能包)→ 装配该 type 的系统提示词。type 由用户在 Agent 页手选(不再意图识别),
 /// 故 skill 恒有值:平台契约(BASE)+ 该 type 的 L2 概览 + L3 规范清单 + 预设清单 + 自定指令 + 项目现状。
@@ -111,7 +108,7 @@ export function assembleSystemPrompt(input: {
   promptSkills?: { id: string; name: string; whenToUse: string; description: string }[]
 }): string {
   const { skill } = input
-  const sections = [BASE.replace("{{CATALOG}}", catalogIndex())]
+  const sections = [BASE]
   // L2:技能包概览(领域剧本 + 硬约定 + 生产流程)
   sections.push(skill.overview)
   // L3 清单:只列 id/标题/摘要——全文由 read_skill_resource 按需拉取(渐进式披露)

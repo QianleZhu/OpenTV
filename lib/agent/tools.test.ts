@@ -93,6 +93,19 @@ describe("agent tools", () => {
     ])
   })
 
+  it("read_node_spec:不传参列全部节点;传 types 返回端口/配置详情", async () => {
+    const tools = buildAgentTools(fakeDeps())
+    const list = (await call(tools, "read_node_spec", {})) as { ok: boolean; index?: string }
+    expect(list.ok).toBe(true)
+    expect(list.index).toContain("generate_video_reference")
+    const spec = (await call(tools, "read_node_spec", { types: ["compose"] })) as {
+      ok: boolean
+      nodes?: { type: string; spec: string }[]
+    }
+    expect(spec.nodes?.[0].type).toBe("compose")
+    expect(spec.nodes?.[0].spec).toContain("videos")
+  })
+
   it("read_skill_resource:命中技能包时恒开,按 id 取规范全文;未知 id 回可用清单", async () => {
     const tools = buildAgentTools(fakeDeps())
     const ok = (await call(tools, "read_skill_resource", { id: "lighting-spec" })) as {

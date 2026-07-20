@@ -11,9 +11,9 @@ describe("system prompt assembly", () => {
     })
     expect(prompt).toContain("规划 Agent") // 人格
     expect(prompt).toContain("人工闸") // 铁律
-    expect(prompt).toContain("generate_video_reference") // 节点名录(index)
-    expect(prompt).toContain("read_node_spec") // 端口/配置详情改由工具按需查
-    expect(prompt).not.toContain("images:image[]") // 端口详情不再进系统提示词(移到 read_node_spec)
+    expect(prompt).toContain("read_node_spec") // 节点清单 + 详情都改由工具按需查
+    expect(prompt).not.toContain("resolve_refs") // 连节点名录都不进系统提示词(用 read_node_spec 列)
+    expect(prompt).not.toContain("images:image[]") // 端口详情也不在系统提示词
     expect(prompt).toContain("分镜组") // 技能包概览(L2)
     expect(prompt).toContain("storyboard-spec") // 规范清单(L3 manifest,不含全文)
     expect(prompt).toContain("read_skill_resource") // 披露入口提示
