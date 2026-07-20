@@ -140,7 +140,9 @@ describe.skipIf(stage !== "music")("生产:上传 BGM 音乐资产", () => {
     const src = process.env.MUSIC_SRC
     if (!src) throw new Error("缺少 MUSIC_SRC(本地音乐文件路径)")
     const buf = readFileSync(src)
-    const key = storageKeys.projectAsset("cola-promo", "music/3-strikes.m4a")
+    const prefix = process.env.MUSIC_PROJECT || "cola-promo"
+    const base = (src.split("/").pop() || "music.m4a").replace(/[^\w.-]+/g, "-")
+    const key = storageKeys.projectAsset(prefix, `music/${base}`)
     const url = await uploadBuffer(key, buf, {
       acl: "public-read",
       contentType: "audio/mp4",
