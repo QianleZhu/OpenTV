@@ -148,7 +148,7 @@ function buildPrepGraph(contentId: string, raw: unknown): WorkflowGraph {
     nodes.push(
       { id: `${p}_src`, type: "content_input", position: { x: 0, y }, config: { contentObjectId: contentId, selectorPath: `角色.${role.index}`, iterate: false, outputSchema: ROLE_SCHEMA } },
       { id: `${p}_stylist`, type: "agent", position: { x: 320, y }, config: agentText(TURNAROUND_SYSTEM, "角色:{{input.名字}}\n简介:{{input.简介}}\n外貌:{{input.外貌}}") },
-      { id: `${p}_img`, type: "generate_image", position: { x: 660, y }, config: { model: "seedream-4.5", size: "16:9", quality: "2K", timeout: 300 } },
+      { id: `${p}_img`, type: "generate_image", position: { x: 660, y }, config: { model: "gpt-image-2", size: "16:9", quality: "high", timeout: 300 } },
       { id: `${p}_line`, type: "extract", position: { x: 320, y: y + 150 }, config: { path: "简介" } },
       { id: `${p}_voice`, type: "tts", position: { x: 660, y: y + 150 }, config: { voice: role.voiceId, speed: 1, timeout: 180 } },
     )
@@ -166,7 +166,7 @@ function buildPrepGraph(contentId: string, raw: unknown): WorkflowGraph {
     nodes.push(
       { id: `${p}_src`, type: "content_input", position: { x: 0, y }, config: { contentObjectId: contentId, selectorPath: `场景.${scene.index}`, iterate: false, outputSchema: SCENE_SCHEMA } },
       { id: `${p}_stylist`, type: "agent", position: { x: 320, y }, config: agentText(SCENE_SYSTEM, "场景:{{input.名字}}\n描述:{{input.描述}}") },
-      { id: `${p}_img`, type: "generate_image", position: { x: 660, y }, config: { model: "seedream-4.5", size: "9:16", quality: "2K", timeout: 300 } },
+      { id: `${p}_img`, type: "generate_image", position: { x: 660, y }, config: { model: "gpt-image-2", size: "9:16", quality: "high", timeout: 300 } },
     )
     edges.push(
       { id: `${p}_e1`, source: `${p}_src`, sourcePort: "output", target: `${p}_stylist`, targetPort: "input" },

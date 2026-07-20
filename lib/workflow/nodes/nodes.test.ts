@@ -283,21 +283,22 @@ describe("generate_image (real)", () => {
   })
 
   it("passes model and model-specific quality straight through", async () => {
+    // 暂时只保留 gpt-image-2:验证所选模型 + 质量档位原样透传到网关
     const createImageTask = vi.fn(
       async (params: { model?: string; quality?: string }) => {
-        expect(params.model).toBe("gemini-3.1-flash-image-preview")
-        expect(params.quality).toBe("2K")
+        expect(params.model).toBe("gpt-image-2")
+        expect(params.quality).toBe("low")
         return "task-2"
       },
     )
     const out = await node("generate_image").execute(
       ctx({
         inputs: { prompt: "画面" },
-        config: { model: "nano-banana-2", quality: "2K" },
+        config: { model: "gpt-image-2", quality: "low" },
         ai: fakeGateway({ createImageTask }),
       }),
     )
-    expect(out.image).toMatchObject({ model: "gemini-3.1-flash-image-preview" })
+    expect(out.image).toMatchObject({ model: "gpt-image-2" })
   })
 
   it("rejects when the prompt input is missing", async () => {

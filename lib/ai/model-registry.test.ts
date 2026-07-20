@@ -21,7 +21,8 @@ describe("model registry", () => {
     const chat = modelOptions("chat").map((o) => o.value)
     expect(chat).toContain("gpt-5.1")
     expect(chat).toContain("deepseek-v4-flash")
-    expect(modelOptions("image").map((o) => o.value)).toContain("nano-banana-2")
+    // 暂时只保留 gpt-image-2(其余生图模型已注释)
+    expect(modelOptions("image").map((o) => o.value)).toEqual(["gpt-image-2"])
     expect(modelOptions("video").map((o) => o.value)).toContain("seedance-i2v")
   })
 
@@ -57,9 +58,9 @@ describe("model registry", () => {
   it("resolves canonical ids to provider-specific ids", () => {
     expect(resolveModelId("chat", "gpt-5.1")).toBe("gpt-5.1-chat")
     expect(resolveModelId("chat", "gpt-5.6")).toBe("gpt-5.6-sol")
-    expect(resolveModelId("image", "nano-banana-2")).toBe(
-      "gemini-3.1-flash-image-preview",
-    )
+    expect(resolveModelId("image", "gpt-image-2")).toBe("gpt-image-2")
+    // 已注释的生图模型回落到默认(gpt-image-2)
+    expect(resolveModelId("image", "seedream-4.5")).toBe("gpt-image-2")
     expect(resolveModelId("video", "seedance-i2v")).toBe(
       "seedance-2.0-image-to-video",
     )

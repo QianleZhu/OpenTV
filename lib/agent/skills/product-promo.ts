@@ -200,7 +200,7 @@ const promoParams = z.object({
 
 function buildPromoGraph(contentId: string, raw: unknown): WorkflowGraph {
   const params = promoParams.parse(raw)
-  const gen = { model: "seedream-4.5", size: "9:16", quality: "2K", timeout: 300 }
+  const gen = { model: "gpt-image-2", size: "9:16", quality: "high", timeout: 300 }
 
   // 英雄主图分支:hero_p(静态提示) → hero_img → hero_agg(收成 image[] 供 img2img) + hero_pv(预览)
   const nodes: GraphNode[] = [

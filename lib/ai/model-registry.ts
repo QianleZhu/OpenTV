@@ -60,14 +60,14 @@ export const MODEL_REGISTRY: ModelEntry[] = [
   // Google 族(Gemini 原生 /v1beta):thinkingConfig
   { id: "gemini-3.1-pro", label: "Gemini 3.1 Pro", capability: "chat", family: "google", reasoning: "optional", providers: { evolink: "gemini-3.1-pro-preview" } },
 
-  // ── 生图 ──
+  // ── 生图 ── 暂时只保留 gpt-image-2;其余生图模型注释待恢复(取消注释即可复用)
   { id: "gpt-image-2", label: "GPT Image 2", capability: "image", providers: { evolink: "gpt-image-2" } },
-  { id: "nano-banana-2", label: "Nano Banana 2(Gemini)", capability: "image", providers: { evolink: "gemini-3.1-flash-image-preview" } },
-  { id: "seedream-4.5", label: "即梦 Seedream 4.5", capability: "image", providers: { evolink: "doubao-seedream-4.5" } },
+  // { id: "nano-banana-2", label: "Nano Banana 2(Gemini)", capability: "image", providers: { evolink: "gemini-3.1-flash-image-preview" } },
+  // { id: "seedream-4.5", label: "即梦 Seedream 4.5", capability: "image", providers: { evolink: "doubao-seedream-4.5" } },
 
-  // ── 生视频 ── 同一 /v1/videos/generations 端点,靠 model 区分「图(首/尾帧)生视频」与「参考图生视频」:
-  //   image-to-video:image_urls 按位置定义帧(1 张=首帧,2 张=首帧+尾帧)
-  //   reference-to-video:image_urls 是参考图(0–9 张,指导主体/风格)
+  // ── 生视频 ── 暂时只用 Seedance 2.0(i2v/ref 两个子类型都是 seedance-2.0,同一 /v1/videos/generations
+  //   端点靠 model 区分)。image-to-video:image_urls 按位置定义帧(1 张=首帧,2 张=首帧+尾帧);
+  //   reference-to-video:image_urls 是参考图(0–9 张,指导主体/风格)。其余生视频模型待接入。
   { id: "seedance-i2v", label: "Seedance 2.0 图生视频(首帧/首尾帧)", capability: "video", videoKind: "i2v", providers: { evolink: "seedance-2.0-image-to-video" } },
   { id: "seedance-ref", label: "Seedance 2.0 参考图生视频", capability: "video", videoKind: "ref", providers: { evolink: "seedance-2.0-reference-to-video" } },
 ]

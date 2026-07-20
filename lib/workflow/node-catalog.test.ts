@@ -227,7 +227,8 @@ describe("configFields", () => {
     )
     expect(field?.kind).toBe("select")
     expect(field?.default).toBe("gpt-image-2")
-    expect(field?.options?.map((o) => o.value)).toContain("nano-banana-2")
+    // 暂时只保留 gpt-image-2(其余生图模型已注释)
+    expect(field?.options?.map((o) => o.value)).toEqual(["gpt-image-2"])
   })
 
   it("script exposes model and temperature configuration", () => {
@@ -277,7 +278,7 @@ describe("effectiveOptions", () => {
     const model = getNodeType("generate_image")!.configFields!.find(
       (f) => f.name === "model",
     )!
-    expect(effectiveOptions(model, {}).length).toBe(3)
+    expect(effectiveOptions(model, {}).length).toBe(1) // 暂时只保留 gpt-image-2
   })
 })
 
