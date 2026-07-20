@@ -160,6 +160,7 @@ export function ContentLibrary({
   }
 
   async function remove(id: string) {
+    if (!confirm("确定删除此内容？(软删除,需要时可重建)")) return
     setBusy(true)
     try {
       const res = await fetch(`${base}/${id}`, { method: "DELETE" })
@@ -359,21 +360,34 @@ export function ContentLibrary({
             const tpl = getTemplate(item.kind)
             const Icon = (tpl && TPL_ICON[tpl.icon]) || FileText
             return (
-              <button
+              <div
                 key={item.id}
-                onClick={() => openView(item.id)}
-                className="group flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-3.5 text-left shadow-sm transition-all hover:border-foreground/20 hover:shadow-md"
+                className="group relative flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-3.5 shadow-sm transition-all hover:border-foreground/20 hover:shadow-md"
               >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground transition-colors group-hover:text-ink">
-                  <Icon className="h-5 w-5" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium text-ink">{item.name}</span>
-                  <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                    {tpl ? tpl.name : "自定义"} · {item.updatedAt}
+                <button
+                  onClick={() => openView(item.id)}
+                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground transition-colors group-hover:text-ink">
+                    <Icon className="h-5 w-5" />
                   </span>
-                </span>
-              </button>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium text-ink">{item.name}</span>
+                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                      {tpl ? tpl.name : "自定义"} · {item.updatedAt}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  onClick={() => remove(item.id)}
+                  disabled={busy}
+                  title="删除"
+                  aria-label="删除"
+                  className="shrink-0 rounded-md p-1.5 text-muted-foreground/50 opacity-0 transition-all hover:bg-accent hover:text-destructive group-hover:opacity-100 disabled:opacity-40"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
             )
           })}
         </div>
