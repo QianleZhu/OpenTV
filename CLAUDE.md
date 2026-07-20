@@ -66,6 +66,15 @@ Rules that follow:
   control for flexibility — fine for quick/exploratory output, wrong for high-quality
   craft. Agent + conditional logic only re-enter the DAG for **mass auto-production**
   (quantity over quality) — a different product than the one we are building.
+- **schema + workflow are one coupled unit — a "TYPE".** A workflow reads specific fields
+  (selectorPath / `extract` paths / `{{input.X}}`), so schema and workflow must change
+  together. The reusable/forkable unit is therefore a **TYPE = { content schema + its
+  workflow blueprint(s) }**, and it should be **user-customizable** (devs ship good default
+  TYPEs; users fork + 二次开发), not developer-locked. Editing a TYPE is a **design-time**
+  act (Agent co-edits schema + workflow to keep them consistent; `findTemplateIssues` /
+  `validateGraph` catch mismatches) — distinct from per-instance runtime graph rebuilding
+  (the rejected path). Near-term: ship a few polished default TYPEs first; open up
+  customization gradually.
 
 End state: the content library holds `{finalized prompt, reference-asset refs, duration,
 caption}` per shot group; the production workflow is `content_input → resolve_refs →

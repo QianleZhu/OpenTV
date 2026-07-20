@@ -115,3 +115,26 @@ content_input(解析定稿字段)
 ## 8. 后置(暂不做)
 
 真正的"工作流内**暂停**、Agent 出草稿、**等人工批准/改完再继续**"(一体化人在环)是 LangGraph 的 `interrupt` 能力。当前自研引擎无中断/恢复到人工的机制,所以先**用"内容库当审查关卡"的两阶段**——最简单且立刻能用;等真需要一体化人在环,再上 LangGraph。
+
+## 9. TYPE = schema + blueprint 的耦合单元(用户可定制)
+
+schema 与 workflow 是**天生耦合**的一对:工作流靠读特定字段干活(`content_input` 的 selectorPath、`extract` 的路径、`{{input.X}}` 模板变量)。所以 **schema 加字段 → 工作流必须同步引用才用得上;工作流想用新字段 → schema 必须先有**。它俩必须一起改——这不是缺陷,是"数据契约 vs 契约消费者"的本质关系。
+
+因此,可复用 / 可 fork / 可定制的最小完整单元不是 schema 也不是 workflow,而是:
+
+> **一个 TYPE = { 内容库 schema + 配套的工作流 blueprint(s) }**
+
+**开放给用户定制,而非开发者写死:**
+
+- 开发者提供几套打磨过的**默认 TYPE**(schema + blueprint 成对)当起点;
+- 用户 **fork + 二次开发**:改 schema(加字段)、改 workflow(适配)、存成自己的 TYPE;
+- (市场页本就把"工作流模板 / 风格预设"列为可 fork 维度——把可 fork 的单元明确成 TYPE。)
+
+**不违反"创作 vs 生产分离":** 改 TYPE(schema + workflow 模板)是**设计时**动作——罕见、per-type、要人审、产出可复用模板;这正是 Agent 设计时该干的。它区别于"per-instance 运行时乱搭图"(被否定的老路)。"schema 加字段 → workflow 同步改"发生在**改模板时**,不是每条片子。
+
+**让定制安全的两道保障:**
+
+- **Agent 协同改**:用户说"加个'品牌色'字段并让视频提示词用上",Agent 同时改 schema + 把 `{{input.品牌色}}` 接进 workflow。这是 Agent 设计时最该干的活之一。
+- **系统校验兜底(部分已实现)**:`findTemplateIssues` 强制 `{{input.X}}` 必须能从上游 schema 解析;`validateGraph` 保证端口类型匹配——改出不一致会被拦下。这是敢开放定制的安全网。
+
+**范围提醒:** "全自定义 TYPE + Agent 协同 + fork/分享"是平台级大功能。近期务实路径:① 先把默认 TYPE 打磨到真能出精品(最缺的沉淀);② 定制先"手动 + 校验兜底";③ 再逐步长出 Agent 协同改 TYPE。**先有一套真能出精品的默认 TYPE,再谈开放定制。**
