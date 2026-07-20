@@ -193,23 +193,23 @@ describe("film(微电影)技能包:规范集 + 哑生产蓝图预设", () => {
     expect(graph.nodes.filter((n) => n.type === "compose").length).toBe(1)
     // content_input 逐组选路径 + 一致内容 id
     const groupSrc = graph.nodes.filter(
-      (n) => n.type === "content_input" && String(n.config?.selectorPath).startsWith("分镜组."),
+      (n) => n.type === "content_input" && String(n.config?.selectorPath).startsWith("shotGroups."),
     )
     for (const n of groupSrc) expect(n.config?.contentObjectId).toBe("content-x")
     expect(groupSrc.map((n) => n.config?.selectorPath)).toEqual([
-      "分镜组.0",
-      "分镜组.1",
-      "分镜组.2",
-      "分镜组.3",
-      "分镜组.4",
-      "分镜组.5",
+      "shotGroups.0",
+      "shotGroups.1",
+      "shotGroups.2",
+      "shotGroups.3",
+      "shotGroups.4",
+      "shotGroups.5",
     ])
   })
 
   it("film_production.deriveParams 从内容推分镜组数与角色实体", () => {
     const preset = filmSkill.presets.find((p) => p.id === "film_production")!
     const p = preset.paramsSchema.parse(
-      preset.deriveParams!({ 分镜组: [{}, {}, {}], 角色实体: [{ 名字: "巡岸者号" }, { 名字: "渊蜓" }] }),
+      preset.deriveParams!({ shotGroups: [{}, {}, {}], characters: [{ name: "巡岸者号" }, { name: "渊蜓" }] }),
     ) as { groupCount: number; entities: string[] }
     expect(p.groupCount).toBe(3)
     expect(p.entities).toEqual(["巡岸者号", "渊蜓"])

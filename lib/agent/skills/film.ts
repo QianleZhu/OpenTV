@@ -19,10 +19,10 @@ const OVERVIEW = `## 微电影技能包(领域概览)
   汇成每组一条【定稿视频提示词】写进内容库,供人审。
 - 生产工作流是哑执行器:直接消费「视频提示词」,**零 agent 节点**。你绝不在生产图里放 agent。
 
-**内容载体**:微电影 内容模板——片名 / 一句话故事 / 基础设定(角色实体[名字·参考图标签·形态·
-运动·声音]、场景、声音总则) / 氛围与画质(风格核心·视觉基调·色彩与影调·运镜通则) / 负面提示词 /
-分镜组[](段落·音乐·时长秒·参考图·衔接·分镜[](时间码·景别·构图·运镜手法·画面内容·同期声)·视频提示词)。
-带写回标记的媒体字段(视频/成片)创作时留 null。
+**内容载体**:微电影 内容模板(字段 key 英文,值填中文)——title / logline / characters[](name·
+refTag·form·motion·sound)/ scene / soundPolicy / styleCore·visualBase·colorGrade·cameraRules /
+negativePrompt / shotGroups[](section·music·durationSec·refImages·continuity·shots[](timecode·
+shotSize·composition·cameraMove·action·sound)·videoPrompt)。媒体字段(video/finalVideo)创作时留 null。
 
 **开工前先确认**:题材/风格、视觉基调(机身+镜头+调色)、角色实体与参考图、分镜组数与音乐弧线、
 声音策略。简短问一轮给默认建议,再动手——设定没立住就别拆分镜。
@@ -42,10 +42,11 @@ const OVERVIEW = `## 微电影技能包(领域概览)
 
 const STRUCTURE_SPEC = `# 微电影结构规范(分镜组 + 定稿提示词)
 
-## 内容结构(微电影模板)
-片名 / 一句话故事 / 基础设定(角色实体[名字·参考图标签·形态·运动·声音]、场景、声音总则) /
-氛围与画质(风格核心·视觉基调[机身+镜头+帧率]·色彩与影调·运镜通则) / 负面提示词 /
-分镜组[](段落·音乐·时长秒·参考图·衔接·分镜[](时间码·景别·构图·运镜手法·画面内容·同期声)·视频提示词)。
+## 内容结构(微电影模板;字段 key 英文,工作流路径直接用)
+title(片名)/ logline(一句话故事)/ characters[](角色实体:name·refTag·form·motion·sound)/
+scene(场景)/ soundPolicy(声音总则)/ styleCore·visualBase·colorGrade·cameraRules(氛围与画质)/
+negativePrompt(负面词)/ shotGroups[](分镜组:section·music·durationSec·refImages·continuity·
+  shots[](分镜:timecode·shotSize·composition·cameraMove·action·sound)·videoPrompt)。
 
 ## 分镜组 = 一次参考图生视频调用(4-15s)
 每组内用「分镜」逐段写(时间码 mm:ss-mm:ss + 景别/构图/运镜/画面/同期声),相邻分镜首尾相接;
@@ -81,12 +82,12 @@ const resources: SkillResource[] = [
 
 /// 分镜组切片的输出结构(content_input.outputSchema):决定下游能取哪些字段
 const GROUP_OUT = [
-  { key: "段落", type: "string", description: "段落名" },
-  { key: "音乐", type: "string", description: "音乐段落" },
-  { key: "时长秒", type: "number", description: "本组时长(4-15)" },
-  { key: "参考图", type: "string", description: "本组用到的 @图片N" },
-  { key: "衔接", type: "string", description: "组间承接" },
-  { key: "视频提示词", type: "string", description: "定稿 Seedance 提示词(生产直接消费)" },
+  { key: "section", type: "string", description: "段落名" },
+  { key: "music", type: "string", description: "音乐段落" },
+  { key: "durationSec", type: "number", description: "本组时长(4-15)" },
+  { key: "refImages", type: "string", description: "本组用到的 @图片N" },
+  { key: "continuity", type: "string", description: "组间承接" },
+  { key: "videoPrompt", type: "string", description: "定稿 Seedance 提示词(生产直接消费)" },
 ]
 
 const filmParams = z.object({
@@ -117,9 +118,9 @@ function buildFilmGraph(contentId: string, raw: unknown): WorkflowGraph {
     const p = `g${k + 1}`
     const y = 320 + k * 420
     nodes.push(
-      { id: `${p}_src`, type: "content_input", position: { x: 0, y }, config: { contentObjectId: contentId, selectorPath: `分镜组.${k}`, iterate: false, outputSchema: GROUP_OUT } },
-      { id: `${p}_prompt`, type: "extract", position: { x: 360, y }, config: { path: "视频提示词" } },
-      { id: `${p}_dur`, type: "extract", position: { x: 360, y: y + 150 }, config: { path: "时长秒" } },
+      { id: `${p}_src`, type: "content_input", position: { x: 0, y }, config: { contentObjectId: contentId, selectorPath: `shotGroups.${k}`, iterate: false, outputSchema: GROUP_OUT } },
+      { id: `${p}_prompt`, type: "extract", position: { x: 360, y }, config: { path: "videoPrompt" } },
+      { id: `${p}_dur`, type: "extract", position: { x: 360, y: y + 150 }, config: { path: "durationSec" } },
       { id: `${p}_video`, type: "generate_video_reference", position: { x: 1080, y }, config: { model: "seedance-ref", resolution: "1080p", aspectRatio: "16:9", generateAudio: true, duration: 8, timeout: 900 } },
       { id: `${p}_pv`, type: "preview_video", position: { x: 1440, y }, config: {} },
     )
@@ -157,11 +158,11 @@ const presets: WorkflowPreset[] = [
     build: buildFilmGraph,
     /// 页面「选蓝图 + 选内容」一键建:分镜组数 + 角色实体名从内容自动推导(封顶 9)
     deriveParams(contentData) {
-      const d = contentData as { 分镜组?: unknown[]; 角色实体?: { 名字?: unknown }[] } | null
-      const groups = Array.isArray(d?.分镜组) ? d!.分镜组.length : 0
-      const names = Array.isArray(d?.角色实体)
-        ? d!.角色实体
-            .map((e) => (e && typeof e.名字 === "string" && e.名字.trim() ? e.名字.trim() : null))
+      const d = contentData as { shotGroups?: unknown[]; characters?: { name?: unknown }[] } | null
+      const groups = Array.isArray(d?.shotGroups) ? d!.shotGroups.length : 0
+      const names = Array.isArray(d?.characters)
+        ? d!.characters
+            .map((e) => (e && typeof e.name === "string" && e.name.trim() ? e.name.trim() : null))
             .filter((n): n is string => n !== null)
         : []
       return {
