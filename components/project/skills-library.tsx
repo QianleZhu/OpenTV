@@ -13,6 +13,7 @@ type SkillSummary = {
   id: string
   name: string
   description: string
+  whenToUse?: string
   category: string
   source: string
   updatedAt: string
@@ -22,6 +23,7 @@ type Draft = {
   id?: string
   name: string
   description: string
+  whenToUse: string
   category: string
   body: string
 }
@@ -62,6 +64,7 @@ export function SkillsLibrary({
         id: skill.id,
         name: skill.name,
         description: skill.description,
+        whenToUse: skill.whenToUse || "",
         category: skill.category,
         body: skill.body,
       })
@@ -77,6 +80,7 @@ export function SkillsLibrary({
     setDraft({
       name: "",
       description: "",
+      whenToUse: "",
       category: "general",
       body: "",
     })
@@ -92,6 +96,7 @@ export function SkillsLibrary({
       const body = JSON.stringify({
         name: draft.name.trim(),
         description: draft.description.trim() || undefined,
+        whenToUse: draft.whenToUse.trim() || undefined,
         category: draft.category,
         body: draft.body,
       })
@@ -157,8 +162,20 @@ export function SkillsLibrary({
             <input
               value={draft.description}
               onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-              placeholder="Agent 会看到此描述以决定何时使用"
+              placeholder="简要概括技巧内容"
               className={inputCls}
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1.5 block text-[13px] font-medium text-ink">
+              何时使用 <span className="font-normal text-muted-foreground">(可空)</span>
+            </span>
+            <textarea
+              value={draft.whenToUse}
+              onChange={(e) => setDraft({ ...draft, whenToUse: e.target.value })}
+              placeholder="当…时用(触发式,让 Agent 判断该不该读取)"
+              rows={2}
+              className={textareaCls}
             />
           </label>
           <label className="block">
@@ -259,7 +276,7 @@ export function SkillsLibrary({
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium text-ink">{item.name}</span>
                 <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                  {item.category} · {item.description || "无描述"}
+                  {item.category} · {item.whenToUse || item.description || "无描述"}
                 </span>
               </span>
             </button>

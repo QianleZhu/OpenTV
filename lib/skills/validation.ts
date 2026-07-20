@@ -5,6 +5,7 @@ import { z } from "zod"
 export const skillCreateBody = z.object({
   name: z.string().min(1, "名称不能为空").max(120),
   description: z.string().max(500).optional(),
+  whenToUse: z.string().max(500).optional(),
   category: z.string().max(40).optional(),
   body: z.string().min(1, "正文不能为空").max(200_000),
   source: z.enum(["user", "github"]).optional(),
@@ -14,6 +15,7 @@ export const skillUpdateBody = z
   .object({
     name: z.string().min(1).max(120).optional(),
     description: z.string().max(500).optional(),
+    whenToUse: z.string().max(500).optional(),
     category: z.string().max(40).optional(),
     body: z.string().min(1).max(200_000).optional(),
   })

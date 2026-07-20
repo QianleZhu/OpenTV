@@ -6,6 +6,8 @@ export type PromptSkillSummary = {
   id: string
   name: string
   description: string
+  /// 何时使用(触发式判据;进 Agent 清单,让它判断该不该 read_skill 取全文)
+  whenToUse: string
   category: string
   source: string
   updatedAt: Date
@@ -27,6 +29,7 @@ const SUMMARY_SELECT = {
   id: true,
   name: true,
   description: true,
+  whenToUse: true,
   category: true,
   source: true,
   updatedAt: true,
@@ -60,6 +63,7 @@ export async function getPromptSkill(
     id: row.id as string,
     name: row.name as string,
     description: (row.description as string | null) ?? "",
+    whenToUse: (row.whenToUse as string | null) ?? "",
     category: (row.category as string | null) ?? "general",
     source: (row.source as string | null) ?? "user",
     body: (row.body as string | null) ?? "",
@@ -70,6 +74,7 @@ export async function getPromptSkill(
 export type PromptSkillInput = {
   name: string
   description?: string
+  whenToUse?: string
   category?: string
   body: string
   source?: string
@@ -86,6 +91,7 @@ export function createPromptSkill(
       createdById: input.createdById,
       name: input.name,
       description: input.description ?? "",
+      whenToUse: input.whenToUse ?? "",
       category: input.category ?? "general",
       body: input.body,
       source: input.source ?? "user",

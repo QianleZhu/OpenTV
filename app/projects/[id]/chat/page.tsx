@@ -907,7 +907,7 @@ function AgentConfigModal({
   const [maxTurns, setMaxTurns] = useState(config.maxTurns)
   const [tools, setTools] = useState<AgentToolName[]>(config.tools)
   const [enabledSkillIds, setEnabledSkillIds] = useState<string[]>(config.enabledSkillIds || [])
-  const [skillsList, setSkillsList] = useState<{ id: string; name: string; description?: string }[]>([])
+  const [skillsList, setSkillsList] = useState<{ id: string; name: string; description?: string; whenToUse?: string }[]>([])
   const [loadingSkills, setLoadingSkills] = useState(false)
 
   useEffect(() => {
@@ -1101,8 +1101,10 @@ function AgentConfigModal({
                         >
                           <div className="min-w-0 pr-4">
                             <span className="block text-sm font-medium text-ink truncate">{skill.name}</span>
-                            {skill.description && (
-                              <span className="mt-0.5 block text-xs text-muted-foreground truncate">{skill.description}</span>
+                            {(skill.whenToUse || skill.description) && (
+                              <span className="mt-0.5 block text-xs text-muted-foreground truncate">
+                                {skill.whenToUse ? `何时用: ${skill.whenToUse}` : skill.description}
+                              </span>
                             )}
                           </div>
                           <span

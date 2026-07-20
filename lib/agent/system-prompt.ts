@@ -91,7 +91,7 @@ export function assembleSystemPrompt(input: {
   /// 创作者在 Agent 配置里写的自定义指令 / 人设(高优先级)
   instructions?: string
   /// 为本 Agent 勾选启用的技巧库(元数据;全文经 read_skill 按需取)
-  promptSkills?: { id: string; name: string; description: string }[]
+  promptSkills?: { id: string; name: string; whenToUse: string; description: string }[]
 }): string {
   const { skill } = input
   const sections = [BASE.replace("{{CATALOG}}", catalogSummary())]
@@ -121,10 +121,10 @@ export function assembleSystemPrompt(input: {
   const promptSkills = input.promptSkills ?? []
   if (promptSkills.length > 0) {
     const manifest = promptSkills
-      .map((s) => `- ${s.id}(${s.name}):${s.description || "(无描述)"}`)
+      .map((s) => `- ${s.id}(${s.name})——何时用:${s.whenToUse || s.description || "(未填)"}`)
       .join("\n")
     sections.push(
-      `## 已启用的技巧库(用 read_skill 按 id 取全文;先看描述判断该用哪条,写提示词/分镜前照它做)\n${manifest}`,
+      `## 已启用的技巧库(渐进式披露:下面只给「何时用」判据;命中场景就用 read_skill 按 id 取全文,严格照做,别凭记忆臆造)\n${manifest}`,
     )
   }
   const instructions = input.instructions?.trim()

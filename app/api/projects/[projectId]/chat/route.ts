@@ -129,6 +129,7 @@ export async function POST(
   const promptSkillMeta = enabledSkills.map((s) => ({
     id: s.id,
     name: s.name,
+    whenToUse: s.whenToUse,
     description: s.description,
   }))
 

@@ -596,8 +596,12 @@ model PromptSkill {
   /// 技巧名(元数据,进 Agent 清单,如「电影分镜 5 段法」)
   name String
 
-  /// 一行描述 / 何时用(元数据,进 Agent 清单,让 Agent 判断要不要 read_skill 取全文)
+  /// 一行描述(是什么;展示 + 列表用)
   description String @default("")
+
+  /// 何时使用(Anthropic 渐进式披露的核心判据):进 Agent 清单,让 Agent 一眼判断该不该 read_skill 取全文。
+  /// 写成触发式(「当…时用」)比"是什么"更利于 Agent 决策。
+  whenToUse String @default("")
 
   /// 分类标签(video / image / general…),便于筛选与展示
   category String @default("general")
