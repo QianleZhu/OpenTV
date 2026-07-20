@@ -175,7 +175,9 @@ describe("蓝图页面接入(getPreset / listPagePresets / deriveParams)", () =>
 
 describe("film(微电影)技能包:规范集 + 哑生产蓝图预设", () => {
   it("概览讲微电影/分镜组/创作vs生产分离/两条线,绑定 film 模板,带 film_keyframe + film_production 预设", () => {
-    for (const kw of ["微电影", "分镜组", "生产", "film_keyframe", "film_production"]) expect(filmSkill.overview).toContain(kw)
+    // 分镜组核心约束(4-15s/组内多切=时间线提示词/非跨组剪辑)提到常驻概览,不依赖主动取 L3 规范
+    for (const kw of ["微电影", "分镜组", "生产", "跨组剪辑", "4-15", "film_keyframe", "film_production"])
+      expect(filmSkill.overview).toContain(kw)
     expect(filmSkill.contentTemplateId).toBe("film")
     // 顺序即流程:先定妆生图线,后视频生产线
     expect(filmSkill.presets.map((p) => p.id)).toEqual(["film_keyframe", "film_production"])
