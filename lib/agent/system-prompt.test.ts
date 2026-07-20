@@ -21,6 +21,20 @@ describe("system prompt assembly", () => {
     expect(prompt).toContain("项目现状")
   })
 
+  it("技巧库:铁律把 keyframePrompt/videoPrompt 的提示词手艺指向 read_skill(技巧库),非仅结构规范", () => {
+    const prompt = assembleSystemPrompt({
+      skill: filmSkill,
+      projectSummary: "(空)",
+      promptSkills: [
+        { id: "seed", name: "Seedance @图片N", whenToUse: "写参考图生视频提示词时用", description: "" },
+      ],
+    })
+    expect(prompt).toContain("read_skill 取全文") // 技巧库披露入口(区别于 read_skill_resource)
+    expect(prompt).toContain("Seedance @图片N") // 启用技巧清单
+    expect(prompt).toContain("写参考图生视频提示词时用") // whenToUse 判据
+    expect(prompt).toContain("videoPrompt") // 铁律把「写 videoPrompt 前先取手艺」写死
+  })
+
   it("渐进式披露:清单只放摘要,不把规范全文塞进 system", () => {
     const prompt = assembleSystemPrompt({
       skill: comicDramaSkill,
