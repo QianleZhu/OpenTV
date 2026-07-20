@@ -796,6 +796,7 @@ export default function AgentChatPage({ params }: { params: Promise<{ id: string
             animateBuild={justBuiltId === activeWorkflowId}
             onClose={() => setCanvasOpen(false)}
             onAnimated={() => setJustBuiltId(null)}
+            onSwitch={(wid) => setActiveWorkflowId(wid)}
           />
         </div>
       )}
@@ -833,6 +834,7 @@ function AgentCanvasPanel({
   animateBuild = false,
   onClose,
   onAnimated,
+  onSwitch,
 }: {
   projectId: string
   workflowId: string
@@ -841,6 +843,8 @@ function AgentCanvasPanel({
   onClose: () => void
   /// 挂载后回调父级清掉「刚搭好」标记,避免下次重开又演一遍
   onAnimated?: () => void
+  /// 切换到另一张画布(Agent 建了多张时):改父级 activeWorkflowId → 本面板重挂重取
+  onSwitch?: (workflowId: string) => void
 }) {
   const [data, setData] = useState<CanvasPanelData | null>(null)
   const [failed, setFailed] = useState(false)
@@ -876,10 +880,18 @@ function AgentCanvasPanel({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* 固定高度 h-14 与左侧聊天头对齐(分屏时两侧底边线连成一条) */}
       <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-        <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-ink">
-          <Workflow className="h-4 w-4 shrink-0 text-vermilion" />
-          <span className="truncate">{name}</span>
-        </div>
+        {data && data.workflows.length > 1 ? (
+          <CanvasWorkflowMenu
+            workflows={data.workflows}
+            activeId={data.workflowId}
+            onSwitch={(wid) => onSwitch?.(wid)}
+          />
+        ) : (
+          <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-ink">
+            <Workflow className="h-4 w-4 shrink-0 text-vermilion" />
+            <span className="truncate">{name}</span>
+          </div>
+        )}
         <div className="flex shrink-0 items-center gap-1.5">
           <a
             href={`/projects/${projectId}/workflow?w=${workflowId}`}
@@ -1301,6 +1313,75 @@ function SessionMenu({
                 )
               })
             )}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+/// 右侧画布头的「切换画布」下拉:Agent 建了多张工作流时,在此选看哪一张(镜像 SessionMenu,仅切换)
+function CanvasWorkflowMenu({
+  workflows,
+  activeId,
+  onSwitch,
+}: {
+  workflows: { id: string; name: string }[]
+  activeId: string
+  onSwitch: (id: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const current = workflows.find((w) => w.id === activeId)
+
+  useEffect(() => {
+    if (open && menuRef.current) {
+      gsap.fromTo(
+        menuRef.current,
+        { autoAlpha: 0, y: -6 },
+        { autoAlpha: 1, y: 0, duration: 0.16, ease: "power2.out", transformOrigin: "top left" },
+      )
+    }
+  }, [open])
+
+  return (
+    <div className="relative min-w-0">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        title="切换画布"
+        className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-sm font-medium text-ink transition-colors hover:bg-accent"
+      >
+        <Workflow className="h-4 w-4 shrink-0 text-vermilion" />
+        <span className="truncate">{current?.name ?? "画布"}</span>
+        <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <>
+          {/* 透明背板:点击外部收起 */}
+          <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
+          <div
+            ref={menuRef}
+            className="absolute left-0 z-40 mt-1.5 max-h-80 w-64 overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-md"
+          >
+            {workflows.map((w) => {
+              const active = w.id === activeId
+              return (
+                <button
+                  key={w.id}
+                  onClick={() => {
+                    setOpen(false)
+                    if (!active) onSwitch(w.id)
+                  }}
+                  className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                    active ? "bg-accent text-ink" : "text-foreground hover:bg-accent/60"
+                  }`}
+                >
+                  <Workflow className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate">{w.name}</span>
+                  {active && <Check className="h-3.5 w-3.5 shrink-0 text-vermilion" />}
+                </button>
+              )
+            })}
           </div>
         </>
       )}
