@@ -65,9 +65,9 @@ describe("model registry", () => {
     expect(videoRefSyntax(undefined)).toBe("seedance")
   })
 
-  it("时长约束随模型:Seedance 4-15,Kling O3 3-10,未知回落 4-15", () => {
+  it("时长约束随模型:Seedance 4-15,Kling O3 3-15,未知回落 4-15", () => {
     expect(videoDurationRange("seedance-ref")).toEqual([4, 15])
-    expect(videoDurationRange("kling-o3-ref")).toEqual([3, 10])
+    expect(videoDurationRange("kling-o3-ref")).toEqual([3, 15])
     expect(videoDurationRange("no-such")).toEqual([4, 15])
   })
 
@@ -84,7 +84,7 @@ describe("model registry", () => {
       "seedance-2.0-reference-to-video",
     )
     expect(resolveModelId("video", "kling-o3-ref")).toBe(
-      "kling-o3-reference-to-video",
+      "kling-o3-image-to-video",
     )
   })
 

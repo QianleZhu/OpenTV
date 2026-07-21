@@ -42,7 +42,7 @@ export type ModelEntry = {
   ///   kling    — <<<image_N>>>(Kling O3:三尖括号,文档示例 <<<image_1>>> / <<<video_1>>>)
   /// 参考图生视频节点据此生成「名字=<引用>」映射行,内容侧只用角色名指代,不写死语法。
   refSyntax?: "seedance" | "kling"
-  /// 生视频时长约束(秒,仅 video 条目):[min, max]。Seedance 4-15;Kling O3 3-10。
+  /// 生视频时长约束(秒,仅 video 条目):[min, max]。Seedance 4-15;Kling O3 3-15。
   /// 节点据此按模型钳制时长(缺省视为 [4, 15])。
   durationRange?: [number, number]
   /// 聊天模型的思考能力(缺省视为 none)
@@ -76,9 +76,11 @@ export const MODEL_REGISTRY: ModelEntry[] = [
   // ── 生视频 ── 同一 /v1/videos/generations 端点靠 model 区分。i2v:image_urls 按位置定义帧
   //   (1 张=首帧,2 张=首帧+尾帧);ref:image_urls 是参考图(指导主体/风格)。不同 ref 模型的提示词
   //   引用语法不同(见 refSyntax):Seedance @图片N,Kling O3 <<<image_N>>>;时长约束也不同(见 durationRange)。
+  //   注:Kling O3 用 image-to-video 端点,其 image_urls 是「参考图(非首/尾帧,风格/场景/元素参考)」,
+  //   语义上就是参考图生视频,故归为 videoKind=ref。
   { id: "seedance-i2v", label: "Seedance 2.0 图生视频(首帧/首尾帧)", capability: "video", videoKind: "i2v", durationRange: [4, 15], providers: { evolink: "seedance-2.0-image-to-video" } },
   { id: "seedance-ref", label: "Seedance 2.0 参考图生视频", capability: "video", videoKind: "ref", refSyntax: "seedance", durationRange: [4, 15], providers: { evolink: "seedance-2.0-reference-to-video" } },
-  { id: "kling-o3-ref", label: "Kling O3 参考图生视频", capability: "video", videoKind: "ref", refSyntax: "kling", durationRange: [3, 10], providers: { evolink: "kling-o3-reference-to-video" } },
+  { id: "kling-o3-ref", label: "Kling O3 参考图生视频", capability: "video", videoKind: "ref", refSyntax: "kling", durationRange: [3, 15], providers: { evolink: "kling-o3-image-to-video" } },
 ]
 
 /// 当前供应商:由 AI_PROVIDER env 决定(未设/未知回落默认)。返回的是「名字」——

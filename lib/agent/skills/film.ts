@@ -243,7 +243,7 @@ const presets: WorkflowPreset[] = [
     id: "film_production",
     name: "微电影 · 哑生产线(参考图生视频 + 合成)",
     description:
-      "零 agent 哑生产线:逐组用 compile_film_prompt 把内容(共享风格 + 该组分镜/衔接/声音/负面)**自动编译**成定稿提示词 + 时长,以定妆图(asset_image 节点需绑定资产)为参考逐组参考图生视频,拼接合成成片。参数由内容自动推导(分镜组数、角色实体→参考图槽)。生视频模型默认 Seedance 2.0;要用 Kling O3 传 videoModel:\"kling-o3-ref\"(引用语法 @图片N / <<<image_N>>> 与时长约束 4-15/3-10 由节点自动处理)。⚠️ 运行前先在各 asset_image 节点绑定定妆图资产;BGM 可在 compose 节点填 URL。",
+      "零 agent 哑生产线:逐组用 compile_film_prompt 把内容(共享风格 + 该组分镜/衔接/声音/负面)**自动编译**成定稿提示词 + 时长,以定妆图(asset_image 节点需绑定资产)为参考逐组参考图生视频,拼接合成成片。参数由内容自动推导(分镜组数、角色实体→参考图槽)。生视频模型默认 Seedance 2.0;要用 Kling O3 传 videoModel:\"kling-o3-ref\"(引用语法 @图片N / <<<image_N>>> 与时长约束 4-15/3-15 由节点自动处理)。⚠️ 运行前先在各 asset_image 节点绑定定妆图资产;BGM 可在 compose 节点填 URL。",
     paramsSchema: filmParams,
     build: buildFilmGraph,
     /// 页面「选蓝图 + 选内容」一键建:分镜组数 + 角色实体名从内容自动推导(封顶 9)
