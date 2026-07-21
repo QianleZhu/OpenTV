@@ -98,7 +98,7 @@ describe.skipIf(stage !== "video" || !apiKey)("生产:Seedance 参考图视频",
     })
     const model = resolveModelId("video", "seedance-ref")
 
-    // 复刻 generate-video-reference 节点的做法:提示词最前拼 @图片N 映射。
+    // 参考图映射直接写进提示词(所见即所发,与 generate-video-reference 现在的行为一致:原样下发)。
     // 音频:generateAudio 是总开关(开),细粒度靠提示词——只要同期特效音、明确禁 BGM。
     const prompt =
       "参考素材映射:可乐=@图片1。\n" +

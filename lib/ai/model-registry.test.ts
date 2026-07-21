@@ -7,7 +7,6 @@ import {
   resolveChatModel,
   resolveModelId,
   videoModelOptions,
-  videoRefSyntax,
   videoDurationRange,
 } from "./model-registry"
 
@@ -56,13 +55,6 @@ describe("model registry", () => {
     expect(ref).toContain("seedance-ref")
     expect(ref).toContain("kling-o3-ref") // Kling O3 也是参考图生视频
     expect(ref).not.toContain("seedance-i2v")
-  })
-
-  it("参考图引用语法随模型:Seedance=@图片N,Kling=<<<image_N>>>,未知回落 seedance", () => {
-    expect(videoRefSyntax("seedance-ref")).toBe("seedance")
-    expect(videoRefSyntax("kling-o3-ref")).toBe("kling")
-    expect(videoRefSyntax("no-such")).toBe("seedance")
-    expect(videoRefSyntax(undefined)).toBe("seedance")
   })
 
   it("时长约束随模型:Seedance 4-15,Kling O3 3-15,未知回落 4-15", () => {

@@ -76,8 +76,8 @@ negativePrompt(负面词)/ shotGroups[](分镜组:section·music·durationSec·c
 生产线的 compile_film_prompt 会把每组编译成:【共享头:visualBase+styleCore+colorGrade+cameraRules+角色(名字·参考图)+scene】
 +【时间线:该组 shots[] 逐镜(时间码+画面+景别/构图/运镜+同期声)】+【衔接:continuity】+【声音:soundPolicy】+【负面:negativePrompt】。
 所以你的活是**把这些结构化字段写好写准**(尤其 shots[] 与共享风格),编译由机器做,不会漏、不会漂移。
-参考图映射由 asset_image 标签自动生成并拼在提示词最前,**语法随所选模型自动切换**(Seedance:@图片N;
-Kling O3:<<<image_N>>>)——所以写 shots[]/内容时**一律用角色名指代**,别写死引用语法,换模型也不用改内容。
+参考图引用写在各角色的 refTag 里(该角色对应哪张定妆图):Seedance 写 @图片N,Kling O3 写 <<<image_N>>>
+(按所选生视频模型)。它编译进共享头「铁锚号(参考@图片1)」**原样发给模型**——节点不做运行时拼接,你在节点看到的就是发出的。
 
 ## 一致性三锁
 ① 参考图(定妆图)全组必带 → 主体一致;② 共享头(机身+调色)每组内联 → 跨镜不色差;③ 衔接 → 动作/方向/能量承接。
@@ -101,7 +101,7 @@ const resources: SkillResource[] = [
 // 取整份内容一次(共享风格 + 全部分镜组),逐组用 compile_film_prompt 把结构化字段**自动编译**成
 // 一条定稿 Seedance 提示词 + 时长,以定妆图(asset_image,需用户绑定)为参考逐组参考图生视频 →
 // 拼接合成成片。生产图里零 agent 节点。videoPrompt 不再手填——它是编译产物,故图里没有 extract。
-// 参数由内容自动推导:分镜组数 + 角色实体(→ 参考图槽,标签=名字,生产据此生成 @图片N 映射)。
+// 参数由内容自动推导:分镜组数 + 角色实体(→ 参考图槽,标签=名字,运行前绑定定妆图)。
 
 /// 整份内容的输出结构(content_input.outputSchema,selectorPath 留空=整对象):编译节点据此取字段
 const ROOT_OUT = [
@@ -121,8 +121,8 @@ const filmParams = z.object({
   groupCount: z.number().int().min(1).max(9).default(1),
   /// 角色实体名(每个 → 一个 asset_image 参考图槽,标签=名字;运行前绑定定妆图)
   entities: z.array(z.string().min(1)).min(1).max(9).default(["主角"]),
-  /// 参考图生视频模型:seedance-ref(默认)或 kling-o3-ref。引用语法差异(@图片N / <<image_N>>)
-  /// 由节点按模型自动处理,内容侧无需改动。
+  /// 参考图生视频模型:seedance-ref(默认)或 kling-o3-ref。时长约束(4-15 / 3-15)由节点按模型钳制;
+  /// 参考图引用语法写在各角色 refTag 里(@图片N / <<<image_N>>>),编译进提示词原样下发。
   videoModel: z.enum(["seedance-ref", "kling-o3-ref"]).default("seedance-ref"),
   /// 背景音乐 URL(留空则合成时无 BGM,可后续在 compose 节点填)
   bgmUrl: z.string().default(""),
@@ -185,7 +185,7 @@ function buildFilmGraph(contentId: string, raw: unknown): WorkflowGraph {
 /// 角色切片的输出结构(content_input.outputSchema):定妆线下游取 keyframePrompt 生图
 const CHAR_OUT = [
   { key: "name", type: "string", description: "角色名" },
-  { key: "refTag", type: "string", description: "参考图标签 @图片N" },
+  { key: "refTag", type: "string", description: "参考图引用(@图片N / Kling <<<image_N>>>)" },
   { key: "form", type: "string", description: "形态细节" },
   { key: "keyframePrompt", type: "string", description: "定稿定妆图提示词(生图直接消费)" },
 ]
@@ -243,7 +243,7 @@ const presets: WorkflowPreset[] = [
     id: "film_production",
     name: "微电影 · 哑生产线(参考图生视频 + 合成)",
     description:
-      "零 agent 哑生产线:逐组用 compile_film_prompt 把内容(共享风格 + 该组分镜/衔接/声音/负面)**自动编译**成定稿提示词 + 时长,以定妆图(asset_image 节点需绑定资产)为参考逐组参考图生视频,拼接合成成片。参数由内容自动推导(分镜组数、角色实体→参考图槽)。生视频模型默认 Seedance 2.0;要用 Kling O3 传 videoModel:\"kling-o3-ref\"(引用语法 @图片N / <<<image_N>>> 与时长约束 4-15/3-15 由节点自动处理)。⚠️ 运行前先在各 asset_image 节点绑定定妆图资产;BGM 可在 compose 节点填 URL。",
+      "零 agent 哑生产线:逐组用 compile_film_prompt 把内容(共享风格 + 该组分镜/衔接/声音/负面)**自动编译**成定稿提示词 + 时长,以定妆图(asset_image 节点需绑定资产)为参考逐组参考图生视频,拼接合成成片。参数由内容自动推导(分镜组数、角色实体→参考图槽)。生视频模型默认 Seedance 2.0;要用 Kling O3 传 videoModel:\"kling-o3-ref\"(时长 4-15/3-15 由节点按模型钳制;参考图引用写在各角色 refTag 里,按模型写 @图片N / <<<image_N>>>)。⚠️ 运行前先在各 asset_image 节点绑定定妆图资产;BGM 可在 compose 节点填 URL。",
     paramsSchema: filmParams,
     build: buildFilmGraph,
     /// 页面「选蓝图 + 选内容」一键建:分镜组数 + 角色实体名从内容自动推导(封顶 9)

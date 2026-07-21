@@ -32,8 +32,8 @@ export function CompiledPromptPreview({ data }: { data: unknown }) {
       {open && (
         <div className="border-t border-border">
           <p className="px-4 py-2.5 text-xs text-muted-foreground">
-            这是生产时会发给 Seedance 的定稿提示词(由共享风格 + 该组分镜/衔接/声音/负面**自动编译**)。
-            只读——要改请编辑上面的结构化字段;@图片N 参考映射由工作流按绑定的定妆图自动补在最前。
+            这是生产时会**原样发给模型**的定稿提示词(由共享风格 + 该组分镜/衔接/声音/负面 + 角色参考图引用自动编译,
+            节点不再额外拼接——所见即所发)。只读——要改请编辑上面的结构化字段。
           </p>
           <div className="divide-y divide-border">
             {groups.map((g, i) => {

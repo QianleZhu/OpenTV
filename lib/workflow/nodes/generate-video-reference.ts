@@ -1,4 +1,4 @@
-import { resolveModelId, videoModelOptions, videoRefSyntax, videoDurationRange } from "@/lib/ai/model-registry"
+import { resolveModelId, videoModelOptions, videoDurationRange } from "@/lib/ai/model-registry"
 import type { WorkflowNodeDefinition } from "../node-spec"
 
 /// 参考图生视频:用参考图(指导主体/风格)+ 可选参考视频/背景音乐生成片段。
@@ -66,23 +66,19 @@ export const generateVideoReferenceNode: WorkflowNodeDefinition = {
   ],
 
   async execute(context) {
-    // 从数组端口取「URL + 提示词名称」;序号(@图片N/@音频N)= 过滤后数组里的位置,
-    // 与实际下发的 image_urls/audio_urls 严格同序——映射行由此机械生成。
+    // 从数组端口取 URL(+ 原始对象留作 cover 透传)。发给模型的提示词不做任何拼接(所见即所发),
+    // 故这里不再解析 label 生成「参考素材映射」行——参考图与主体的对应写在内容/编译体里(refTag)。
     const asArray = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
     const entriesOf = (values: unknown[]) =>
       values
         .map((v) => {
           if (!v || typeof v !== "object") return null
-          const { url, label } = v as { url?: unknown; label?: unknown }
+          const { url } = v as { url?: unknown }
           if (typeof url !== "string" || !/^https?:\/\//.test(url)) return null
-          return {
-            url,
-            label: typeof label === "string" && label.trim() ? label.trim() : null,
-            // 原始对象留作 cover 等透传(带 assetId 等溯源字段)
-            source: v as Record<string, unknown>,
-          }
+          // 原始对象留作 cover 等透传(带 assetId 等溯源字段)
+          return { url, source: v as Record<string, unknown> }
         })
-        .filter((e): e is { url: string; label: string | null; source: Record<string, unknown> } => e !== null)
+        .filter((e): e is { url: string; source: Record<string, unknown> } => e !== null)
 
     const images = asArray(context.inputs.images)
     const imageEntries = entriesOf(images)
@@ -92,27 +88,9 @@ export const generateVideoReferenceNode: WorkflowNodeDefinition = {
     const videoUrls = videoEntries.map((e) => e.url)
     const audioUrls = audioEntries.map((e) => e.url)
 
-    // 引用语法随模型:素材按上传顺序编号,模型听不懂裸角色名——带 label 的素材自动生成映射行拼在最前。
-    // Seedance:@图片N/@视频N/@音频N;Kling O3:<<image_N>>/<<video_N>>/<<audio_N>>。上游只用名字写戏即可。
+    // 生视频模型(canonical):缺配置回落 ref 子类默认(而非能力级默认 i2v),用于解析真实模型 ID + 时长约束。
     const canonicalModel =
       typeof context.config.model === "string" && context.config.model ? context.config.model : "seedance-ref"
-    const refToken = (kind: "image" | "video" | "audio", n: number) =>
-      videoRefSyntax(canonicalModel) === "kling"
-        ? `<<<${kind}_${n}>>>` // Kling O3:三尖括号(文档示例 <<<image_1>>> / <<<video_1>>>)
-        : `@${kind === "image" ? "图片" : kind === "video" ? "视频" : "音频"}${n}`
-    // 同类素材间用「,」,图/视频/音频组间用「;」。
-    const mappingGroup = (entries: { label: string | null }[], kind: "image" | "video" | "audio") =>
-      entries
-        .map((e, i) => (e.label ? `${e.label}=${refToken(kind, i + 1)}` : null))
-        .filter((m): m is string => m !== null)
-        .join(",")
-    const mappings = [
-      mappingGroup(imageEntries, "image"),
-      mappingGroup(videoEntries, "video"),
-      mappingGroup(audioEntries, "audio"),
-    ].filter(Boolean)
-    const withMapping = (prompt: string) =>
-      mappings.length > 0 ? `参考素材映射:${mappings.join(";")}。\n${prompt}` : prompt
 
     // cover 与实际下发的参考保持一致:取过滤后列表的第一项(原始对象,含溯源字段)
     const cover = imageEntries[0]?.source ?? images[0] ?? { url: "/project-covers/cyber-commute.png", stub: true }
@@ -157,7 +135,7 @@ export const generateVideoReferenceNode: WorkflowNodeDefinition = {
       return Number.isFinite(n) ? n : undefined
     })()
     const rawDuration = durationInput ?? Number(context.config.duration ?? 5)
-    // 时长约束按模型钳制(供应商硬限制):Seedance 4-15,Kling O3 3-10
+    // 时长约束按模型钳制(供应商硬限制):Seedance 4-15,Kling O3 3-15
     const [durMin, durMax] = videoDurationRange(canonicalModel)
     const duration = Math.min(durMax, Math.max(durMin, Number.isFinite(rawDuration) ? rawDuration : durMin))
     const resolution =
@@ -166,7 +144,7 @@ export const generateVideoReferenceNode: WorkflowNodeDefinition = {
       typeof context.config.aspectRatio === "string" ? context.config.aspectRatio : "adaptive"
 
     const taskId = await context.ai.createVideoTask({
-      prompt: withMapping(prompt.trim()),
+      prompt: prompt.trim(), // 所见即所发:不做运行时拼接,原样下发上游给的提示词
       imageUrls,
       model,
       durationSec: duration,

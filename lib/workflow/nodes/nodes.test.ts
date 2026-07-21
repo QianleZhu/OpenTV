@@ -487,12 +487,10 @@ describe("generate_video_reference (real)", () => {
     ).rejects.toThrow("参考图")
   })
 
-  it("prepends the @素材N mapping line derived from labelled references (Seedance 硬语法)", async () => {
+  it("所见即所发:即便参考图带 label,也不再拼「参考素材映射」前缀,提示词原样下发", async () => {
     const createVideoTask = vi.fn(async (params: { prompt: string; imageUrls: string[] }) => {
-      // 映射行由节点按 images/audios 的实际顺序机械生成——换绑/调序自动跟随,导演不用背序号
-      expect(params.prompt).toBe(
-        "参考素材映射:萧炎=@图片1,纳兰嫣然=@图片2;萧炎音色=@音频1。\n镜头:萧炎挥拳,纳兰嫣然挥剑",
-      )
+      // 不做运行时拼接:发出的 = 上游给的 prompt,一字不改(参考图与主体的对应写在内容 refTag 里)
+      expect(params.prompt).toBe("镜头:萧炎挥拳,纳兰嫣然挥剑")
       expect(params.imageUrls).toEqual(["https://oss.test/xy.png", "https://oss.test/ny.png"])
       return "task-r2"
     })
@@ -514,13 +512,10 @@ describe("generate_video_reference (real)", () => {
     expect(createVideoTask).toHaveBeenCalledTimes(1)
   })
 
-  it("引用语法随模型:Kling O3 用 <<<image_N>>> 生成映射行(三尖括号,而非 @图片N)", async () => {
+  it("Kling O3:解析成 kling-o3-image-to-video、时长按模型钳到 3-15(20→15),提示词原样下发", async () => {
     const createVideoTask = vi.fn(async (params: { prompt: string; model?: string; durationSec?: number }) => {
       expect(params.model).toBe("kling-o3-image-to-video")
-      expect(params.prompt).toBe(
-        "参考素材映射:萧炎=<<<image_1>>>,纳兰嫣然=<<<image_2>>>。\n镜头:萧炎挥拳",
-      )
-      // 时长按 Kling 约束钳到 3-15:传 20 → 15
+      expect(params.prompt).toBe("镜头:萧炎挥拳") // 原样,不拼接
       expect(params.durationSec).toBe(15)
       return "task-k1"
     })
@@ -529,10 +524,7 @@ describe("generate_video_reference (real)", () => {
       ctx({
         inputs: {
           prompt: "镜头:萧炎挥拳",
-          images: [
-            { url: "https://oss.test/xy.png", label: "萧炎" },
-            { url: "https://oss.test/ny.png", label: "纳兰嫣然" },
-          ],
+          images: [{ url: "https://oss.test/xy.png", label: "萧炎" }],
         },
         config: { model: "kling-o3-ref", duration: 20 },
         ai: fakeGateway({ createVideoTask, pollTask }),

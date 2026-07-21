@@ -181,7 +181,7 @@ export const CONTENT_TEMPLATES: ContentTemplate[] = [
         "characters",
         [
           str("name", "名字:写进提示词的称呼,如 巡岸者号 / 渊蜓"),
-          str("refTag", "参考图标签:对应哪张定妆图,如 @图片1(生产按上传顺序映射)"),
+          str("refTag", "参考图引用:该角色对应的定妆图在提示词里怎么引用——Seedance 写 @图片1,Kling 写 <<<image_1>>>(按所用生视频模型);会原样编入提示词"),
           str("form", "形态细节:材质 / 形状 / 关键辨识特征"),
           str(
             "keyframePrompt",
@@ -221,7 +221,7 @@ export const CONTENT_TEMPLATES: ContentTemplate[] = [
             "分镜:组内逐镜结构化脚本(每条 = 时间码 + 景别/构图/运镜/画面/同期声)。这是唯一真源——生产会把它连同全片共享风格自动编译成定稿视频提示词",
           ),
           // videoPrompt 已移除:不再手填,由 compile_film_prompt 节点在生产时从共享风格 + 本组 shots[] +
-          // 衔接 + 声音 + 负面 自动编译。@图片N 参考映射由 asset_image 标签自动生成,故 refImages 也去掉。
+          // 衔接 + 声音 + 负面 自动编译。参考图引用写在角色 refTag 里、编入提示词原样下发,故 refImages 冗余已去掉。
           media("video", "video", "本组成片,由生产写回"),
         ],
         "分镜组:每组 = 一次参考图生视频调用(4-15s)",
