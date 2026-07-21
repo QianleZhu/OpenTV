@@ -8,6 +8,7 @@ import {
   resolveModelId,
   videoModelOptions,
   videoRefSyntax,
+  videoDurationRange,
 } from "./model-registry"
 
 describe("model registry", () => {
@@ -57,11 +58,17 @@ describe("model registry", () => {
     expect(ref).not.toContain("seedance-i2v")
   })
 
-  it("参考图引用语法随模型:Seedance=@图片N,Kling=<<image_N>>,未知回落 seedance", () => {
+  it("参考图引用语法随模型:Seedance=@图片N,Kling=<<<image_N>>>,未知回落 seedance", () => {
     expect(videoRefSyntax("seedance-ref")).toBe("seedance")
     expect(videoRefSyntax("kling-o3-ref")).toBe("kling")
     expect(videoRefSyntax("no-such")).toBe("seedance")
     expect(videoRefSyntax(undefined)).toBe("seedance")
+  })
+
+  it("时长约束随模型:Seedance 4-15,Kling O3 3-10,未知回落 4-15", () => {
+    expect(videoDurationRange("seedance-ref")).toEqual([4, 15])
+    expect(videoDurationRange("kling-o3-ref")).toEqual([3, 10])
+    expect(videoDurationRange("no-such")).toEqual([4, 15])
   })
 
   it("resolves canonical ids to provider-specific ids", () => {

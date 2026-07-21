@@ -514,12 +514,14 @@ describe("generate_video_reference (real)", () => {
     expect(createVideoTask).toHaveBeenCalledTimes(1)
   })
 
-  it("引用语法随模型:Kling O3 用 <<image_N>> 生成映射行(而非 @图片N)", async () => {
-    const createVideoTask = vi.fn(async (params: { prompt: string; model?: string }) => {
+  it("引用语法随模型:Kling O3 用 <<<image_N>>> 生成映射行(三尖括号,而非 @图片N)", async () => {
+    const createVideoTask = vi.fn(async (params: { prompt: string; model?: string; durationSec?: number }) => {
       expect(params.model).toBe("kling-o3-reference-to-video")
       expect(params.prompt).toBe(
-        "参考素材映射:萧炎=<<image_1>>,纳兰嫣然=<<image_2>>。\n镜头:萧炎挥拳",
+        "参考素材映射:萧炎=<<<image_1>>>,纳兰嫣然=<<<image_2>>>。\n镜头:萧炎挥拳",
       )
+      // 时长按 Kling 约束钳到 3-10:传 15 → 10
+      expect(params.durationSec).toBe(10)
       return "task-k1"
     })
     const pollTask = vi.fn(async () => ["https://cdn.evolink.ai/kling.mp4"])
@@ -532,7 +534,7 @@ describe("generate_video_reference (real)", () => {
             { url: "https://oss.test/ny.png", label: "纳兰嫣然" },
           ],
         },
-        config: { model: "kling-o3-ref" },
+        config: { model: "kling-o3-ref", duration: 15 },
         ai: fakeGateway({ createVideoTask, pollTask }),
       }),
     )

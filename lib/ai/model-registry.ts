@@ -39,9 +39,12 @@ export type ModelEntry = {
   videoKind?: VideoKind
   /// 参考图引用语法(仅 video ref 条目):不同模型的提示词里引用参考图的写法不同。
   ///   seedance — @图片N / @视频N / @音频N(默认)
-  ///   kling    — <<image_N>>(Kling O3 参考图生视频)
+  ///   kling    — <<<image_N>>>(Kling O3:三尖括号,文档示例 <<<image_1>>> / <<<video_1>>>)
   /// 参考图生视频节点据此生成「名字=<引用>」映射行,内容侧只用角色名指代,不写死语法。
   refSyntax?: "seedance" | "kling"
+  /// 生视频时长约束(秒,仅 video 条目):[min, max]。Seedance 4-15;Kling O3 3-10。
+  /// 节点据此按模型钳制时长(缺省视为 [4, 15])。
+  durationRange?: [number, number]
   /// 聊天模型的思考能力(缺省视为 none)
   reasoning?: ChatReasoning
   /// 聊天模型族:决定用哪个原生 SDK(缺省 openai 兼容)
@@ -72,10 +75,10 @@ export const MODEL_REGISTRY: ModelEntry[] = [
 
   // ── 生视频 ── 同一 /v1/videos/generations 端点靠 model 区分。i2v:image_urls 按位置定义帧
   //   (1 张=首帧,2 张=首帧+尾帧);ref:image_urls 是参考图(指导主体/风格)。不同 ref 模型的提示词
-  //   引用语法不同(见 refSyntax):Seedance 用 @图片N,Kling O3 用 <<image_N>>——由节点按模型自动生成映射。
-  { id: "seedance-i2v", label: "Seedance 2.0 图生视频(首帧/首尾帧)", capability: "video", videoKind: "i2v", providers: { evolink: "seedance-2.0-image-to-video" } },
-  { id: "seedance-ref", label: "Seedance 2.0 参考图生视频", capability: "video", videoKind: "ref", refSyntax: "seedance", providers: { evolink: "seedance-2.0-reference-to-video" } },
-  { id: "kling-o3-ref", label: "Kling O3 参考图生视频", capability: "video", videoKind: "ref", refSyntax: "kling", providers: { evolink: "kling-o3-reference-to-video" } },
+  //   引用语法不同(见 refSyntax):Seedance @图片N,Kling O3 <<<image_N>>>;时长约束也不同(见 durationRange)。
+  { id: "seedance-i2v", label: "Seedance 2.0 图生视频(首帧/首尾帧)", capability: "video", videoKind: "i2v", durationRange: [4, 15], providers: { evolink: "seedance-2.0-image-to-video" } },
+  { id: "seedance-ref", label: "Seedance 2.0 参考图生视频", capability: "video", videoKind: "ref", refSyntax: "seedance", durationRange: [4, 15], providers: { evolink: "seedance-2.0-reference-to-video" } },
+  { id: "kling-o3-ref", label: "Kling O3 参考图生视频", capability: "video", videoKind: "ref", refSyntax: "kling", durationRange: [3, 10], providers: { evolink: "kling-o3-reference-to-video" } },
 ]
 
 /// 当前供应商:由 AI_PROVIDER env 决定(未设/未知回落默认)。返回的是「名字」——
@@ -147,6 +150,15 @@ export function videoRefSyntax(canonicalId: unknown): "seedance" | "kling" {
       ? MODEL_REGISTRY.find((m) => m.capability === "video" && m.id === canonicalId)
       : undefined
   return entry?.refSyntax ?? "seedance"
+}
+
+/// 某生视频模型的时长约束 [min,max](秒);未知/非 video 回落 [4,15]。节点据此钳制。
+export function videoDurationRange(canonicalId: unknown): [number, number] {
+  const entry =
+    typeof canonicalId === "string"
+      ? MODEL_REGISTRY.find((m) => m.capability === "video" && m.id === canonicalId)
+      : undefined
+  return entry?.durationRange ?? [4, 15]
 }
 
 /// 规范 ID → 当前供应商的真实模型 ID;未知/为空回落该能力的默认模型

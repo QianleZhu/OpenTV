@@ -1,4 +1,4 @@
-import { resolveModelId, videoModelOptions, videoRefSyntax } from "@/lib/ai/model-registry"
+import { resolveModelId, videoModelOptions, videoRefSyntax, videoDurationRange } from "@/lib/ai/model-registry"
 import type { WorkflowNodeDefinition } from "../node-spec"
 
 /// 参考图生视频:用参考图(指导主体/风格)+ 可选参考视频/背景音乐生成片段。
@@ -98,7 +98,7 @@ export const generateVideoReferenceNode: WorkflowNodeDefinition = {
       typeof context.config.model === "string" && context.config.model ? context.config.model : "seedance-ref"
     const refToken = (kind: "image" | "video" | "audio", n: number) =>
       videoRefSyntax(canonicalModel) === "kling"
-        ? `<<${kind}_${n}>>`
+        ? `<<<${kind}_${n}>>>` // Kling O3:三尖括号(文档示例 <<<image_1>>> / <<<video_1>>>)
         : `@${kind === "image" ? "图片" : kind === "video" ? "视频" : "音频"}${n}`
     // 同类素材间用「,」,图/视频/音频组间用「;」。
     const mappingGroup = (entries: { label: string | null }[], kind: "image" | "video" | "audio") =>
@@ -157,8 +157,9 @@ export const generateVideoReferenceNode: WorkflowNodeDefinition = {
       return Number.isFinite(n) ? n : undefined
     })()
     const rawDuration = durationInput ?? Number(context.config.duration ?? 5)
-    // Seedance 约束 4-15 秒(供应商硬限制,钳一下防越界)
-    const duration = Math.min(15, Math.max(4, Number.isFinite(rawDuration) ? rawDuration : 5))
+    // 时长约束按模型钳制(供应商硬限制):Seedance 4-15,Kling O3 3-10
+    const [durMin, durMax] = videoDurationRange(canonicalModel)
+    const duration = Math.min(durMax, Math.max(durMin, Number.isFinite(rawDuration) ? rawDuration : durMin))
     const resolution =
       typeof context.config.resolution === "string" ? context.config.resolution : "1080p"
     const aspectRatio =
