@@ -37,6 +37,11 @@ export type ModelEntry = {
   capability: ModelCapability
   /// 生视频子类型(仅 video 条目):区分首尾帧生视频与参考图生视频
   videoKind?: VideoKind
+  /// 参考图引用语法(仅 video ref 条目):不同模型的提示词里引用参考图的写法不同。
+  ///   seedance — @图片N / @视频N / @音频N(默认)
+  ///   kling    — <<image_N>>(Kling O3 参考图生视频)
+  /// 参考图生视频节点据此生成「名字=<引用>」映射行,内容侧只用角色名指代,不写死语法。
+  refSyntax?: "seedance" | "kling"
   /// 聊天模型的思考能力(缺省视为 none)
   reasoning?: ChatReasoning
   /// 聊天模型族:决定用哪个原生 SDK(缺省 openai 兼容)
@@ -65,11 +70,12 @@ export const MODEL_REGISTRY: ModelEntry[] = [
   // { id: "nano-banana-2", label: "Nano Banana 2(Gemini)", capability: "image", providers: { evolink: "gemini-3.1-flash-image-preview" } },
   // { id: "seedream-4.5", label: "即梦 Seedream 4.5", capability: "image", providers: { evolink: "doubao-seedream-4.5" } },
 
-  // ── 生视频 ── 暂时只用 Seedance 2.0(i2v/ref 两个子类型都是 seedance-2.0,同一 /v1/videos/generations
-  //   端点靠 model 区分)。image-to-video:image_urls 按位置定义帧(1 张=首帧,2 张=首帧+尾帧);
-  //   reference-to-video:image_urls 是参考图(0–9 张,指导主体/风格)。其余生视频模型待接入。
+  // ── 生视频 ── 同一 /v1/videos/generations 端点靠 model 区分。i2v:image_urls 按位置定义帧
+  //   (1 张=首帧,2 张=首帧+尾帧);ref:image_urls 是参考图(指导主体/风格)。不同 ref 模型的提示词
+  //   引用语法不同(见 refSyntax):Seedance 用 @图片N,Kling O3 用 <<image_N>>——由节点按模型自动生成映射。
   { id: "seedance-i2v", label: "Seedance 2.0 图生视频(首帧/首尾帧)", capability: "video", videoKind: "i2v", providers: { evolink: "seedance-2.0-image-to-video" } },
-  { id: "seedance-ref", label: "Seedance 2.0 参考图生视频", capability: "video", videoKind: "ref", providers: { evolink: "seedance-2.0-reference-to-video" } },
+  { id: "seedance-ref", label: "Seedance 2.0 参考图生视频", capability: "video", videoKind: "ref", refSyntax: "seedance", providers: { evolink: "seedance-2.0-reference-to-video" } },
+  { id: "kling-o3-ref", label: "Kling O3 参考图生视频", capability: "video", videoKind: "ref", refSyntax: "kling", providers: { evolink: "kling-o3-reference-to-video" } },
 ]
 
 /// 当前供应商:由 AI_PROVIDER env 决定(未设/未知回落默认)。返回的是「名字」——
@@ -131,6 +137,16 @@ export function videoModelOptions(kind: VideoKind) {
   return MODEL_REGISTRY.filter(
     (m) => m.capability === "video" && m.videoKind === kind,
   ).map((m) => ({ value: m.id, label: m.label }))
+}
+
+/// 某生视频模型的参考图引用语法(规范 ID → seedance/kling);未知/非 video 回落 seedance。
+/// 参考图生视频节点据此把「名字=@图片N」或「名字=<<image_N>>」映射行拼在提示词最前。
+export function videoRefSyntax(canonicalId: unknown): "seedance" | "kling" {
+  const entry =
+    typeof canonicalId === "string"
+      ? MODEL_REGISTRY.find((m) => m.capability === "video" && m.id === canonicalId)
+      : undefined
+  return entry?.refSyntax ?? "seedance"
 }
 
 /// 规范 ID → 当前供应商的真实模型 ID;未知/为空回落该能力的默认模型

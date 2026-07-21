@@ -514,6 +514,31 @@ describe("generate_video_reference (real)", () => {
     expect(createVideoTask).toHaveBeenCalledTimes(1)
   })
 
+  it("引用语法随模型:Kling O3 用 <<image_N>> 生成映射行(而非 @图片N)", async () => {
+    const createVideoTask = vi.fn(async (params: { prompt: string; model?: string }) => {
+      expect(params.model).toBe("kling-o3-reference-to-video")
+      expect(params.prompt).toBe(
+        "参考素材映射:萧炎=<<image_1>>,纳兰嫣然=<<image_2>>。\n镜头:萧炎挥拳",
+      )
+      return "task-k1"
+    })
+    const pollTask = vi.fn(async () => ["https://cdn.evolink.ai/kling.mp4"])
+    await node("generate_video_reference").execute(
+      ctx({
+        inputs: {
+          prompt: "镜头:萧炎挥拳",
+          images: [
+            { url: "https://oss.test/xy.png", label: "萧炎" },
+            { url: "https://oss.test/ny.png", label: "纳兰嫣然" },
+          ],
+        },
+        config: { model: "kling-o3-ref" },
+        ai: fakeGateway({ createVideoTask, pollTask }),
+      }),
+    )
+    expect(createVideoTask).toHaveBeenCalledTimes(1)
+  })
+
   it("leaves the prompt untouched when no reference carries a label", async () => {
     const createVideoTask = vi.fn(async (params: { prompt: string }) => {
       expect(params.prompt).toBe("镜头:推进")

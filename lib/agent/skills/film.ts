@@ -76,7 +76,8 @@ negativePrompt(负面词)/ shotGroups[](分镜组:section·music·durationSec·c
 生产线的 compile_film_prompt 会把每组编译成:【共享头:visualBase+styleCore+colorGrade+cameraRules+角色(名字·参考图)+scene】
 +【时间线:该组 shots[] 逐镜(时间码+画面+景别/构图/运镜+同期声)】+【衔接:continuity】+【声音:soundPolicy】+【负面:negativePrompt】。
 所以你的活是**把这些结构化字段写好写准**(尤其 shots[] 与共享风格),编译由机器做,不会漏、不会漂移。
-@图片N 参考映射由 asset_image 标签自动生成并拼在最前——写 shots[] 时用角色名或 @图片N 指代即可。
+参考图映射由 asset_image 标签自动生成并拼在提示词最前,**语法随所选模型自动切换**(Seedance:@图片N;
+Kling O3:<<image_N>>)——所以写 shots[]/内容时**一律用角色名指代**,别写死引用语法,换模型也不用改内容。
 
 ## 一致性三锁
 ① 参考图(定妆图)全组必带 → 主体一致;② 共享头(机身+调色)每组内联 → 跨镜不色差;③ 衔接 → 动作/方向/能量承接。
@@ -120,6 +121,9 @@ const filmParams = z.object({
   groupCount: z.number().int().min(1).max(9).default(1),
   /// 角色实体名(每个 → 一个 asset_image 参考图槽,标签=名字;运行前绑定定妆图)
   entities: z.array(z.string().min(1)).min(1).max(9).default(["主角"]),
+  /// 参考图生视频模型:seedance-ref(默认)或 kling-o3-ref。引用语法差异(@图片N / <<image_N>>)
+  /// 由节点按模型自动处理,内容侧无需改动。
+  videoModel: z.enum(["seedance-ref", "kling-o3-ref"]).default("seedance-ref"),
   /// 背景音乐 URL(留空则合成时无 BGM,可后续在 compose 节点填)
   bgmUrl: z.string().default(""),
 })
@@ -147,7 +151,7 @@ function buildFilmGraph(contentId: string, raw: unknown): WorkflowGraph {
     const y = 320 + k * 420
     nodes.push(
       { id: `${p}_c`, type: "compile_film_prompt", position: { x: 360, y }, config: { groupIndex: k } },
-      { id: `${p}_video`, type: "generate_video_reference", position: { x: 1080, y }, config: { model: "seedance-ref", resolution: "1080p", aspectRatio: "16:9", generateAudio: true, duration: 8, timeout: 900 } },
+      { id: `${p}_video`, type: "generate_video_reference", position: { x: 1080, y }, config: { model: params.videoModel, resolution: "1080p", aspectRatio: "16:9", generateAudio: true, duration: 8, timeout: 900 } },
       { id: `${p}_pv`, type: "preview_video", position: { x: 1440, y }, config: {} },
     )
     edges.push(
@@ -239,7 +243,7 @@ const presets: WorkflowPreset[] = [
     id: "film_production",
     name: "微电影 · 哑生产线(参考图生视频 + 合成)",
     description:
-      "零 agent 哑生产线:逐组用 compile_film_prompt 把内容(共享风格 + 该组分镜/衔接/声音/负面)**自动编译**成定稿 Seedance 提示词 + 时长,以定妆图(asset_image 节点需绑定资产)为参考逐组参考图生视频,拼接合成成片。参数由内容自动推导(分镜组数、角色实体→参考图槽)。⚠️ 运行前先在各 asset_image 节点绑定定妆图资产;BGM 可在 compose 节点填 URL。",
+      "零 agent 哑生产线:逐组用 compile_film_prompt 把内容(共享风格 + 该组分镜/衔接/声音/负面)**自动编译**成定稿提示词 + 时长,以定妆图(asset_image 节点需绑定资产)为参考逐组参考图生视频,拼接合成成片。参数由内容自动推导(分镜组数、角色实体→参考图槽)。生视频模型默认 Seedance 2.0;要用 Kling O3 传 videoModel:\"kling-o3-ref\"(引用语法 @图片N / <<image_N>> 由节点自动处理)。⚠️ 运行前先在各 asset_image 节点绑定定妆图资产;BGM 可在 compose 节点填 URL。",
     paramsSchema: filmParams,
     build: buildFilmGraph,
     /// 页面「选蓝图 + 选内容」一键建:分镜组数 + 角色实体名从内容自动推导(封顶 9)
@@ -254,6 +258,7 @@ const presets: WorkflowPreset[] = [
       return {
         groupCount: Math.min(Math.max(groups, 1), 9),
         entities: names.length > 0 ? names.slice(0, 9) : ["主角"],
+        videoModel: "seedance-ref",
         bgmUrl: "",
       }
     },

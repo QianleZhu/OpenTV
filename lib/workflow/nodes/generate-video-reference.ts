@@ -1,4 +1,4 @@
-import { resolveModelId, videoModelOptions } from "@/lib/ai/model-registry"
+import { resolveModelId, videoModelOptions, videoRefSyntax } from "@/lib/ai/model-registry"
 import type { WorkflowNodeDefinition } from "../node-spec"
 
 /// 参考图生视频:用参考图(指导主体/风格)+ 可选参考视频/背景音乐生成片段。
@@ -92,18 +92,24 @@ export const generateVideoReferenceNode: WorkflowNodeDefinition = {
     const videoUrls = videoEntries.map((e) => e.url)
     const audioUrls = audioEntries.map((e) => e.url)
 
-    // Seedance 硬语法:素材按上传顺序编号(@图片1~9/@音频1~3),模型听不懂裸角色名。
-    // 带 label 的素材自动生成映射行拼在提示词最前;上游(导演 Agent)只用名字写戏即可。
+    // 引用语法随模型:素材按上传顺序编号,模型听不懂裸角色名——带 label 的素材自动生成映射行拼在最前。
+    // Seedance:@图片N/@视频N/@音频N;Kling O3:<<image_N>>/<<video_N>>/<<audio_N>>。上游只用名字写戏即可。
+    const canonicalModel =
+      typeof context.config.model === "string" && context.config.model ? context.config.model : "seedance-ref"
+    const refToken = (kind: "image" | "video" | "audio", n: number) =>
+      videoRefSyntax(canonicalModel) === "kling"
+        ? `<<${kind}_${n}>>`
+        : `@${kind === "image" ? "图片" : kind === "video" ? "视频" : "音频"}${n}`
     // 同类素材间用「,」,图/视频/音频组间用「;」。
-    const mappingGroup = (entries: { label: string | null }[], noun: string) =>
+    const mappingGroup = (entries: { label: string | null }[], kind: "image" | "video" | "audio") =>
       entries
-        .map((e, i) => (e.label ? `${e.label}=@${noun}${i + 1}` : null))
+        .map((e, i) => (e.label ? `${e.label}=${refToken(kind, i + 1)}` : null))
         .filter((m): m is string => m !== null)
         .join(",")
     const mappings = [
-      mappingGroup(imageEntries, "图片"),
-      mappingGroup(videoEntries, "视频"),
-      mappingGroup(audioEntries, "音频"),
+      mappingGroup(imageEntries, "image"),
+      mappingGroup(videoEntries, "video"),
+      mappingGroup(audioEntries, "audio"),
     ].filter(Boolean)
     const withMapping = (prompt: string) =>
       mappings.length > 0 ? `参考素材映射:${mappings.join(";")}。\n${prompt}` : prompt
@@ -141,13 +147,8 @@ export const generateVideoReferenceNode: WorkflowNodeDefinition = {
       throw new Error("参考图生视频节点缺少提示词输入(prompt 为空,应由上游节点给入)")
     }
 
-    // 规范 ID → 当前供应商的真实模型 ID。
-    // 缺配置时回落到本节点子类的默认(ref),而非 resolveModelId 的能力级默认(第一条=i2v)——
-    // 否则丢了 model 配置的图会静默调成图生视频模型。
-    const canonicalModel =
-      typeof context.config.model === "string" && context.config.model
-        ? context.config.model
-        : "seedance-ref"
+    // 规范 ID → 当前供应商的真实模型 ID(canonicalModel 已在上方按同一规则求得:
+    // 缺配置回落本节点子类默认 ref,而非能力级默认第一条=i2v,否则会静默调成图生视频模型)。
     const model = resolveModelId("video", canonicalModel)
     // 时长优先级:上游 duration 输入 > 节点配置 > 默认
     const durationInput = (() => {

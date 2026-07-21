@@ -7,6 +7,7 @@ import {
   resolveChatModel,
   resolveModelId,
   videoModelOptions,
+  videoRefSyntax,
 } from "./model-registry"
 
 describe("model registry", () => {
@@ -52,7 +53,15 @@ describe("model registry", () => {
 
     const ref = videoModelOptions("ref").map((o) => o.value)
     expect(ref).toContain("seedance-ref")
+    expect(ref).toContain("kling-o3-ref") // Kling O3 也是参考图生视频
     expect(ref).not.toContain("seedance-i2v")
+  })
+
+  it("参考图引用语法随模型:Seedance=@图片N,Kling=<<image_N>>,未知回落 seedance", () => {
+    expect(videoRefSyntax("seedance-ref")).toBe("seedance")
+    expect(videoRefSyntax("kling-o3-ref")).toBe("kling")
+    expect(videoRefSyntax("no-such")).toBe("seedance")
+    expect(videoRefSyntax(undefined)).toBe("seedance")
   })
 
   it("resolves canonical ids to provider-specific ids", () => {
@@ -66,6 +75,9 @@ describe("model registry", () => {
     )
     expect(resolveModelId("video", "seedance-ref")).toBe(
       "seedance-2.0-reference-to-video",
+    )
+    expect(resolveModelId("video", "kling-o3-ref")).toBe(
+      "kling-o3-reference-to-video",
     )
   })
 

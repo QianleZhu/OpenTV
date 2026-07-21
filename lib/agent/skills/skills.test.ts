@@ -215,9 +215,20 @@ describe("film(微电影)技能包:规范集 + 哑生产蓝图预设", () => {
     const preset = filmSkill.presets.find((p) => p.id === "film_production")!
     const p = preset.paramsSchema.parse(
       preset.deriveParams!({ shotGroups: [{}, {}, {}], characters: [{ name: "巡岸者号" }, { name: "渊蜓" }] }),
-    ) as { groupCount: number; entities: string[] }
+    ) as { groupCount: number; entities: string[]; videoModel: string }
     expect(p.groupCount).toBe(3)
     expect(p.entities).toEqual(["巡岸者号", "渊蜓"])
+    expect(p.videoModel).toBe("seedance-ref") // 默认 Seedance
+  })
+
+  it("film_production:videoModel 可切 Kling O3(生视频节点 model 随之变)", () => {
+    const preset = filmSkill.presets.find((p) => p.id === "film_production")!
+    const graph = preset.build("content-x", preset.paramsSchema.parse({ groupCount: 2, videoModel: "kling-o3-ref" }))
+    expect(validateGraph(graph)).toEqual({ ok: true })
+    const models = graph.nodes
+      .filter((n) => n.type === "generate_video_reference")
+      .map((n) => n.config?.model)
+    expect(models).toEqual(["kling-o3-ref", "kling-o3-ref"])
   })
 
   it("film_keyframe 定妆生图线:逐角色 content_input→extract(keyframePrompt)→生图→预览,过校验,零 agent,只用 gpt-image-2", () => {
