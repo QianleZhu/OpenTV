@@ -3,8 +3,8 @@
 // 素材库画廊:展示项目里人工保存(promoted)或上传的资产,按类型筛选。
 // 图片走 ImageZoom 缩略图、视频/音频内联播放器,其余给下载链接。
 
-import { useState } from "react"
-import { AudioLines, Download, FileBox, Film, ImageIcon, Loader2, Trash2 } from "lucide-react"
+import { useRef, useState } from "react"
+import { AudioLines, Download, FileBox, Film, ImageIcon, Loader2, Trash2, Upload } from "lucide-react"
 import { ImageZoom } from "./image-zoom"
 
 type Asset = {
@@ -121,6 +121,44 @@ export function AssetGallery({
   const [items, setItems] = useState(assets)
   const [filter, setFilter] = useState("all")
   const [error, setError] = useState<string | null>(null)
+  const [uploading, setUploading] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  async function onFiles(files: FileList | null) {
+    if (!files || files.length === 0) return
+    setError(null)
+    setUploading(true)
+    const added: Asset[] = []
+    for (const file of Array.from(files)) {
+      const fd = new FormData()
+      fd.append("file", file)
+      try {
+        const res = await fetch(`/api/projects/${projectId}/assets`, { method: "POST", body: fd })
+        const data = await res.json().catch(() => null)
+        if (!res.ok) {
+          setError(data?.error ?? `「${file.name}」上传失败`)
+          continue
+        }
+        added.push(data as Asset)
+      } catch {
+        setError(`「${file.name}」上传失败(网络异常)`)
+      }
+    }
+    if (added.length) setItems((prev) => [...added, ...prev])
+    setUploading(false)
+    if (fileRef.current) fileRef.current.value = ""
+  }
+
+  const uploadButton = (
+    <button
+      onClick={() => fileRef.current?.click()}
+      disabled={uploading}
+      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-ink px-3.5 py-2 text-sm font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-50"
+    >
+      {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+      {uploading ? "上传中…" : "上传素材"}
+    </button>
+  )
 
   async function remove(id: string) {
     setError(null)
@@ -141,11 +179,23 @@ export function AssetGallery({
 
   return (
     <div className="mx-auto w-full max-w-5xl px-5 pb-24 pt-6 sm:px-8 lg:pt-10">
-      <div>
-        <h1 className="font-heading text-2xl font-semibold tracking-tight text-ink sm:text-3xl">素材库</h1>
-        <p className="mt-1.5 text-sm text-muted-foreground">
-          工作流跑出的产物经人工审查后「保存到素材库」,汇总在这里随时取用。
-        </p>
+      {/* 隐藏文件选择器:上传按钮触发。图片/视频/音频 */}
+      <input
+        ref={fileRef}
+        type="file"
+        multiple
+        accept="image/*,video/*,audio/*"
+        className="hidden"
+        onChange={(e) => onFiles(e.target.files)}
+      />
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="font-heading text-2xl font-semibold tracking-tight text-ink sm:text-3xl">素材库</h1>
+          <p className="mt-1.5 text-sm text-muted-foreground">
+            上传本地图片 / 视频 / 音频,或把工作流跑出的产物「保存到素材库」,都汇总在这里随时取用。
+          </p>
+        </div>
+        {items.length > 0 && uploadButton}
       </div>
 
       {error && <p className="mt-3 text-xs text-destructive">{error}</p>}
@@ -154,8 +204,9 @@ export function AssetGallery({
         <div className="mt-8 flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
           <ImageIcon className="h-8 w-8 text-muted-foreground/40" />
           <p className="text-sm text-muted-foreground">
-            还没有素材。去工作流跑一次,在结果里点「保存到素材库」。
+            还没有素材。上传本地文件,或去工作流跑一次后在结果里点「保存到素材库」。
           </p>
+          {uploadButton}
         </div>
       ) : (
         <>

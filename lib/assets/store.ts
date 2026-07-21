@@ -77,6 +77,36 @@ export function createPromotedAsset(
   })
 }
 
+/// 用户上传的本地文件入库(source=upload)。文件已传到 OSS,这里只落一条资产记录。
+export function createUploadedAsset(
+  input: {
+    projectId: string
+    createdById: string
+    /// image | video | audio | file
+    kind: string
+    url: string
+    /// OSS 对象键
+    storageKey: string
+    mimeType?: string | null
+    sizeBytes?: number | null
+  },
+  db: AssetStoreDatabase,
+): Promise<{ id: string }> {
+  return db.asset.create({
+    data: {
+      projectId: input.projectId,
+      createdById: input.createdById,
+      kind: input.kind,
+      source: "upload",
+      url: input.url,
+      storageKey: input.storageKey,
+      mimeType: input.mimeType ?? null,
+      sizeBytes: input.sizeBytes ?? null,
+    },
+    select: { id: true },
+  })
+}
+
 /// 软删除资产(先校验归属);不属于该项目返回 null。OSS 原始文件保留(软删可恢复)。
 export async function deleteAsset(
   input: { projectId: string; id: string },
