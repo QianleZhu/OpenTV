@@ -2,6 +2,16 @@
 
 Guidance for working in this repo. Keep this file current as the project evolves.
 
+## ⚠️ Architecture is being refactored (2026-07-24)
+
+A major pivot is **under design, not yet coded**: **canvas = project · two separate
+product forms · Agent as side copilot.** Full design in
+[docs/specs/2026-07-24-canvas-dual-form-architecture.md](docs/specs/2026-07-24-canvas-dual-form-architecture.md)
+(sparked by studying LibTV, LiblibAI's infinite-canvas + node platform). The **code still
+matches the OLD model**, so read this file in two registers: the "Core architecture"
+section below is the **target you migrate toward**; "Current state / Stack / Layout /
+Conventions" still describe **current code**.
+
 ## What this is
 
 **Inspira** — a two-layer system for **planning + producing** serialized short-form
@@ -20,67 +30,47 @@ assets/team pages, market, and billing (`lib/app-data.ts` / `market-data.ts` /
 `project-data.ts`; `workflow-data.ts` now only feeds the landing showcase).
 Full inventory: [docs/features-and-todo.md](docs/features-and-todo.md).
 
-## Core architecture principle: authoring (intelligence) vs production (execution)
+## Core architecture: Canvas dual-form (画布双形态 — target)
 
-**The single most important design decision** (2026-07-20; full rationale in
+**The current most important design decision** (2026-07-24; full rationale in
+[docs/specs/2026-07-24-canvas-dual-form-architecture.md](docs/specs/2026-07-24-canvas-dual-form-architecture.md)).
+It **supersedes** the 2026-07-20 "authoring vs production" split (kept for history in
 [docs/specs/2026-07-20-authoring-vs-production-split.md](docs/specs/2026-07-20-authoring-vs-production-split.md)).
-The two layers are split by a **hard boundary — the finalized, human-reviewed shot script
-(a content-library object)**. Keep intelligence on the authoring side; keep the production
-workflow dumb.
 
-- **Agent = design-time brain (authoring).** The open-ended, creative, ambiguous work:
-  understand intent, draft the detailed per-shot prompts, choose reference assets, iterate
-  with the human. Its output is written **into the content library as editable fields** —
-  never fed straight to generation.
-- **Human review gate.** The user reads/tunes the finalized prompts + reference assets in
-  the content library. This is a **required** step: we have no prompt-craft 沉淀 yet, and
-  high-quality AI video currently *requires* manual prompt review + adjustment.
-- **Workflow = run-time dumb executor (production).** Consumes the finalized content
-  **deterministically**: parse fields → pass (reference images + reference audio/music +
-  finalized prompt + duration) to Seedance/TTS → compose. **No Agent nodes in the
-  production DAG.**
+- **Project = one canvas (1:1). The canvas is the主体; the Agent is a side copilot**
+  (creates nodes, edits node data) — **not** the graph-builder / run-trigger. Kills the
+  old "one project → many canvases + many chat threads" model.
+- **Two product forms, kept separate:**
+  - **Creative canvas** (quality > efficiency, human-in-the-loop): infinite canvas + nodes
+    + side Agent. Orchestration **sinks INTO nodes** — the **script node** runs a
+    **LangGraph** graph internally (reflection loop `generate→critique→revise` + human
+    `interrupt`), because a one-pass DAG can't deliver stable high quality. Flat 分镜
+    (drop the old 分镜组→shots two layers).
+  - **Production pipeline** (efficiency > quality, unattended): stable auto pipeline
+    剧本→生图→视频→发布, **分镜 dropped**. Uses the **DAG engine (existing) or a custom
+    Agent — TBD** (HyperFrame-style 营销号 / 图文视频).
+- **Except the shared asset library, the two forms are fully separate** — nodes,
+  orchestration runtime, engine, data model, UI, and Agent are each developed
+  independently per form; do **not** couple them for reuse. (Evolink client + model
+  registry are shared *dependencies*, not a shared layer.)
+- **Nodes are developed one by one.** A node = a self-contained unit: its own internal
+  data, its own internal impl (wizard / multi-agent / sub-workflow — **our choice, hidden
+  from users**), and a **uniform outward contract**: state schema + referenceable output
+  ports (`@语义名` w/ stable ids, not `@图片N`) + actions (used by both UI buttons and the
+  side Agent) + views. **"Workflow" is no longer a user-visible first-class concept** on
+  the creative side; node-to-node lines are data lineage (for dirty-propagation + batch
+  ordering), not a graph the user builds.
+- **"内容库 / ContentObject" is no longer first-class** — it's the script node's internal
+  state; the `film` schema is being redesigned (flat shots, 3 asset classes w/ stable ids,
+  double prompts, dirty/stale status). The earlier `upsert_content` merge fix = writing
+  script-node internal state.
+- **Resource split (nothing wasted):** existing DAG engine → production form; LangGraph →
+  creative form (script-node internals); **asset library → the one shared layer**.
 
-Why: an Agent *inside* the production DAG (generating prompts at run time) is the worst of
-both worlds — you lose the workflow's determinism/reviewability AND inherit the Agent's
-non-determinism, with nothing to review before spending on generation. Separating them
-buys review, reproducibility, and cheap per-shot re-runs.
-
-Rules that follow:
-- **Content library = single source of truth** (the finalized shot script). Detailed
-  prompts live there as editable fields, not as an Agent node's runtime output.
-- **Reference assets are finalized too** (hero/product sheets, character sheets, music):
-  generate → review → save as asset, or use real photos / licensed audio. Consistency
-  depends on them, so they are never a per-run gamble — they come from a separate "定妆"
-  step (generate → review → save as asset), then the production workflow just references them.
-- **The production workflow is "dumb" but not trivial.** It still orchestrates three
-  deterministic things whose value is real: reference plumbing (consistency / `@图片N`
-  mapping), fan-out + dependencies (shared hero → N parallel shots → aggregate), and the
-  compose/finishing layer (stitch + subtitles + 3-layer audio + BGM, via Remotion). Its
-  job is **orchestration + guarantees** (deterministic, reproducible, locally re-runnable,
-  observable), NOT intelligence.
-- **A dumb deterministic workflow is reusable** — a stable, tested "production line"
-  template; per-video work = authoring content, not rebuilding the graph. This is what a
-  workflow "blueprint" *should* be (the earlier `promo_shots`/`comic_episode` blueprints
-  were test-only precisely because they baked Agent nodes into the line).
-- **Higher quality bar → MORE workflow, not less.** "Let the Agent do it all" trades
-  control for flexibility — fine for quick/exploratory output, wrong for high-quality
-  craft. Agent + conditional logic only re-enter the DAG for **mass auto-production**
-  (quantity over quality) — a different product than the one we are building.
-- **schema + workflow are one coupled unit — a "TYPE".** A workflow reads specific fields
-  (selectorPath / `extract` paths / `{{input.X}}`), so schema and workflow must change
-  together. The reusable/forkable unit is therefore a **TYPE = { content schema + its
-  workflow blueprint(s) }**, and it should be **user-customizable** (devs ship good default
-  TYPEs; users fork + 二次开发), not developer-locked. Editing a TYPE is a **design-time**
-  act (Agent co-edits schema + workflow to keep them consistent; `findTemplateIssues` /
-  `validateGraph` catch mismatches) — distinct from per-instance runtime graph rebuilding
-  (the rejected path). Near-term: ship a few polished default TYPEs first; open up
-  customization gradually.
-
-End state: the content library holds `{finalized prompt, reference-asset refs, duration,
-caption}` per shot group; the production workflow is `content_input → resolve_refs →
-generate_video_reference → tts → compose` with **zero agent nodes**; the true human-in-the-
-loop pause-and-approve (Agent drafts → pause → human edits → resume) is a later LangGraph
-`interrupt` capability — for now the content library *is* the review gate.
+What survives from the old model: creative side is still a human-in-the-loop review flow;
+production side is still ~dumb/deterministic. What changed: orchestration moved from a
+user-visible workflow **into node internals**, and the two forms are no longer one unified
+architecture.
 
 ## Commands (npm only)
 
