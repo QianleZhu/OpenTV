@@ -177,6 +177,43 @@ describe("agent tools", () => {
     expect(r.ok).toBe(false)
   })
 
+  it("upsert_content:分批更新增量合并——没填/传 null 的字段保原值,生产写回媒体不被顶掉,数组按下标合并", async () => {
+    const deps = fakeDeps({ skill: filmSkill }) // film 模板:含嵌套对象数组 + 生产写回的媒体字段
+    const tools = buildAgentTools(deps)
+
+    // 建内容:第一批只写片名 + 一个角色(name)
+    const made = (await call(tools, "upsert_content", {
+      name: "深渊",
+      data: { title: "深渊之握", characters: [{ name: "巡岸者号" }] },
+    })) as { ok: boolean; contentId: string }
+    expect(made.ok).toBe(true)
+    const id = made.contentId
+
+    // 模拟生产写回:给该对象补上 finalVideo 媒体(库里已存在的、Agent 不该顶掉的值)
+    const row = deps.created.contents.find((c) => (c as { id: string }).id === id) as { data: Record<string, unknown> }
+    row.data.finalVideo = { url: "https://oss.test/final.mp4" }
+
+    // 第二批:补 logline + 给已有角色补 form(深层合并),但**不带** title / characters[0].name / finalVideo
+    await call(tools, "upsert_content", {
+      contentId: id,
+      data: { logline: "机甲觉醒", characters: [{ form: "重型机甲" }] },
+    })
+
+    const after = (await call(tools, "read_content", { contentId: id })) as {
+      data: { title?: string; logline?: string; characters: { name?: string; form?: string }[]; finalVideo?: { url: string } }
+    }
+    expect(after.data.title).toBe("深渊之握") // 没填 → 保原值,没被清空
+    expect(after.data.logline).toBe("机甲觉醒") // 新增
+    expect(after.data.characters[0].name).toBe("巡岸者号") // 深层:同一角色的旧字段留存
+    expect(after.data.characters[0].form).toBe("重型机甲") // 深层:补上的新字段
+    expect(after.data.finalVideo?.url).toBe("https://oss.test/final.mp4") // 生产写回的媒体未被顶掉
+
+    // 第三批:显式传 null 也不清空(本批未填 ≠ 要清空)
+    await call(tools, "upsert_content", { contentId: id, data: { title: null } })
+    const after3 = (await call(tools, "read_content", { contentId: id })) as { data: { title?: string } }
+    expect(after3.data.title).toBe("深渊之握")
+  })
+
   it("instantiate_workflow_preset:参数过 zod、图过校验、内容 id 注入,落库返回节点数", async () => {
     const deps = fakeDeps()
     const tools = buildAgentTools(deps)

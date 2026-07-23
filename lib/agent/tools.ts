@@ -73,6 +73,33 @@ export type AgentToolDeps = {
 
 const fail = (error: string, extra: Record<string, unknown> = {}) => ({ ok: false as const, error, ...extra })
 
+/// 增量合并:把 Agent 本批写的 patch 并入库里已有的 base——**只增不毁**。
+/// 缘由:Agent 只能分批写入(一次填不完所有字段),而库里的 data 是「整列替换」;若直接替换,
+/// 后一批就会抹掉前一批已写的字段、更会抹掉生产写回的媒体(shotGroups[].video 等)。故此处先合并再落库。
+///   - patch 里为 null / undefined 的键 → **跳过**(不覆盖 base):本批没填 ≠ 要清空;
+///     也保护生产写回的媒体 url 不被 Agent 的空值顶掉。
+///   - 两边都是普通对象 → 递归合并(可深层增量填,如先写 hero.name 再补 hero.form)。
+///   - 两边都是数组 → 按下标递归合并(逐元素增量填 / 追加;不缩短、不重排——清空/删项是人审关的事,走人手 PATCH)。
+///   - 其余(标量、两边类型不一致)→ 用 patch 覆盖。
+/// 注:清空某字段 / 删除数组项 不走本工具,由人在内容库表单(整档 PATCH)完成。
+export function mergeContentData(base: unknown, patch: unknown): unknown {
+  if (patch === null || patch === undefined) return base
+  const isObj = (v: unknown): v is Record<string, unknown> =>
+    !!v && typeof v === "object" && !Array.isArray(v)
+  if (isObj(base) && isObj(patch)) {
+    const out: Record<string, unknown> = { ...base }
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === null || v === undefined) continue // 跳过:不用空值覆盖已有
+      out[k] = k in base ? mergeContentData(base[k], v) : v
+    }
+    return out
+  }
+  if (Array.isArray(base) && Array.isArray(patch)) {
+    return patch.map((v, i) => (i < base.length ? mergeContentData(base[i], v) : v))
+  }
+  return patch
+}
+
 /// 从一步输出里捞媒体 url(汇报产物用):顶层端口值的 url + 数组元素的 url
 function mediaUrlsOf(output: unknown): string[] {
   if (!output || typeof output !== "object") return []
@@ -131,7 +158,8 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
     (typeTemplate
       ? `把内容写进内容库(新建或更新)。当前类型「${typeTemplate.name}」已固定 schema——**只能按下列字段填 data**(值填中文;媒体字段填 null;不要发明字段、不要改 key)。字段清单:\n${outlineSchema(typeTemplate.schema)}`
       : "把内容写进内容库(新建或更新)。data 须符合内容 schema 的字段结构。") +
-    "\n传 contentId = 更新该对象 data(按它自己的 schema 校验);不传 = 新建(需 name,用当前类型 schema)。"
+    "\n传 contentId = 更新该对象 data(按它自己的 schema 校验);不传 = 新建(需 name,用当前类型 schema)。" +
+    "\n更新是**增量合并,只增不毁**:可分多次写,每次只填本批要写/要补的字段即可——没填或填 null 的字段保持原值,不会被清空(数组按下标逐元素合并,可追加;清空字段/删数组项请走内容库表单)。"
 
   const all: ToolSet = {
     plan_todos: tool({
@@ -172,7 +200,9 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
                 issues: check.error.issues.slice(0, 8),
               })
             }
-            const patch: { data: unknown; name?: string; description?: string | null } = { data }
+            // 增量合并进已有 data:本批没填 / 传 null 的字段保持原值(不清空),生产写回的媒体也不会被顶掉。
+            const merged = mergeContentData(obj.data, data)
+            const patch: { data: unknown; name?: string; description?: string | null } = { data: merged }
             if (name !== undefined) patch.name = name
             if (description !== undefined) patch.description = description
             const updated = await updateContentObject({ projectId, id: contentId, patch }, db)
