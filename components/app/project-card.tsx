@@ -17,7 +17,7 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
   return (
     <motion.div whileHover={{ y: -2 }} transition={{ type: "spring", stiffness: 400, damping: 30 }}>
       <Link
-        href={`/projects/${project.id}`}
+        href={`/canvas/${project.id}`}
         className="group block overflow-hidden rounded-xl border border-border bg-card shadow-sm transition-all hover:border-foreground/20 hover:shadow-md"
       >
         <div className="relative aspect-[16/10] overflow-hidden bg-ink">

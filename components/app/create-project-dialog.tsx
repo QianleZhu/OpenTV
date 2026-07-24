@@ -51,8 +51,8 @@ export function CreateProjectDialog({
       setName("")
       setTopic("")
       onClose()
-      // 画布形态直接进全屏无限画布;workflow 形态(未开放)回旧项目页
-      router.push(kind === "canvas" ? `/canvas/${payload.id}` : `/projects/${payload.id}`)
+      // 一切项目都进全屏无限画布(workflow 形态尚未开放;旧多页面已移除)
+      router.push(`/canvas/${payload.id}`)
     } catch {
       setError("网络异常,请稍后重试")
     } finally {
