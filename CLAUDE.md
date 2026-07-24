@@ -142,7 +142,9 @@ Mapping to the product's two layers: `projects/[id]/chat` = planning layer (Agen
   cards, thin neutral borders) with a **single blue accent** carried by the historical
   `--vermilion` token (value repointed to blue) — used only for active/selected/focus/
   links, never as decoration. `--destructive` (red) is for delete/error, `--sage`
-  (green) for success/status. Reuse tokens (`bg-card`, `text-ink`, `border-border`,
+  (green) for success/status. **`--violet` (紫) is a deliberate single exception** — used
+  ONLY for the「/」-referenced technique chip in the canvas Agent composer (per product
+  decision); don't spread purple elsewhere. Reuse tokens (`bg-card`, `text-ink`, `border-border`,
   `text-vermilion`, `text-destructive`, `text-muted-foreground`), don't hardcode colors.
   Card idiom: `rounded-xl border border-border bg-card shadow-sm`, hover
   `hover:border-foreground/20 hover:shadow-md`; headings `font-semibold tracking-tight`.

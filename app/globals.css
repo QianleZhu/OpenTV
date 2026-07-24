@@ -51,6 +51,7 @@
   --color-paper: var(--paper);
   --color-vermilion: var(--vermilion);
   --color-sage: var(--sage);
+  --color-violet: var(--violet);
 
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
@@ -83,6 +84,9 @@
 
   /* 唯一的克制强调色(蓝):链接 / 选中 / 焦点 / 关键 CTA。原 --vermilion 令牌沿用,值改为蓝 */
   --vermilion: oklch(0.55 0.19 256);
+
+  /* 技巧引用专用紫(应产品要求,有意打破「monochrome + 单蓝」——仅用于「/」引用的技巧 chip) */
+  --violet: oklch(0.53 0.21 300);
 
   --secondary: oklch(0.965 0 0);
   --secondary-foreground: oklch(0.205 0 0);

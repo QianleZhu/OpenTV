@@ -419,20 +419,20 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
           </div>
         )}
 
-        <div className="rounded-2xl border border-border bg-background px-3 py-2.5 shadow-sm transition-colors focus-within:border-vermilion/60 focus-within:ring-1 focus-within:ring-vermilion/30">
+        <div className="rounded-2xl border border-border bg-background px-3 py-2.5 shadow-sm transition-colors focus-within:border-foreground focus-within:ring-1 focus-within:ring-foreground/15">
           {referencedSkills.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-1.5">
               {referencedSkills.map((s) => (
                 <span
                   key={s.id}
-                  className="inline-flex items-center gap-1 rounded-md border border-vermilion/30 bg-vermilion/[0.06] py-0.5 pl-1.5 pr-1 text-xs text-vermilion"
+                  className="inline-flex items-center gap-1 rounded-md border border-violet/30 bg-violet/10 py-0.5 pl-1.5 pr-1 text-xs text-violet"
                 >
                   <Wand2 className="h-3 w-3 shrink-0" />
                   <span className="max-w-32 truncate">{s.name}</span>
                   <button
                     onClick={() => setReferencedSkills((prev) => prev.filter((r) => r.id !== s.id))}
                     aria-label="移除引用"
-                    className="rounded p-0.5 hover:bg-vermilion/10"
+                    className="rounded p-0.5 hover:bg-violet/15"
                   >
                     <X className="h-3 w-3" />
                   </button>
