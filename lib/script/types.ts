@@ -25,10 +25,25 @@ export type Shot = {
 }
 
 /// 脚本节点的内部状态(存进 node.data)。
+/// 注:分镜生成结果(story/shots/assets/stage/status)已改为存 Storyboard 表(见 StoryboardRecord),
+/// 不再放 node.data;node.data 现只留 model 等节点级配置 + 工作台按 record 渲染。
 export type ScriptData = {
-  story?: string // 剧本 / 故事(接入的文本 or 组合框描述)
+  story?: string
   model?: string // 规范模型 ID
-  stage?: 1 | 2 | 3 // 三段式进度
+  stage?: 1 | 2 | 3
   shots?: Shot[]
   assets?: ScriptAsset[]
+}
+
+export type StoryboardStatus = "running" | "done" | "error"
+
+/// 脚本节点分镜生成的持久化记录(Storyboard 表投影,供节点/工作台读)。
+export type StoryboardRecord = {
+  status: StoryboardStatus
+  story: string
+  model: string | null
+  stage: number // 1 / 2 / 3
+  shots: Shot[]
+  assets: ScriptAsset[]
+  error: string | null
 }

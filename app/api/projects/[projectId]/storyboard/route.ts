@@ -1,45 +1,64 @@
-// POST = 脚本节点阶段1:剧本 → LangGraph 多步生成(提炼资产→分镜→校对→修订)。
-// 返回 { assets, shots }。生成较慢(串多次模型调用),放长超时上限;结果不缓存。
+// 脚本节点阶段1 的分镜生成(持久化任务,按 项目+节点)。
+//   POST   {nodeId, script, instruction?, model?}  → 写 running 并分离执行生成,立即返回记录
+//   GET    ?nodeId=                                 → 读当前记录(running/done/error)或 null
+//   PATCH  {nodeId, stage}                          → 更新三段式进度
+// 生成在服务端跑并写库,客户端离开也不丢;节点进来读记录、running 时轮询。
 
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { findAccessibleProject } from "@/lib/workflow/project-access"
-import { generateStoryboard } from "@/lib/script/storyboard"
+import { getStoryboard, setStoryboardStage, startStoryboard } from "@/lib/script/store"
 
 export const maxDuration = 300
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ projectId: string }> },
-) {
+async function guard(request: NextRequest, projectId: string) {
   const session = await auth.api.getSession({ headers: request.headers })
-  if (!session) return NextResponse.json({ error: "未登录" }, { status: 401 })
-
-  const { projectId } = await params
+  if (!session) return { error: NextResponse.json({ error: "未登录" }, { status: 401 }) }
   const project = await findAccessibleProject(projectId, session.user.id)
-  if (!project) return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
+  if (!project) return { error: NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 }) }
+  return { ok: true as const }
+}
 
+export async function GET(request: NextRequest, { params }: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await params
+  const g = await guard(request, projectId)
+  if (g.error) return g.error
+  const nodeId = request.nextUrl.searchParams.get("nodeId")
+  if (!nodeId) return NextResponse.json({ error: "缺少 nodeId" }, { status: 400 })
+  const record = await getStoryboard(projectId, nodeId)
+  return NextResponse.json(record, { headers: { "Cache-Control": "no-store" } })
+}
+
+export async function POST(request: NextRequest, { params }: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await params
+  const g = await guard(request, projectId)
+  if (g.error) return g.error
   const body = (await request.json().catch(() => null)) as
-    | { script?: string; instruction?: string; model?: string }
+    | { nodeId?: string; script?: string; instruction?: string; model?: string }
     | null
+  const nodeId = body?.nodeId?.trim()
   const script = body?.script?.trim()
+  if (!nodeId) return NextResponse.json({ error: "缺少 nodeId" }, { status: 400 })
   if (!script) return NextResponse.json({ error: "剧本不能为空" }, { status: 400 })
 
-  try {
-    const result = await generateStoryboard({
-      script,
-      instruction: body?.instruction,
-      model: body?.model,
-    })
-    if (result.shots.length === 0) {
-      return NextResponse.json({ error: "未能从剧本生成分镜,请补充更多剧情细节" }, { status: 422 })
-    }
-    return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } })
-  } catch (e) {
-    console.error("[storyboard] 生成失败", e)
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : "生成失败,请重试" },
-      { status: 500 },
-    )
+  const record = await startStoryboard(projectId, nodeId, {
+    script,
+    instruction: body?.instruction,
+    model: body?.model,
+  })
+  return NextResponse.json(record, { headers: { "Cache-Control": "no-store" } })
+}
+
+export async function PATCH(request: NextRequest, { params }: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await params
+  const g = await guard(request, projectId)
+  if (g.error) return g.error
+  const body = (await request.json().catch(() => null)) as { nodeId?: string; stage?: number } | null
+  const nodeId = body?.nodeId?.trim()
+  const stage = body?.stage
+  if (!nodeId || typeof stage !== "number") {
+    return NextResponse.json({ error: "参数不合法" }, { status: 400 })
   }
+  await setStoryboardStage(projectId, nodeId, stage)
+  return NextResponse.json({ ok: true })
 }

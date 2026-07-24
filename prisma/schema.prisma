@@ -358,6 +358,7 @@ model Project {
   chatSessions        ChatSession[]
   agentConfigs        AgentConfig[]
   canvas              Canvas?
+  storyboards         Storyboard[]
 
   @@unique([organizationId, slug])
   @@index([organizationId, deletedAt])
@@ -387,6 +388,52 @@ model Canvas {
   updatedAt DateTime @updatedAt
 
   @@map("canvas")
+}
+
+/// 脚本节点(创作画布)的分镜生成——独立于画布图 blob 持久化,按 项目+节点 唯一。
+/// 生成在服务端跑并写库,节点进来从这里读(生成中轮询):离开不丢、能看进度。
+model Storyboard {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属项目
+  projectId String
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  /// 画布里脚本节点的 id
+  nodeId String
+
+  /// 状态:running(生成中)| done(完成)| error(失败)
+  status String @default("running")
+
+  /// 剧本 / 故事(输入)
+  story String
+
+  /// 额外要求(组合框补充)
+  instruction String?
+
+  /// 规范模型 ID
+  model String?
+
+  /// 三段式进度:1 确认镜头 / 2 准备资产 / 3 合成提示词
+  stage Int @default(1)
+
+  /// 分镜(Shot[])
+  shots Json?
+
+  /// 资产(ScriptAsset[])
+  assets Json?
+
+  /// 失败原因(status=error 时)
+  error String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([projectId, nodeId])
+  @@index([projectId])
+  @@map("storyboard")
 }
 
 /// 规划 Agent 的聊天会话。v1 每项目一个默认会话(取最新,没有则建);多会话管理留后续。

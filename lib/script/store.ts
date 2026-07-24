@@ -1,0 +1,108 @@
+// 脚本节点分镜生成的持久化(Storyboard 表)。服务端专用。
+// 关键:生成在服务端「分离执行」——startStoryboard 先写 running 并立即返回,
+// 生成在响应返回后继续跑并把结果写库(持久 Node 进程)。因此客户端中途离开也不丢、
+// 回来能看到「生成中」或已完成结果;节点不再把结果塞进画布图 blob(避免与自动保存抢写)。
+
+import { Prisma } from "@prisma/client"
+import { prisma } from "@/lib/db"
+import { generateStoryboard } from "./storyboard"
+import type { ScriptAsset, Shot, StoryboardRecord, StoryboardStatus } from "./types"
+
+type Row = {
+  status: string
+  story: string
+  model: string | null
+  stage: number
+  shots: Prisma.JsonValue
+  assets: Prisma.JsonValue
+  error: string | null
+}
+
+function toRecord(row: Row): StoryboardRecord {
+  return {
+    status: (row.status as StoryboardStatus) ?? "running",
+    story: row.story,
+    model: row.model,
+    stage: row.stage,
+    shots: (row.shots as Shot[] | null) ?? [],
+    assets: (row.assets as ScriptAsset[] | null) ?? [],
+    error: row.error,
+  }
+}
+
+export async function getStoryboard(projectId: string, nodeId: string): Promise<StoryboardRecord | null> {
+  const row = await prisma.storyboard.findUnique({ where: { projectId_nodeId: { projectId, nodeId } } })
+  return row ? toRecord(row) : null
+}
+
+export async function setStoryboardStage(projectId: string, nodeId: string, stage: number): Promise<void> {
+  await prisma.storyboard.update({
+    where: { projectId_nodeId: { projectId, nodeId } },
+    data: { stage },
+  })
+}
+
+/// 开始生成:写 running 记录并「分离执行」实际生成(不 await),立即返回 running 记录。
+export async function startStoryboard(
+  projectId: string,
+  nodeId: string,
+  input: { script: string; instruction?: string; model?: string },
+): Promise<StoryboardRecord> {
+  const row = await prisma.storyboard.upsert({
+    where: { projectId_nodeId: { projectId, nodeId } },
+    update: {
+      status: "running",
+      story: input.script,
+      instruction: input.instruction ?? null,
+      model: input.model ?? null,
+      stage: 1,
+      error: null,
+    },
+    create: {
+      projectId,
+      nodeId,
+      status: "running",
+      story: input.script,
+      instruction: input.instruction ?? null,
+      model: input.model ?? null,
+      stage: 1,
+    },
+  })
+  // 分离执行:生成在响应返回后继续,完成/失败写回本行(不阻塞返回)
+  void runJob(projectId, nodeId, input)
+  return toRecord(row)
+}
+
+async function runJob(
+  projectId: string,
+  nodeId: string,
+  input: { script: string; instruction?: string; model?: string },
+): Promise<void> {
+  try {
+    const { assets, shots } = await generateStoryboard(input)
+    if (shots.length === 0) {
+      await prisma.storyboard.update({
+        where: { projectId_nodeId: { projectId, nodeId } },
+        data: { status: "error", error: "未能从剧本生成分镜,请补充更多剧情细节" },
+      })
+      return
+    }
+    await prisma.storyboard.update({
+      where: { projectId_nodeId: { projectId, nodeId } },
+      data: {
+        status: "done",
+        shots: shots as unknown as Prisma.InputJsonValue,
+        assets: assets as unknown as Prisma.InputJsonValue,
+        error: null,
+      },
+    })
+  } catch (e) {
+    console.error("[storyboard] 生成失败", e)
+    await prisma.storyboard
+      .update({
+        where: { projectId_nodeId: { projectId, nodeId } },
+        data: { status: "error", error: e instanceof Error ? e.message : "生成失败,请重试" },
+      })
+      .catch(() => {})
+  }
+}

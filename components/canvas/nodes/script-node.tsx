@@ -2,16 +2,16 @@
 
 // 脚本生成器节点:接文本(剧本/故事)→ 三段式生成分镜脚本
 //   ① 确认镜头  ② 准备资产(人物/场景/道具)  ③ 合成提示词
-// 生成的人物/场景/资产会在镜头描述里高亮,可继续生成图片,批量生视频时被引用。
-// 空态给三种输入形式(目前仅「剧本生成分镜脚本」);提交 → 调 /storyboard 生成分镜+资产
-// → 写入 data 并打开三段式工作台;生成后节点收起为状态线。
+// 生成结果持久化在 Storyboard 表(按 项目+节点),不放画布图 blob:
+//   进节点先 GET 记录;running 轮询;done 显状态线;离开/刷新都不丢、能看进度。
+// 空态给三种输入形式(目前仅「剧本生成分镜脚本」)。
 
-import { memo, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useRef, useState } from "react"
 import { useNodeConnections, useNodesData, useReactFlow, type NodeProps } from "@xyflow/react"
 import { ArrowRight, ArrowUp, Check, ChevronDown, FileText, Languages, List, Loader2, ScrollText, Sparkles, User, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
-import type { ScriptAsset, ScriptData, Shot } from "@/lib/script/types"
+import type { ScriptData, StoryboardRecord } from "@/lib/script/types"
 import { useCanvas } from "../canvas-context"
 import { NodePorts } from "./node-ports"
 import { ScriptWorkbench } from "./script-workbench"
@@ -52,12 +52,18 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const [text, setText] = useState("")
   const [modelOpen, setModelOpen] = useState(false)
   const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [loading, setLoading] = useState(true) // 初次 GET 记录
+  const [sb, setSb] = useState<StoryboardRecord | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
+  const justSubmitted = useRef(false)
 
   const model = d.model ?? CHAT_MODELS[0]?.value
   const modelLabel = CHAT_MODELS.find((m) => m.value === model)?.label ?? "模型"
+
+  const running = sb?.status === "running"
+  const hasResult = sb?.status === "done" && (sb.shots?.length ?? 0) > 0
+  const stage = sb?.stage ?? 1
 
   // 入边:接入的文本节点内容(作为剧本来源)
   const connections = useNodeConnections({ handleType: "target", id })
@@ -68,33 +74,87 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     .join("\n\n")
   const hasInput = inputText.length > 0
 
-  // 提交:剧本(接入文本优先,否则组合框文字)→ AI 生成分镜+资产 → 写入 data 并打开工作台。
-  // 若既有接入文本又有组合框文字,则组合框文字作为「额外要求」。
+  const loadStoryboard = useCallback(async (): Promise<StoryboardRecord | null> => {
+    const res = await fetch(`/api/projects/${projectId}/storyboard?nodeId=${id}`, { cache: "no-store" })
+    if (!res.ok) return null
+    return (await res.json()) as StoryboardRecord | null
+  }, [projectId, id])
+
+  // 进节点:读一次记录(running/done/error/无)
+  useEffect(() => {
+    let alive = true
+    loadStoryboard()
+      .then((rec) => {
+        if (!alive) return
+        if (rec) setSb(rec)
+        setLoading(false)
+      })
+      .catch(() => alive && setLoading(false))
+    return () => {
+      alive = false
+    }
+  }, [loadStoryboard])
+
+  // running 时轮询,直到 done/error;若是本会话刚提交的,完成后自动打开工作台
+  useEffect(() => {
+    if (sb?.status !== "running") return
+    let alive = true
+    const iv = setInterval(async () => {
+      const rec = await loadStoryboard()
+      if (!alive || !rec) return
+      setSb(rec)
+      if (rec.status !== "running" && justSubmitted.current) {
+        justSubmitted.current = false
+        if (rec.status === "done") setOpen(true)
+        if (rec.status === "error") setErr(rec.error ?? "生成失败")
+      }
+    }, 2000)
+    return () => {
+      alive = false
+      clearInterval(iv)
+    }
+  }, [sb?.status, loadStoryboard])
+
+  // 提交:剧本(接入文本优先,否则组合框文字)→ 启动服务端生成任务(持久化,轮询进度)。
+  // 既有接入文本又有组合框文字时,组合框文字作为「额外要求」。
   const submit = async () => {
-    if (busy) return
+    if (running) return
     const script = (inputText || text).trim()
     if (!script) return
     const instruction = hasInput ? text.trim() : ""
-    setBusy(true)
     setErr(null)
+    justSubmitted.current = true
+    setSb({ status: "running", story: script, model: model ?? null, stage: 1, shots: [], assets: [], error: null })
     try {
       const res = await fetch(`/api/projects/${projectId}/storyboard`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ script, instruction, model }),
+        body: JSON.stringify({ nodeId: id, script, instruction, model }),
       })
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null
         throw new Error(j?.error || "生成失败")
       }
-      const result = (await res.json()) as { shots: Shot[]; assets: ScriptAsset[] }
-      updateNodeData(id, { story: script, model, shots: result.shots, assets: result.assets, stage: 1 })
+      const rec = (await res.json()) as StoryboardRecord
+      setSb(rec)
       setText("")
-      setOpen(true)
     } catch (e) {
       setErr(e instanceof Error ? e.message : "生成失败")
-    } finally {
-      setBusy(false)
+      justSubmitted.current = false
+      setSb(null)
+    }
+  }
+
+  const patchStage = async (next: number) => {
+    setSb((prev) => (prev ? { ...prev, stage: next } : prev))
+    try {
+      await fetch(`/api/projects/${projectId}/storyboard`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nodeId: id, stage: next }),
+      })
+    } catch {
+      /* 进度是次要状态,失败静默(下次读会纠正) */
     }
   }
 
@@ -118,6 +178,13 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     setTimeout(() => taRef.current?.focus(), 0)
   }
 
+  const wbData: ScriptData = {
+    story: sb?.story,
+    shots: sb?.shots,
+    assets: sb?.assets,
+    stage: (sb?.stage ?? 1) as 1 | 2 | 3,
+  }
+
   return (
     <div className="relative w-[440px]">
       <div
@@ -130,22 +197,26 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
         <div className="flex shrink-0 cursor-grab items-center gap-1.5 border-b border-border px-3 py-2 active:cursor-grabbing">
           <ScrollText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           <span className="text-xs font-medium text-ink">脚本生成器</span>
-          {hasInput && (
+          {hasInput && !hasResult && !running && (
             <span className="ml-auto flex items-center gap-1 rounded-full bg-vermilion/10 px-2 py-0.5 text-[10px] font-medium text-vermilion">
               已接入文本
             </span>
           )}
         </div>
 
-        {/* 主体:生成中 / 已生成状态线 / 空态建议 */}
+        {/* 主体:加载中 / 生成中 / 已生成状态线 / 空态建议 */}
         <div className="min-h-0 px-4 pb-2 pt-5">
-          {busy ? (
+          {loading && !sb ? (
+            <div className="flex items-center justify-center py-10 text-muted-foreground/60">
+              <Loader2 className="h-5 w-5 animate-spin" />
+            </div>
+          ) : running ? (
             <div className="flex flex-col items-center gap-3 py-8 text-muted-foreground">
               <Loader2 className="h-6 w-6 animate-spin text-vermilion" />
               <span className="text-sm text-ink">正在生成分镜脚本…</span>
               <span className="text-xs text-muted-foreground/60">提炼资产 · 拆分镜 · 校对,多步生成中</span>
             </div>
-          ) : d.shots?.length ? (
+          ) : hasResult ? (
             <div className="flex flex-col items-center gap-6 pb-2">
               {/* 插画 */}
               <div className="flex w-24 flex-col items-center gap-1.5 pt-1 opacity-40">
@@ -156,7 +227,6 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
               {/* 三段状态线 */}
               <div className="flex items-start justify-center">
                 {WB_STAGES.map((st, i) => {
-                  const stage = d.stage ?? 1
                   const done = st.n < stage
                   const current = st.n === stage
                   return (
@@ -220,70 +290,70 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
           )}
         </div>
 
-        {/* 组合框:未生成 且 非生成中时显示(生成后收起为状态线) */}
-        {!d.shots?.length && !busy && (
+        {/* 组合框:空态 / 失败态显示(生成中、已生成时收起) */}
+        {!loading && !running && !hasResult && (
           <div className="nodrag nowheel border-t border-border p-2.5">
-          {err && <p className="mb-1.5 px-1.5 text-xs text-destructive">{err}</p>}
-          <textarea
-            ref={taRef}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault()
-                void submit()
-              }
-            }}
-            rows={2}
-            placeholder="描述剧情片段、故事,为你生成分镜脚本"
-            className="nodrag nowheel w-full resize-none bg-transparent px-1.5 py-1 text-sm text-ink outline-none placeholder:text-muted-foreground/50"
-          />
-          <div className="mt-1.5 flex items-center justify-between">
-            {/* 模型选择 */}
-            <div className="relative">
-              <button
-                onClick={() => setModelOpen((o) => !o)}
-                className="nodrag flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-ink"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                {modelLabel}
-                <ChevronDown className="h-3 w-3" />
-              </button>
-              {modelOpen && (
-                <div className="absolute bottom-full left-0 z-10 mb-1.5 max-h-64 w-56 overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-lg">
-                  {CHAT_MODELS.map((m) => (
-                    <button
-                      key={m.value}
-                      onClick={() => {
-                        updateNodeData(id, { model: m.value })
-                        setModelOpen(false)
-                      }}
-                      className={cn(
-                        "flex w-full items-center rounded-lg px-3 py-1.5 text-left text-xs transition-colors hover:bg-accent",
-                        m.value === model ? "text-ink" : "text-muted-foreground",
-                      )}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-              )}
+            {err && <p className="mb-1.5 px-1.5 text-xs text-destructive">{err}</p>}
+            <textarea
+              ref={taRef}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  void submit()
+                }
+              }}
+              rows={2}
+              placeholder="描述剧情片段、故事,为你生成分镜脚本"
+              className="nodrag nowheel w-full resize-none bg-transparent px-1.5 py-1 text-sm text-ink outline-none placeholder:text-muted-foreground/50"
+            />
+            <div className="mt-1.5 flex items-center justify-between">
+              {/* 模型选择 */}
+              <div className="relative">
+                <button
+                  onClick={() => setModelOpen((o) => !o)}
+                  className="nodrag flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-ink"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {modelLabel}
+                  <ChevronDown className="h-3 w-3" />
+                </button>
+                {modelOpen && (
+                  <div className="absolute bottom-full left-0 z-10 mb-1.5 max-h-64 w-56 overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-lg">
+                    {CHAT_MODELS.map((m) => (
+                      <button
+                        key={m.value}
+                        onClick={() => {
+                          updateNodeData(id, { model: m.value })
+                          setModelOpen(false)
+                        }}
+                        className={cn(
+                          "flex w-full items-center rounded-lg px-3 py-1.5 text-left text-xs transition-colors hover:bg-accent",
+                          m.value === model ? "text-ink" : "text-muted-foreground",
+                        )}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="flex items-center gap-2.5">
+                <Languages className="h-4 w-4 text-muted-foreground/50" />
+                <span className="flex items-center gap-0.5 text-xs text-muted-foreground/50">
+                  <Zap className="h-3 w-3" />6
+                </span>
+                <button
+                  onClick={() => void submit()}
+                  disabled={!text.trim() && !hasInput}
+                  className="nodrag flex h-8 w-8 items-center justify-center rounded-full bg-ink text-paper transition-opacity hover:opacity-90 disabled:opacity-30"
+                  title="生成分镜脚本"
+                >
+                  <ArrowUp className="h-4 w-4" />
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-2.5">
-              <Languages className="h-4 w-4 text-muted-foreground/50" />
-              <span className="flex items-center gap-0.5 text-xs text-muted-foreground/50">
-                <Zap className="h-3 w-3" />6
-              </span>
-              <button
-                onClick={() => void submit()}
-                disabled={busy || (!text.trim() && !hasInput)}
-                className="nodrag flex h-8 w-8 items-center justify-center rounded-full bg-ink text-paper transition-opacity hover:opacity-90 disabled:opacity-30"
-                title="生成分镜脚本"
-              >
-                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
-              </button>
-            </div>
-          </div>
           </div>
         )}
       </div>
@@ -291,7 +361,13 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       <NodePorts />
 
       {open && (
-        <ScriptWorkbench data={d} onClose={() => setOpen(false)} onChange={(patch) => updateNodeData(id, patch)} />
+        <ScriptWorkbench
+          data={wbData}
+          onClose={() => setOpen(false)}
+          onChange={(patch) => {
+            if (typeof patch.stage === "number") void patchStage(patch.stage)
+          }}
+        />
       )}
     </div>
   )
