@@ -22,8 +22,12 @@ export type NodeCatalogItem = {
   icon: LucideIcon
   description: string
   defaultData: Record<string, unknown>
+  /// 生成型节点(AI 生图/生视频/生音频)尚未接后端,菜单里灰显占位;上传的媒体走「上传」入口,不在此
+  comingSoon?: boolean
 }
 
+/// 「添加节点」区:文本已可用;图片/视频/音频是 AI 生成节点(即将开放)。
+/// 注意:上传本地媒体不走这里,走「上传」功能(自动识别 → 建对应展示节点);展示用的 image/video/audio 组件仍在 nodeTypes 里。
 export const NODE_CATALOG: NodeCatalogItem[] = [
   {
     type: "text",
@@ -36,21 +40,24 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
     type: "image",
     label: "图片",
     icon: ImageIcon,
-    description: "上传图片,后续可打光 / 扩图",
+    description: "AI 生图",
     defaultData: { title: "" },
+    comingSoon: true,
   },
   {
     type: "video",
     label: "视频",
     icon: Video,
-    description: "上传视频,后续可剪辑 / 高清",
+    description: "AI 生视频",
     defaultData: { title: "" },
+    comingSoon: true,
   },
   {
     type: "audio",
     label: "音频",
     icon: Music,
-    description: "上传音频,后续可降噪 / 转写",
+    description: "AI 生音频",
     defaultData: { title: "" },
+    comingSoon: true,
   },
 ]

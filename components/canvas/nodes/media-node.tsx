@@ -108,7 +108,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   return (
     <div
       className={cn(
-        "w-80 overflow-hidden rounded-2xl border bg-card shadow-sm transition-shadow",
+        "w-80 cursor-grab overflow-hidden rounded-2xl border bg-card shadow-sm transition-shadow active:cursor-grabbing",
         selected ? "border-foreground shadow-md ring-1 ring-foreground/10" : "border-border",
       )}
     >
@@ -146,7 +146,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         {d.url ? (
           kind === "image" ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={d.url} alt={d.title || d.filename || "图片"} className="nodrag w-full rounded-xl object-contain" />
+            <img src={d.url} alt={d.title || d.filename || "图片"} draggable={false} className="w-full rounded-xl object-contain" />
           ) : kind === "video" ? (
             <video src={d.url} controls className="nodrag nowheel w-full rounded-xl" />
           ) : (

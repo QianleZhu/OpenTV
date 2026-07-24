@@ -18,7 +18,7 @@ import {
   type Connection,
 } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
-import { ArrowLeft, ChevronLeft, ChevronRight, Plus, Sparkles } from "lucide-react"
+import { ArrowLeft, ChevronLeft, ChevronRight, Clock, Plus, Sparkles, Upload } from "lucide-react"
 import { animate, stagger } from "animejs"
 import { CanvasAgentPanel } from "./canvas-agent-panel"
 import { CanvasContext, uploadMedia } from "./canvas-context"
@@ -162,6 +162,66 @@ function CanvasInner({
     [projectId, rf, setNodes],
   )
 
+  // 「添加节点 / 添加资源」面板(顶栏下拉 + 右键二级复用)。screen = 落点(缺省视口中心)
+  const addPanel = (screen?: { x: number; y: number }) => (
+    <>
+      {NODE_CATALOG.map((c) =>
+        c.comingSoon ? (
+          <div key={c.type} className="flex w-full cursor-not-allowed items-center gap-2.5 rounded-lg px-2.5 py-2 opacity-50">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground">
+              <c.icon className="h-4 w-4" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium text-ink">{c.label}</span>
+              <span className="block truncate text-xs text-muted-foreground">{c.description}</span>
+            </span>
+            <span className="shrink-0 text-[10px] text-muted-foreground">即将开放</span>
+          </div>
+        ) : (
+          <button
+            key={c.type}
+            onClick={() => addNode(c.type, screen)}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent"
+          >
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground">
+              <c.icon className="h-4 w-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-medium text-ink">{c.label}</span>
+              <span className="block truncate text-xs text-muted-foreground">{c.description}</span>
+            </span>
+          </button>
+        ),
+      )}
+      <div className="my-1 h-px bg-border" />
+      <p className="px-2.5 py-1 text-[11px] tracking-wide text-muted-foreground">添加资源</p>
+      <button
+        onClick={() => {
+          setAddOpen(false)
+          startUpload(screen ?? { x: window.innerWidth / 2 - 200, y: window.innerHeight / 2 - 120 })
+        }}
+        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent"
+      >
+        <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground">
+          <Upload className="h-4 w-4" />
+        </span>
+        <span className="min-w-0">
+          <span className="block text-sm font-medium text-ink">上传</span>
+          <span className="block truncate text-xs text-muted-foreground">图片 / 视频 / 音频,自动识别</span>
+        </span>
+      </button>
+      <div className="flex w-full cursor-not-allowed items-center gap-2.5 rounded-lg px-2.5 py-2 opacity-50">
+        <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground">
+          <Clock className="h-4 w-4" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-medium text-ink">从生成历史选择</span>
+        </span>
+        <span className="shrink-0 text-[10px] text-muted-foreground">即将开放</span>
+      </div>
+    </>
+  )
+
   return (
     <CanvasContext.Provider value={{ projectId }}>
       <div className="fixed inset-0 flex bg-background">
@@ -241,22 +301,8 @@ function CanvasInner({
                 添加节点
               </button>
               {addOpen && (
-                <div className="absolute left-0 top-full mt-1.5 w-52 overflow-hidden rounded-xl border border-border bg-card p-1 shadow-lg">
-                  {NODE_CATALOG.map((c) => (
-                    <button
-                      key={c.type}
-                      onClick={() => addNode(c.type)}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent"
-                    >
-                      <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground">
-                        <c.icon className="h-4 w-4" />
-                      </span>
-                      <span className="min-w-0">
-                        <span className="block text-sm font-medium text-ink">{c.label}</span>
-                        <span className="block truncate text-xs text-muted-foreground">{c.description}</span>
-                      </span>
-                    </button>
-                  ))}
+                <div className="absolute left-0 top-full mt-1.5 w-64 overflow-hidden rounded-xl border border-border bg-card p-1 shadow-lg">
+                  {addPanel(undefined)}
                 </div>
               )}
             </div>
@@ -346,23 +392,9 @@ function CanvasInner({
                 onClick={() => setCtxView("main")}
                 className="mb-0.5 flex w-full items-center gap-1 rounded-lg px-2.5 py-1.5 text-left text-[11px] tracking-wide text-muted-foreground transition-colors hover:text-ink"
               >
-                <ChevronLeft className="h-3 w-3" /> 添加节点
+                <ChevronLeft className="h-3 w-3" /> 返回
               </button>
-              {NODE_CATALOG.map((c) => (
-                <button
-                  key={c.type}
-                  onClick={() => addNode(c.type, { x: ctxMenu.x, y: ctxMenu.y })}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent"
-                >
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground">
-                    <c.icon className="h-4 w-4" />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium text-ink">{c.label}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{c.description}</span>
-                  </span>
-                </button>
-              ))}
+              {addPanel({ x: ctxMenu.x, y: ctxMenu.y })}
             </>
           )}
         </div>

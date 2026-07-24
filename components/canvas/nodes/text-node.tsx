@@ -80,7 +80,7 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
   return (
     <div
       className={cn(
-        "w-80 overflow-hidden rounded-2xl border bg-card shadow-sm transition-shadow",
+        "w-80 cursor-grab overflow-hidden rounded-2xl border bg-card shadow-sm transition-shadow active:cursor-grabbing",
         selected ? "border-foreground shadow-md ring-1 ring-foreground/10" : "border-border",
       )}
     >
