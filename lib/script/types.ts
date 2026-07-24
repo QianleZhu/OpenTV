@@ -25,7 +25,8 @@ export type ScriptAsset = {
   kind: AssetKind
   name: string
   description?: string
-  imageUrl?: string // 阶段2 生成的定妆/场景图
+  imagePrompt?: string // 生图提示词(LangGraph 生成,阶段2 用它 AI 生图)
+  imageUrl?: string // 阶段2 生成/上传的定妆/场景图
 }
 
 /// 分镜:一条镜头(与工作台表格列对应)。prompt(最终提示词)在阶段3 合成。

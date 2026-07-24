@@ -12,6 +12,8 @@ import { Annotation, END, START, StateGraph } from "@langchain/langgraph"
 import { getAgentModel } from "@/lib/ai/agent-model"
 import { SHOT_SIZES, type ScriptAsset, type Shot } from "./types"
 import {
+  ASSET_IMAGE_SYSTEM,
+  assetImageUser,
   ASSET_SYSTEM,
   assetUser,
   CRITIQUE_SYSTEM,
@@ -24,7 +26,7 @@ import {
 
 const MAX_REVISIONS = 1
 
-type RawAsset = { kind: ScriptAsset["kind"]; name: string; description: string }
+type RawAsset = { kind: ScriptAsset["kind"]; name: string; description: string; imagePrompt?: string }
 type RawShot = Omit<Shot, "id" | "prompt">
 type Critique = { needsRevision: boolean; issues: string[]; suggestions: string }
 
@@ -78,6 +80,27 @@ const CRITIQUE_SCHEMA: JSONSchema7 = {
     needsRevision: { type: "boolean", description: "有明显问题需要修订则 true" },
     issues: { type: "array", items: { type: "string" }, description: "问题清单" },
     suggestions: { type: "string", description: "给修订环节的具体改进建议" },
+  },
+}
+
+const ASSET_IMAGE_SCHEMA: JSONSchema7 = {
+  type: "object",
+  additionalProperties: false,
+  required: ["prompts"],
+  properties: {
+    prompts: {
+      type: "array",
+      description: "每个资产一条生图提示词",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["name", "imagePrompt"],
+        properties: {
+          name: { type: "string", description: "资产规范名(与输入逐字一致,用于回填)" },
+          imagePrompt: { type: "string", description: "该资产的生图提示词" },
+        },
+      },
+    },
   },
 }
 
@@ -152,8 +175,26 @@ async function revise(state: StoryboardState): Promise<Partial<StoryboardState>>
   return { shots: out.shots?.length ? out.shots : state.shots, revisions: state.revisions + 1 }
 }
 
-function afterReview(state: StoryboardState): "revise" | typeof END {
-  return state.critique?.needsRevision && state.revisions < MAX_REVISIONS ? "revise" : END
+// 为每个资产写生图提示词(阶段2 AI 生图用)。只需 assets,放在分镜流程之后。
+async function craftAssetPrompts(state: StoryboardState): Promise<Partial<StoryboardState>> {
+  if (state.assets.length === 0) return {}
+  const out = await llmObject<{ prompts: { name: string; imagePrompt: string }[] }>(
+    state.model,
+    ASSET_IMAGE_SYSTEM,
+    assetImageUser({ assets: assetsJson(state.assets) }),
+    ASSET_IMAGE_SCHEMA,
+  )
+  const byName = new Map((out.prompts ?? []).map((p) => [p.name, p.imagePrompt]))
+  return {
+    assets: state.assets.map((a, i) => ({
+      ...a,
+      imagePrompt: byName.get(a.name) ?? out.prompts?.[i]?.imagePrompt ?? a.imagePrompt,
+    })),
+  }
+}
+
+function afterReview(state: StoryboardState): "revise" | "craftAssetPrompts" {
+  return state.critique?.needsRevision && state.revisions < MAX_REVISIONS ? "revise" : "craftAssetPrompts"
 }
 
 const graph = new StateGraph(State)
@@ -161,11 +202,13 @@ const graph = new StateGraph(State)
   .addNode("generateShots", generateShots)
   .addNode("review", review)
   .addNode("revise", revise)
+  .addNode("craftAssetPrompts", craftAssetPrompts)
   .addEdge(START, "extractAssets")
   .addEdge("extractAssets", "generateShots")
   .addEdge("generateShots", "review")
-  .addConditionalEdges("review", afterReview, ["revise", END])
+  .addConditionalEdges("review", afterReview, ["revise", "craftAssetPrompts"])
   .addEdge("revise", "review")
+  .addEdge("craftAssetPrompts", END)
   .compile()
 
 /* ── 对外:剧本 → { 资产, 分镜 }(跑完整图,非流式)── */
@@ -186,6 +229,7 @@ export async function generateStoryboard(input: {
     kind: a.kind,
     name: a.name,
     description: a.description,
+    imagePrompt: a.imagePrompt,
   }))
   const shots: Shot[] = (final.shots ?? []).map((s, i) => ({
     id: String(i + 1),
