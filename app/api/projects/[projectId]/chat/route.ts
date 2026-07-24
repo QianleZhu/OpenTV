@@ -34,7 +34,6 @@ import { buildProjectSummary } from "@/lib/agent/project-summary"
 import { getSkill } from "@/lib/agent/skills"
 import { filmSkill } from "@/lib/agent/skills/film"
 import { listPromptSkills, getPromptSkill } from "@/lib/skills/store"
-import { triggerWorkflowRun } from "@/lib/workflow/trigger-run"
 
 /// UIMessage 的纯文本投影(落库的 content 字段,检索/降级展示用)
 function textOf(message: UIMessage): string {
@@ -165,8 +164,6 @@ export async function POST(
         projectId,
         userId: session.user.id,
         skill,
-        db: prisma,
-        triggerRun: triggerWorkflowRun,
         enabledTools: config.tools,
         promptSkills: promptSkillMeta,
         readSkillBody: (id) => getPromptSkill(projectId, id, prisma).then((s) => s?.body ?? null),
