@@ -12,7 +12,7 @@ import { ArrowRight, ArrowUp, Check, ChevronDown, FileText, Languages, List, Loa
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
 import type { ScriptAsset, ScriptData, Shot, StoryboardRecord } from "@/lib/script/types"
-import { useCanvas } from "../canvas-context"
+import { useCanvas, uploadMedia } from "../canvas-context"
 import { NodePorts } from "./node-ports"
 import { ScriptWorkbench } from "./script-workbench"
 
@@ -166,6 +166,46 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     } catch {
       /* 编辑落库失败静默(下次读会纠正) */
     }
+  }
+
+  // 阶段2 资产:改名/改提示词/上传图 → 精准 patchAsset;生图 → 调生图接口(服务端写回)。
+  const patchAssetLocal = async (assetId: string, patch: Partial<ScriptAsset>) => {
+    setSb((prev) =>
+      prev ? { ...prev, assets: prev.assets.map((a) => (a.id === assetId ? { ...a, ...patch } : a)) } : prev,
+    )
+    try {
+      await fetch(`/api/projects/${projectId}/storyboard`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nodeId: id, assetId, asset: patch }),
+      })
+    } catch {
+      /* 静默:下次读会纠正 */
+    }
+  }
+
+  const generateAsset = async (assetId: string) => {
+    const asset = sb?.assets.find((a) => a.id === assetId)
+    if (!asset) return
+    const prompt = (asset.imagePrompt || asset.description || asset.name || "").trim()
+    const res = await fetch(`/api/projects/${projectId}/storyboard/asset-image`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nodeId: id, assetId, prompt }),
+    })
+    if (!res.ok) {
+      const j = (await res.json().catch(() => null)) as { error?: string } | null
+      throw new Error(j?.error || "生成失败")
+    }
+    const { imageUrl } = (await res.json()) as { imageUrl: string }
+    setSb((prev) =>
+      prev ? { ...prev, assets: prev.assets.map((a) => (a.id === assetId ? { ...a, imageUrl } : a)) } : prev,
+    )
+  }
+
+  const uploadAsset = async (assetId: string, file: File) => {
+    const r = await uploadMedia(projectId, file)
+    await patchAssetLocal(assetId, { imageUrl: r.url })
   }
 
   // 「剧本生成分镜脚本」:在本节点前面(左侧)自动建一个文本节点并连到输入端口
@@ -377,6 +417,9 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
           onChange={(patch) =>
             void applyPatch({ stage: patch.stage, shots: patch.shots, assets: patch.assets })
           }
+          onPatchAsset={(assetId, patch) => void patchAssetLocal(assetId, patch)}
+          onGenerateAsset={generateAsset}
+          onUploadAsset={uploadAsset}
         />
       )}
     </div>

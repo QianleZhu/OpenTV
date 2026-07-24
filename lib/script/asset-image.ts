@@ -1,0 +1,42 @@
+// 阶段2:资产 AI 生图。用 asset.imagePrompt 调当前供应商生图 → 转存 OSS(public-read)。
+// 复用引擎那套(getConfiguredProvider().gateway() + resolveModelId + uploadBuffer)。服务端专用。
+
+import { getConfiguredProvider } from "@/lib/ai/providers/registry"
+import { resolveModelId } from "@/lib/ai/model-registry"
+import { storageKeys } from "@/lib/storage/keys"
+
+/// 生成一张资产图,返回可长期访问的 URL(配了 OSS 则转存 public-read,否则回落临时 URL)。
+export async function generateAssetImage(
+  projectId: string,
+  input: { prompt: string; model?: string },
+): Promise<string> {
+  const gateway = getConfiguredProvider()?.gateway()
+  if (!gateway) throw new Error("AI 服务未配置(缺少 EVOLINK_API_KEY)")
+
+  const model = resolveModelId("image", input.model)
+  const taskId = await gateway.createImageTask({ prompt: input.prompt, model, size: "16:9" })
+  const [url] = await gateway.pollTask(taskId, { timeoutMs: 180_000 })
+  if (!url) throw new Error("生图未返回结果")
+
+  return persistToOss(projectId, url)
+}
+
+async function persistToOss(projectId: string, url: string): Promise<string> {
+  if (!process.env.OSS_BUCKET) return url // 未配 OSS(如本地)直接用临时 URL 兜底
+  try {
+    const res = await fetch(url)
+    const contentType = res.headers.get("content-type") ?? "image/png"
+    const ext = contentType.includes("jpeg") || contentType.includes("jpg")
+      ? "jpg"
+      : contentType.includes("webp")
+        ? "webp"
+        : "png"
+    const body = new Uint8Array(await res.arrayBuffer())
+    const { uploadBuffer } = await import("@/lib/storage/upload")
+    const key = storageKeys.projectAsset(projectId, `asset-${crypto.randomUUID()}.${ext}`)
+    return uploadBuffer(key, body, { contentType, acl: "public-read" })
+  } catch (e) {
+    console.warn("[asset-image] 转存 OSS 失败,回落临时 URL", e)
+    return url
+  }
+}

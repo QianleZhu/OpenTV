@@ -7,7 +7,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { findAccessibleProject } from "@/lib/workflow/project-access"
-import { getStoryboard, patchStoryboard, startStoryboard } from "@/lib/script/store"
+import { getStoryboard, patchAsset, patchStoryboard, startStoryboard } from "@/lib/script/store"
 import type { ScriptAsset, Shot } from "@/lib/script/types"
 
 export const maxDuration = 300
@@ -55,10 +55,15 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   const g = await guard(request, projectId)
   if (g.error) return g.error
   const body = (await request.json().catch(() => null)) as
-    | { nodeId?: string; stage?: number; shots?: Shot[]; assets?: ScriptAsset[] }
+    | { nodeId?: string; stage?: number; shots?: Shot[]; assets?: ScriptAsset[]; assetId?: string; asset?: Partial<ScriptAsset> }
     | null
   const nodeId = body?.nodeId?.trim()
   if (!nodeId) return NextResponse.json({ error: "缺少 nodeId" }, { status: 400 })
+  // 单个资产精准更新(改名 / 改生图提示词 / 上传图)走 patchAsset,避免与整块写抢覆盖
+  if (body?.assetId && body.asset) {
+    await patchAsset(projectId, nodeId, body.assetId, body.asset)
+    return NextResponse.json({ ok: true })
+  }
   await patchStoryboard(projectId, nodeId, {
     stage: typeof body?.stage === "number" ? body.stage : undefined,
     shots: Array.isArray(body?.shots) ? body.shots : undefined,
