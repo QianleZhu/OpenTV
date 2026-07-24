@@ -6,7 +6,7 @@
 // data = { title, content(HTML) }。
 
 import { memo, useEffect, useReducer, type ReactNode } from "react"
-import { Handle, NodeResizer, NodeToolbar, Position, useReactFlow, type NodeProps } from "@xyflow/react"
+import { Handle, NodeResizeControl, NodeToolbar, Position, useReactFlow, type NodeProps } from "@xyflow/react"
 import { EditorContent, useEditor } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
 import {
@@ -84,14 +84,25 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
         selected ? "border-foreground shadow-md ring-1 ring-foreground/10" : "border-border",
       )}
     >
-      {/* 选中时可拽四边四角改尺寸 */}
-      <NodeResizer
-        isVisible={selected}
+      {/* 右下角单个缩放手柄(斜线),拽它改尺寸 */}
+      <NodeResizeControl
+        position="bottom-right"
         minWidth={260}
         minHeight={160}
-        lineClassName="!border-foreground/30"
-        handleClassName="!h-2 !w-2 !rounded-sm !border-card !bg-foreground"
-      />
+        className="!border-none !bg-transparent"
+        style={{ width: 20, height: 20 }}
+      >
+        <svg
+          viewBox="0 0 12 12"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          className="pointer-events-none absolute bottom-1 right-1 h-3 w-3 text-muted-foreground/50"
+        >
+          <path d="M11 5 5 11M11 9 9 11" />
+        </svg>
+      </NodeResizeControl>
 
       {editor && (
         <NodeToolbar isVisible={selected} position={Position.Top} offset={10}>
