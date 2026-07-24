@@ -107,6 +107,7 @@ describe("createProjectWithUniqueSlug", () => {
     topic: undefined as string | undefined,
     cover: PRESET_COVERS[0],
     createdById: "user123",
+    kind: "canvas" as const,
   }
 
   it("creates with the first free slug", async () => {

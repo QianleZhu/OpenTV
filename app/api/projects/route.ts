@@ -39,10 +39,21 @@ export async function POST(request: NextRequest) {
       topic: parsed.data.topic || undefined,
       cover: pickCover(),
       createdById: session.user.id,
+      kind: parsed.data.kind,
     },
     buildProjectSlugCandidates(parsed.data.name, session.user.id),
     prisma,
   )
+
+  // 画布形态:同时建一张空画布(1:1)。workflow 形态暂不预建任何东西
+  if (parsed.data.kind === "canvas") {
+    await prisma.canvas.create({
+      data: {
+        projectId: project.id,
+        graph: { nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } },
+      },
+    })
+  }
 
   await prisma.auditLog.create({
     data: {
@@ -56,7 +67,7 @@ export async function POST(request: NextRequest) {
   })
 
   return NextResponse.json(
-    { id: project.id, name: project.name },
+    { id: project.id, name: project.name, kind: parsed.data.kind },
     { status: 201 },
   )
 }

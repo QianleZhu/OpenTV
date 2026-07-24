@@ -3,7 +3,8 @@
 import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { AnimatePresence, motion } from "motion/react"
-import { X, Sparkles, ArrowRight, Loader2 } from "lucide-react"
+import { X, Sparkles, ArrowRight, Loader2, Frame, Workflow } from "lucide-react"
+import { cn } from "@/lib/utils"
 
 const SUGGESTIONS = [
   "一个美食博主的复仇",
@@ -11,6 +12,8 @@ const SUGGESTIONS = [
   "宇航员的失眠夜",
   "古画里的一天",
 ]
+
+type ProjectKind = "canvas" | "workflow"
 
 export function CreateProjectDialog({
   open,
@@ -20,6 +23,7 @@ export function CreateProjectDialog({
   onClose: () => void
 }) {
   const router = useRouter()
+  const [kind, setKind] = useState<ProjectKind>("canvas")
   const [name, setName] = useState("")
   const [topic, setTopic] = useState("")
   const [pending, setPending] = useState(false)
@@ -36,6 +40,7 @@ export function CreateProjectDialog({
         body: JSON.stringify({
           name: name.trim(),
           topic: topic.trim() || undefined,
+          kind,
         }),
       })
       const payload = (await response.json()) as { id?: string; error?: string }
@@ -46,7 +51,8 @@ export function CreateProjectDialog({
       setName("")
       setTopic("")
       onClose()
-      router.push(`/projects/${payload.id}`)
+      // 画布形态直接进全屏无限画布;workflow 形态(未开放)回旧项目页
+      router.push(kind === "canvas" ? `/canvas/${payload.id}` : `/projects/${payload.id}`)
     } catch {
       setError("网络异常,请稍后重试")
     } finally {
@@ -83,6 +89,52 @@ export function CreateProjectDialog({
             </div>
 
             <div className="px-6 py-5">
+              <div className="mb-6">
+                <span className="mb-2.5 block text-xs tracking-[0.15em] text-muted-foreground">选择形态</span>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setKind("canvas")}
+                    aria-pressed={kind === "canvas"}
+                    className={cn(
+                      "flex flex-col items-start gap-2.5 rounded-2xl border p-4 text-left transition-all",
+                      kind === "canvas"
+                        ? "border-vermilion bg-vermilion/[0.04] ring-1 ring-vermilion"
+                        : "border-border bg-background hover:border-foreground/20 hover:shadow-sm",
+                    )}
+                  >
+                    <Frame
+                      className={cn(
+                        "h-5 w-5 transition-colors",
+                        kind === "canvas" ? "text-vermilion" : "text-muted-foreground",
+                      )}
+                    />
+                    <div>
+                      <div className="text-sm font-medium text-ink">无限画布</div>
+                      <div className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                        在画布上自由编排节点创作
+                      </div>
+                    </div>
+                  </button>
+
+                  <div
+                    aria-disabled
+                    className="relative flex cursor-not-allowed flex-col items-start gap-2.5 rounded-2xl border border-dashed border-border bg-muted/30 p-4 text-left opacity-60"
+                  >
+                    <span className="absolute right-2.5 top-2.5 rounded-full bg-muted px-2 py-0.5 text-[10px] tracking-wide text-muted-foreground">
+                      即将开放
+                    </span>
+                    <Workflow className="h-5 w-5 text-muted-foreground" />
+                    <div>
+                      <div className="text-sm font-medium text-muted-foreground">生产工作流</div>
+                      <div className="mt-0.5 text-xs leading-relaxed text-muted-foreground/70">
+                        自动化管线批量产出
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <label className="block">
                 <span className="mb-2 block text-xs tracking-[0.15em] text-muted-foreground">起个名字</span>
                 <input
@@ -100,7 +152,7 @@ export function CreateProjectDialog({
                   value={topic}
                   onChange={(e) => setTopic(e.target.value)}
                   rows={2}
-                  placeholder="一句话描述题材方向,后面可以慢慢和 Agent 聊。"
+                  placeholder="一句话描述题材方向,后面可以慢慢在画布上展开。"
                   className="w-full resize-none border-b border-border bg-transparent pb-2 text-sm leading-relaxed text-ink outline-none transition-colors placeholder:text-muted-foreground/50 focus:border-vermilion"
                 />
               </label>

@@ -328,6 +328,10 @@ model Project {
   /// 项目状态：active（运行中）| draft（草稿）| paused（已暂停）
   status String @default("draft")
 
+  /// 产品形态：canvas（无限画布，新架构）| workflow（旧的多页面 / 工作流形态）。
+  /// 见 docs/specs/2026-07-24-canvas-dual-form-architecture.md。现有项目 backfill 为 workflow。
+  kind String @default("workflow")
+
   /// 内容风格标签数组（如 ["科技", "简洁", "竖屏"]），用于引导 AI 生产风格
   styleTags String[]
 
@@ -353,11 +357,36 @@ model Project {
   chatSessions        ChatSession[]
   agentConfigs        AgentConfig[]
   promptSkills        PromptSkill[]
+  canvas              Canvas?
 
   @@unique([organizationId, slug])
   @@index([organizationId, deletedAt])
   @@index([createdById])
   @@map("project")
+}
+
+/// 无限画布（新架构:一个项目一张画布，1:1）。
+/// 存节点 + 连线 + 视口，序列化为 graph JSON（与 workflow 的 graph 各自独立演进）。
+/// 见 docs/specs/2026-07-24-canvas-dual-form-architecture.md。
+model Canvas {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属项目 ID（1:1）
+  projectId String @unique
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  /// 画布图：{ nodes, edges, viewport }。节点内部数据也挂在各 node 上
+  graph Json
+
+  /// 创建时间
+  createdAt DateTime @default(now())
+
+  /// 最后更新时间
+  updatedAt DateTime @updatedAt
+
+  @@map("canvas")
 }
 
 /// 规划 Agent 的聊天会话。v1 每项目一个默认会话(取最新,没有则建);多会话管理留后续。

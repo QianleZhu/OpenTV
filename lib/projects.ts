@@ -14,6 +14,8 @@ export const createProjectSchema = z.object({
     .trim()
     .max(200, "简介不能超过 200 个字符")
     .optional(),
+  /// 产品形态;缺省 canvas（新架构默认无限画布）。见 docs/specs/2026-07-24-canvas-dual-form-architecture.md
+  kind: z.enum(["canvas", "workflow"]).default("canvas"),
 })
 
 export type CreateProjectInput = z.infer<typeof createProjectSchema>
@@ -105,6 +107,7 @@ export type ProjectCreationData = {
   topic: string | undefined
   cover: string
   createdById: string
+  kind: "canvas" | "workflow"
 }
 
 function isSlugConflict(error: unknown) {
@@ -136,6 +139,7 @@ export async function createProjectWithUniqueSlug(
           topic: data.topic,
           cover: data.cover,
           createdById: data.createdById,
+          kind: data.kind,
         },
         select: { id: true, name: true, slug: true },
       })
