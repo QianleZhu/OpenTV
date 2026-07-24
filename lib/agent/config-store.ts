@@ -28,7 +28,6 @@ export async function upsertAgentConfig(
     maxTurns: next.maxTurns,
     instructions: next.instructions,
     tools: next.tools, // Json 存字符串数组
-    enabledSkillIds: next.enabledSkillIds, // 原生 String[] 列
   }
   await prisma.agentConfig.upsert({
     where: { projectId_userId: { projectId, userId } },

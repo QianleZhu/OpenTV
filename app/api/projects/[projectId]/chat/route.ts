@@ -31,10 +31,9 @@ import {
 import { buildAgentTools } from "@/lib/agent/tools"
 import { getAgentConfig } from "@/lib/agent/config-store"
 import { assembleSystemPrompt } from "@/lib/agent/system-prompt"
-import { buildProjectSummary } from "@/lib/agent/project-summary"
 import { getSkill } from "@/lib/agent/skills"
 import { filmSkill } from "@/lib/agent/skills/film"
-import { listPromptSkills, getPromptSkill } from "@/lib/skills/store"
+import { getPromptSkill } from "@/lib/skills/store"
 
 /// UIMessage 的纯文本投影(落库的 content 字段,检索/降级展示用)
 function textOf(message: UIMessage): string {
@@ -127,25 +126,11 @@ export async function POST(
     )
   }
 
-  // 技巧库现为工作区(组织)级:按活跃工作区取本 Agent 勾选启用的技巧(元数据进 system,全文经 read_skill 按需取)
+  // 本轮「/」引用的技巧:按活跃工作区取全文,直接进 system(创作顾问的手艺来源)
   const organizationId = await resolveActiveOrganization(
     { userId: session.user.id, activeOrganizationId: session.session.activeOrganizationId },
     prisma,
   )
-  const enabledSkills =
-    organizationId && config.enabledSkillIds.length > 0
-      ? (await listPromptSkills(organizationId, prisma)).filter((s) =>
-          config.enabledSkillIds.includes(s.id),
-        )
-      : []
-  const promptSkillMeta = enabledSkills.map((s) => ({
-    id: s.id,
-    name: s.name,
-    whenToUse: s.whenToUse,
-    description: s.description,
-  }))
-
-  // 本轮「/」引用的技巧:按 id 取全文(工作区级),直接进 system(区别于渐进披露)
   const referencedIds = Array.isArray(body?.referencedSkillIds)
     ? body.referencedSkillIds.filter((x): x is string => typeof x === "string")
     : []
@@ -156,13 +141,10 @@ export async function POST(
           .map((s) => ({ name: s.name, body: s.body }))
       : []
 
-  // system 装配:领域包(概览 + 规范清单)+ 技巧库清单 + 本轮引用技巧全文 + 创作者自定指令 + 项目现状
-  const projectSummary = await buildProjectSummary(projectId, prisma)
+  // system 装配:平台契约 + 领域包背景 + 本轮引用技巧全文 + 自定指令(不再放渐进披露清单 / 项目现状)
   const system = assembleSystemPrompt({
     skill,
-    projectSummary,
     instructions: config.instructions,
-    promptSkills: promptSkillMeta,
     referencedSkills,
   })
 
@@ -185,17 +167,7 @@ export async function POST(
       model: getAgentModel(body?.model, { thinking }),
       system,
       messages: modelMessages,
-      tools: buildAgentTools({
-        projectId,
-        userId: session.user.id,
-        skill,
-        enabledTools: config.tools,
-        promptSkills: promptSkillMeta,
-        readSkillBody: (id) =>
-          organizationId
-            ? getPromptSkill(organizationId, id, prisma).then((s) => s?.body ?? null)
-            : Promise.resolve(null),
-      }),
+      tools: buildAgentTools({ enabledTools: config.tools }),
       // 一轮内最多调几次工具(可在 Agent 配置里改);防失控
       stopWhen: stepCountIs(config.maxTurns),
       // 关掉 SDK 静默重试,自己控制以便把「正在重试」反馈给前端

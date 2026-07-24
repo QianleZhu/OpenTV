@@ -7,7 +7,7 @@ import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { generateText, stepCountIs } from "ai"
 import { createOpenAI } from "@ai-sdk/openai"
-import { buildAgentTools, type AgentToolDeps } from "./tools"
+import { buildAgentTools } from "./tools"
 import { assembleSystemPrompt } from "./system-prompt"
 import { comicDramaSkill } from "./skills/comic-drama"
 
@@ -37,23 +37,13 @@ describe.skipIf(!enabled || !apiKey)("Agent 循环真实模型(计费,需 RUN_AG
     "真模型能按 system 契约列计划(plan_todos)并给出文本",
     { timeout: 180_000 },
     async () => {
-      const deps: AgentToolDeps = {
-        projectId: "p-it",
-        userId: "u-it",
-        skill: comicDramaSkill,
-        promptSkills: [],
-      }
-
       const provider = createOpenAI({ baseURL: `${baseUrl}/v1`, apiKey })
       const result = await generateText({
         model: provider.chat(envFile.EVOLINK_CHAT_MODEL || "gpt-5.1-chat"),
-        system: assembleSystemPrompt({
-          skill: comicDramaSkill,
-          projectSummary: "素材库:0 件",
-        }),
+        system: assembleSystemPrompt({ skill: comicDramaSkill }),
         prompt:
           "帮我做一集斗破苍穹 30 秒快斗的短片。本轮先用 plan_todos 列一个简短的推进计划,再给我一版剧本文本。",
-        tools: buildAgentTools(deps),
+        tools: buildAgentTools({}),
         stopWhen: stepCountIs(8),
       })
 

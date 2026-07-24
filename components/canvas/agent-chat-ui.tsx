@@ -26,7 +26,6 @@ import {
   RotateCcw,
   Workflow,
   Wrench,
-  Wand2,
   X,
 } from "lucide-react"
 import { chatModelReasoning, modelOptions } from "@/lib/ai/model-registry"
@@ -587,7 +586,7 @@ function ResultCard({ icon, title }: { icon: React.ReactNode; title: string }) {
 
 /* ---------------- 配置弹窗:常规 / 工具 / 知识库 / 技巧库 ---------------- */
 
-type ConfigTab = "general" | "tools" | "knowledge" | "skills"
+type ConfigTab = "general" | "tools" | "knowledge"
 
 export function AgentConfigModal({
   config,
@@ -603,21 +602,6 @@ export function AgentConfigModal({
   const [temperature, setTemperature] = useState(config.temperature)
   const [maxTurns, setMaxTurns] = useState(config.maxTurns)
   const [tools, setTools] = useState<AgentToolName[]>(config.tools)
-  const [enabledSkillIds, setEnabledSkillIds] = useState<string[]>(config.enabledSkillIds || [])
-  const [skillsList, setSkillsList] = useState<{ id: string; name: string; description?: string; whenToUse?: string }[]>([])
-  const [loadingSkills, setLoadingSkills] = useState(false)
-
-  useEffect(() => {
-    if (tab === "skills" && skillsList.length === 0) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetching data safely
-      setLoadingSkills(true)
-      fetch(`/api/skills`)
-        .then((r) => r.json())
-        .then((data) => setSkillsList(data.skills || []))
-        .catch(console.error)
-        .finally(() => setLoadingSkills(false))
-    }
-  }, [tab, skillsList.length])
 
   const toggleTool = (name: AgentToolName) =>
     setTools((prev) => (prev.includes(name) ? prev.filter((t) => t !== name) : [...prev, name]))
@@ -626,7 +610,6 @@ export function AgentConfigModal({
     { id: "general", label: "常规", icon: SlidersHorizontal },
     { id: "tools", label: "工具", icon: Wrench },
     { id: "knowledge", label: "知识库", icon: BookText },
-    { id: "skills", label: "技巧库", icon: Wand2 },
   ]
 
   return (
@@ -762,49 +745,6 @@ export function AgentConfigModal({
                 </div>
               </div>
             )}
-
-            {tab === "skills" && (
-              <div>
-                <p className="mb-3 text-xs text-muted-foreground">勾选启用的技巧,Agent 会看到其描述、需要时读取全文。</p>
-                {loadingSkills ? (
-                  <div className="flex h-32 items-center justify-center">
-                    <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-                  </div>
-                ) : skillsList.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-border py-8 text-center">
-                    <p className="text-sm text-muted-foreground">暂无技巧,可在技巧库中添加。</p>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {skillsList.map((skill) => {
-                      const on = enabledSkillIds.includes(skill.id)
-                      return (
-                        <button
-                          key={skill.id}
-                          onClick={() => setEnabledSkillIds((prev) => (on ? prev.filter((id) => id !== skill.id) : [...prev, skill.id]))}
-                          className={cn(
-                            "flex w-full items-center justify-between rounded-xl border p-3 text-left transition-colors",
-                            on ? "border-foreground/30 bg-card shadow-sm" : "border-border bg-background hover:border-foreground/20",
-                          )}
-                        >
-                          <div className="min-w-0 pr-4">
-                            <span className="block truncate text-sm font-medium text-ink">{skill.name}</span>
-                            {(skill.whenToUse || skill.description) && (
-                              <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                                {skill.whenToUse ? `何时用: ${skill.whenToUse}` : skill.description}
-                              </span>
-                            )}
-                          </div>
-                          <span className={cn("flex h-5 w-9 shrink-0 items-center rounded-full px-0.5 transition-colors", on ? "justify-end bg-ink" : "justify-start bg-border")}>
-                            <span className="h-4 w-4 rounded-full bg-paper shadow-sm" />
-                          </span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
           </div>
         </div>
 
@@ -813,7 +753,7 @@ export function AgentConfigModal({
             取消
           </button>
           <button
-            onClick={() => onSave({ instructions, temperature, maxTurns, tools, enabledSkillIds })}
+            onClick={() => onSave({ instructions, temperature, maxTurns, tools })}
             className="rounded-full bg-ink px-3.5 py-1.5 text-sm text-paper transition-opacity hover:opacity-90"
           >
             保存
