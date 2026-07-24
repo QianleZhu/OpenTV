@@ -26,6 +26,6 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
     label: "文本",
     icon: FileText,
     description: "剧本 / 文案 / 灵感",
-    defaultData: { title: "", text: "" },
+    defaultData: { title: "", content: "" },
   },
 ]

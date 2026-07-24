@@ -55,6 +55,7 @@ function CanvasInner({
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>((initialGraph.edges as Edge[]) ?? [])
   const [agentOpen, setAgentOpen] = useState(true)
   const [addOpen, setAddOpen] = useState(false)
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null)
   const introRef = useRef<HTMLDivElement>(null)
   const addRef = useRef<HTMLDivElement>(null)
   const rf = useReactFlow()
@@ -108,18 +109,18 @@ function CanvasInner({
   )
 
   const addNode = useCallback(
-    (type: string) => {
+    (type: string, screen?: { x: number; y: number }) => {
       const cat = NODE_CATALOG.find((c) => c.type === type)
       if (!cat) return
-      const position = rf.screenToFlowPosition({
-        x: window.innerWidth / 2 - 200,
-        y: window.innerHeight / 2 - 120,
-      })
+      const position = rf.screenToFlowPosition(
+        screen ?? { x: window.innerWidth / 2 - 200, y: window.innerHeight / 2 - 120 },
+      )
       setNodes((nds) => [
         ...nds,
         { id: crypto.randomUUID(), type, position, data: { ...cat.defaultData } },
       ])
       setAddOpen(false)
+      setCtxMenu(null)
     },
     [rf, setNodes],
   )
@@ -135,6 +136,14 @@ function CanvasInner({
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
+          onPaneContextMenu={(e) => {
+            e.preventDefault()
+            setCtxMenu({ x: e.clientX, y: e.clientY })
+          }}
+          onPaneClick={() => {
+            setCtxMenu(null)
+            setAddOpen(false)
+          }}
           defaultViewport={initialGraph.viewport ?? { x: 0, y: 0, zoom: 1 }}
           minZoom={0.2}
           maxZoom={2.5}
@@ -254,6 +263,31 @@ function CanvasInner({
           </div>
         )}
       </div>
+
+      {/* 右键画布:添加节点上下文菜单 */}
+      {ctxMenu && (
+        <div
+          className="fixed z-40 w-52 overflow-hidden rounded-xl border border-border bg-card p-1 shadow-lg"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+        >
+          <p className="px-2.5 py-1.5 text-[11px] tracking-wide text-muted-foreground">添加节点</p>
+          {NODE_CATALOG.map((c) => (
+            <button
+              key={c.type}
+              onClick={() => addNode(c.type, { x: ctxMenu.x, y: ctxMenu.y })}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent"
+            >
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground">
+                <c.icon className="h-4 w-4" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-ink">{c.label}</span>
+                <span className="block truncate text-xs text-muted-foreground">{c.description}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* 右侧可收起 Agent 侧栏 */}
       <AnimatePresence initial={false}>
