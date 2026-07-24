@@ -53,7 +53,6 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const [modelOpen, setModelOpen] = useState(false)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [step, setStep] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
 
@@ -78,40 +77,17 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     const instruction = hasInput ? text.trim() : ""
     setBusy(true)
     setErr(null)
-    setStep("准备中")
     try {
       const res = await fetch(`/api/projects/${projectId}/storyboard`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ script, instruction, model }),
       })
-      if (!res.ok || !res.body) {
+      if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null
         throw new Error(j?.error || "生成失败")
       }
-      // 逐行读取 NDJSON:step 更新进度,result 落数据,error 抛出
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      let buf = ""
-      let result: { shots: Shot[]; assets: ScriptAsset[] } | null = null
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buf += decoder.decode(value, { stream: true })
-        const lines = buf.split("\n")
-        buf = lines.pop() ?? ""
-        for (const line of lines) {
-          if (!line.trim()) continue
-          const ev = JSON.parse(line) as
-            | { type: "step"; label: string }
-            | { type: "result"; shots: Shot[]; assets: ScriptAsset[] }
-            | { type: "error"; error: string }
-          if (ev.type === "step") setStep(ev.label)
-          else if (ev.type === "error") throw new Error(ev.error)
-          else if (ev.type === "result") result = { shots: ev.shots, assets: ev.assets }
-        }
-      }
-      if (!result) throw new Error("生成失败")
+      const result = (await res.json()) as { shots: Shot[]; assets: ScriptAsset[] }
       updateNodeData(id, { story: script, model, shots: result.shots, assets: result.assets, stage: 1 })
       setText("")
       setOpen(true)
@@ -119,7 +95,6 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       setErr(e instanceof Error ? e.message : "生成失败")
     } finally {
       setBusy(false)
-      setStep(null)
     }
   }
 
@@ -167,8 +142,8 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
           {busy ? (
             <div className="flex flex-col items-center gap-3 py-8 text-muted-foreground">
               <Loader2 className="h-6 w-6 animate-spin text-vermilion" />
-              <span className="text-sm text-ink">{step ?? "正在生成分镜脚本…"}</span>
-              <span className="text-xs text-muted-foreground/60">多步生成中,请稍候</span>
+              <span className="text-sm text-ink">正在生成分镜脚本…</span>
+              <span className="text-xs text-muted-foreground/60">提炼资产 · 拆分镜 · 校对,多步生成中</span>
             </div>
           ) : d.shots?.length ? (
             <div className="flex flex-col items-center gap-6 pb-2">
