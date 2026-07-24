@@ -3,49 +3,22 @@
 // 脚本生成器节点:接文本(剧本/故事)→ 三段式生成分镜脚本
 //   ① 确认镜头  ② 准备资产(人物/场景/道具)  ③ 合成提示词
 // 生成的人物/场景/资产会在镜头描述里高亮,可继续生成图片,批量生视频时被引用。
-// 本步先做「节点外壳」:空态(三个建议)+ 组合框(描述剧情 → 生成)+ 端口类型(入 text)。
-// 下一步:提交 → AI 生成分镜 → 打开三段式工作台面板(见 spec 阶段1)。
+// 空态给三种输入形式(目前仅「剧本生成分镜脚本」);提交 → 调 /storyboard 生成分镜+资产
+// → 写入 data 并打开三段式工作台;生成后节点收起为状态线。
 
 import { memo, useRef, useState } from "react"
 import { useNodeConnections, useNodesData, useReactFlow, type NodeProps } from "@xyflow/react"
-import { ArrowRight, ArrowUp, Check, ChevronDown, FileText, Languages, List, ScrollText, Sparkles, User, Zap } from "lucide-react"
+import { ArrowRight, ArrowUp, Check, ChevronDown, FileText, Languages, List, Loader2, ScrollText, Sparkles, User, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
+import type { ScriptAsset, ScriptData, Shot } from "@/lib/script/types"
+import { useCanvas } from "../canvas-context"
 import { NodePorts } from "./node-ports"
 import { ScriptWorkbench } from "./script-workbench"
-import { MOCK_ASSETS, MOCK_SHOTS } from "./script-mock"
+
+export type { AssetKind, ScriptAsset, ScriptData, Shot } from "@/lib/script/types"
 
 const CHAT_MODELS = modelOptions("chat")
-
-/// 分镜:一条镜头(与工作台表格列对应)。asset 高亮靠 refs(命中的资产 id)。
-export type Shot = {
-  id: string
-  duration?: number
-  scene?: string // 画面描述
-  shotSize?: string // 景别
-  mood?: string // 光影氛围
-  dialogue?: string // 对白·旁白
-  sfx?: string // 音效
-  camera?: string // 运镜
-  prompt?: string // 最终提示词
-}
-
-export type AssetKind = "character" | "scene" | "prop"
-export type ScriptAsset = {
-  id: string
-  kind: AssetKind
-  name: string
-  description?: string
-  imageUrl?: string
-}
-
-export type ScriptData = {
-  story?: string // 用户描述 / 接入的剧本
-  model?: string // 规范模型 ID
-  stage?: 1 | 2 | 3 // 三段式进度
-  shots?: Shot[]
-  assets?: ScriptAsset[]
-}
 
 // 三种输入形式(目前仅「剧本生成分镜脚本」可用):
 //   script    — 在前面自动接一个「文本」节点作剧本输入 + 组合框补提示词
@@ -74,10 +47,13 @@ function stripHtml(html: string) {
 
 function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const { updateNodeData, addNodes, addEdges, getNode } = useReactFlow()
+  const { projectId } = useCanvas()
   const d = (data ?? {}) as ScriptData
   const [text, setText] = useState("")
   const [modelOpen, setModelOpen] = useState(false)
   const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
 
   const model = d.model ?? CHAT_MODELS[0]?.value
@@ -92,18 +68,34 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     .join("\n\n")
   const hasInput = inputText.length > 0
 
-  const submit = () => {
-    const story = text.trim() || inputText
-    if (!story) return
-    // 骨架期:用示例分镜/资产种入 data 并打开工作台;接 AI 后此处改为调用生成接口。
-    const seeded = (d.shots?.length ?? 0) > 0
-    updateNodeData(id, {
-      story,
-      model,
-      ...(seeded ? {} : { shots: MOCK_SHOTS, assets: MOCK_ASSETS, stage: 1 }),
-    })
-    setText("")
-    setOpen(true)
+  // 提交:剧本(接入文本优先,否则组合框文字)→ AI 生成分镜+资产 → 写入 data 并打开工作台。
+  // 若既有接入文本又有组合框文字,则组合框文字作为「额外要求」。
+  const submit = async () => {
+    if (busy) return
+    const script = (inputText || text).trim()
+    if (!script) return
+    const instruction = hasInput ? text.trim() : ""
+    setBusy(true)
+    setErr(null)
+    try {
+      const res = await fetch(`/api/projects/${projectId}/storyboard`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ script, instruction, model }),
+      })
+      if (!res.ok) {
+        const j = (await res.json().catch(() => null)) as { error?: string } | null
+        throw new Error(j?.error || "生成失败")
+      }
+      const result = (await res.json()) as { shots: Shot[]; assets: ScriptAsset[] }
+      updateNodeData(id, { story: script, model, shots: result.shots, assets: result.assets, stage: 1 })
+      setText("")
+      setOpen(true)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "生成失败")
+    } finally {
+      setBusy(false)
+    }
   }
 
   // 「剧本生成分镜脚本」:在本节点前面(左侧)自动建一个文本节点并连到输入端口
@@ -145,9 +137,15 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
           )}
         </div>
 
-        {/* 主体:空态(建议) or 已接收剧本 */}
+        {/* 主体:生成中 / 已生成状态线 / 空态建议 */}
         <div className="min-h-0 px-4 pb-2 pt-5">
-          {d.shots?.length ? (
+          {busy ? (
+            <div className="flex flex-col items-center gap-3 py-8 text-muted-foreground">
+              <Loader2 className="h-6 w-6 animate-spin text-vermilion" />
+              <span className="text-sm">正在生成分镜脚本…</span>
+              <span className="text-xs text-muted-foreground/60">拆解镜头、提炼人物 / 场景 / 道具</span>
+            </div>
+          ) : d.shots?.length ? (
             <div className="flex flex-col items-center gap-6 pb-2">
               {/* 插画 */}
               <div className="flex w-24 flex-col items-center gap-1.5 pt-1 opacity-40">
@@ -222,9 +220,10 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
           )}
         </div>
 
-        {/* 组合框:仅未生成时显示(生成后收起为状态线) */}
-        {!d.shots?.length && (
+        {/* 组合框:未生成 且 非生成中时显示(生成后收起为状态线) */}
+        {!d.shots?.length && !busy && (
           <div className="nodrag nowheel border-t border-border p-2.5">
+          {err && <p className="mb-1.5 px-1.5 text-xs text-destructive">{err}</p>}
           <textarea
             ref={taRef}
             value={text}
@@ -232,7 +231,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
-                submit()
+                void submit()
               }
             }}
             rows={2}
@@ -276,12 +275,12 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
                 <Zap className="h-3 w-3" />6
               </span>
               <button
-                onClick={submit}
-                disabled={!text.trim() && !hasInput}
+                onClick={() => void submit()}
+                disabled={busy || (!text.trim() && !hasInput)}
                 className="nodrag flex h-8 w-8 items-center justify-center rounded-full bg-ink text-paper transition-opacity hover:opacity-90 disabled:opacity-30"
                 title="生成分镜脚本"
               >
-                <ArrowUp className="h-4 w-4" />
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
               </button>
             </div>
           </div>

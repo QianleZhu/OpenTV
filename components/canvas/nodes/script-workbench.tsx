@@ -3,8 +3,8 @@
 // 脚本三段式工作台(全屏面板,对齐参考图3的布局):
 //   ① 确认镜头(分镜表)  ② 准备资产(人物/场景/道具)  ③ 合成提示词
 // 逐段确认推进(← 上一步 / → 下一步)。人物·场景·道具在画面描述里高亮。
-// 本步是「骨架」:表格/步骤条/资产卡都在,数据来自 data(接 AI 前是 script-mock 的示例)。
-// 待接:资产逐个生成图、最终提示词合成、批量生视频——现均为占位。
+// 数据来自 data(脚本节点提交后由 AI 生成:阶段1 的 shots + assets)。
+// 待接:资产逐个生成图(阶段2)、最终提示词合成(阶段3)、批量生视频——现均为占位。
 
 import { createPortal } from "react-dom"
 import { ArrowRight, ChevronLeft, Check, MoreHorizontal, Plus, Sparkles, X } from "lucide-react"
