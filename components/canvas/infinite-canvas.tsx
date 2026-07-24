@@ -21,6 +21,7 @@ import "@xyflow/react/dist/style.css"
 import { ArrowLeft, ChevronLeft, ChevronRight, Plus, Sparkles } from "lucide-react"
 import { animate, stagger } from "animejs"
 import { CanvasAgentPanel } from "./canvas-agent-panel"
+import { CanvasContext, uploadMedia } from "./canvas-context"
 import { nodeTypes, NODE_CATALOG } from "./nodes/registry"
 
 /// 画布图:节点 / 连线 / 视口。节点 = { id, type, position, data },data 形状由节点 type 决定。
@@ -59,6 +60,8 @@ function CanvasInner({
   const [ctxView, setCtxView] = useState<"main" | "nodes">("main")
   const introRef = useRef<HTMLDivElement>(null)
   const addRef = useRef<HTMLDivElement>(null)
+  const uploadInputRef = useRef<HTMLInputElement>(null)
+  const pendingPosRef = useRef<{ x: number; y: number } | null>(null)
   const rf = useReactFlow()
   const isEmpty = nodes.length === 0
 
@@ -126,8 +129,42 @@ function CanvasInner({
     [rf, setNodes],
   )
 
+  // 右键「上传」:选文件 → 上传 OSS → 按 kind 在该位置建对应媒体节点
+  const startUpload = useCallback((screen: { x: number; y: number }) => {
+    pendingPosRef.current = screen
+    setCtxMenu(null)
+    uploadInputRef.current?.click()
+  }, [])
+
+  const onUploadFile = useCallback(
+    async (file?: File | null) => {
+      if (!file) return
+      try {
+        const r = await uploadMedia(projectId, file)
+        const screen = pendingPosRef.current ?? {
+          x: window.innerWidth / 2 - 200,
+          y: window.innerHeight / 2 - 120,
+        }
+        const position = rf.screenToFlowPosition(screen)
+        setNodes((nds) => [
+          ...nds,
+          {
+            id: crypto.randomUUID(),
+            type: r.kind,
+            position,
+            data: { title: "", url: r.url, mediaType: r.mediaType, filename: r.filename },
+          },
+        ])
+      } catch {
+        /* 上传失败:节点不创建(节点内上传有错误提示;这里静默) */
+      }
+    },
+    [projectId, rf, setNodes],
+  )
+
   return (
-    <div className="fixed inset-0 flex bg-background">
+    <CanvasContext.Provider value={{ projectId }}>
+      <div className="fixed inset-0 flex bg-background">
       {/* 画布主区 */}
       <div className="relative min-w-0 flex-1">
         <ReactFlow
@@ -274,8 +311,11 @@ function CanvasInner({
         >
           {ctxView === "main" ? (
             <>
-              <button disabled className="flex w-full cursor-not-allowed items-center rounded-lg px-3 py-2 text-left text-sm text-muted-foreground/50">
-                上传
+              <button
+                onClick={() => startUpload({ x: ctxMenu.x, y: ctxMenu.y })}
+                className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-ink transition-colors hover:bg-accent"
+              >
+                上传(图片 / 视频 / 音频)
               </button>
               <button disabled className="flex w-full cursor-not-allowed items-center rounded-lg px-3 py-2 text-left text-sm text-muted-foreground/50">
                 保存到我的资产
@@ -345,6 +385,19 @@ function CanvasInner({
           </motion.aside>
         )}
       </AnimatePresence>
-    </div>
+
+      {/* 隐藏的媒体上传入口(右键「上传」触发) */}
+      <input
+        ref={uploadInputRef}
+        type="file"
+        accept="image/*,video/*,audio/*"
+        className="hidden"
+        onChange={(e) => {
+          void onUploadFile(e.target.files?.[0])
+          e.target.value = ""
+        }}
+      />
+      </div>
+    </CanvasContext.Provider>
   )
 }
