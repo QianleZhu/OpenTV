@@ -8,10 +8,12 @@
 
 import { memo, useRef, useState } from "react"
 import { useNodeConnections, useNodesData, useReactFlow, type NodeProps } from "@xyflow/react"
-import { ArrowUp, ChevronDown, FileText, Languages, List, ScrollText, Sparkles, User, Zap } from "lucide-react"
+import { ArrowUp, ChevronDown, FileText, Languages, List, ScrollText, Sparkles, Table2, User, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
 import { NodePorts } from "./node-ports"
+import { ScriptWorkbench } from "./script-workbench"
+import { MOCK_ASSETS, MOCK_SHOTS } from "./script-mock"
 
 const CHAT_MODELS = modelOptions("chat")
 
@@ -64,6 +66,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const d = (data ?? {}) as ScriptData
   const [text, setText] = useState("")
   const [modelOpen, setModelOpen] = useState(false)
+  const [open, setOpen] = useState(false)
   const taRef = useRef<HTMLTextAreaElement>(null)
 
   const model = d.model ?? CHAT_MODELS[0]?.value
@@ -81,9 +84,15 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const submit = () => {
     const story = text.trim() || inputText
     if (!story) return
-    updateNodeData(id, { story, model })
+    // 骨架期:用示例分镜/资产种入 data 并打开工作台;接 AI 后此处改为调用生成接口。
+    const seeded = (d.shots?.length ?? 0) > 0
+    updateNodeData(id, {
+      story,
+      model,
+      ...(seeded ? {} : { shots: MOCK_SHOTS, assets: MOCK_ASSETS, stage: 1 }),
+    })
     setText("")
-    // 下一步:此处调用 AI 生成分镜 → 打开三段式工作台
+    setOpen(true)
   }
 
   return (
@@ -107,12 +116,20 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
 
         {/* 主体:空态(建议) or 已接收剧本 */}
         <div className="min-h-0 px-4 pb-2 pt-5">
-          {d.story ? (
+          {d.shots?.length ? (
             <div className="flex flex-col gap-3">
-              <p className="line-clamp-4 whitespace-pre-wrap text-sm leading-relaxed text-ink">{d.story}</p>
-              <div className="flex items-center gap-2 rounded-xl border border-dashed border-border bg-background px-3 py-2.5 text-xs text-muted-foreground">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-vermilion" />
-                分镜生成(三段式工作台)即将接入
+              <p className="line-clamp-3 whitespace-pre-wrap text-sm leading-relaxed text-ink">{d.story}</p>
+              <div className="flex items-center justify-between rounded-xl border border-border bg-background px-3 py-2">
+                <span className="text-xs text-muted-foreground">
+                  {d.shots.length} 镜头 · {d.assets?.length ?? 0} 资产
+                </span>
+                <button
+                  onClick={() => setOpen(true)}
+                  className="nodrag flex items-center gap-1.5 rounded-lg bg-ink px-3 py-1.5 text-xs font-medium text-paper transition-opacity hover:opacity-90"
+                >
+                  <Table2 className="h-3.5 w-3.5" />
+                  打开脚本工作台
+                </button>
               </div>
             </div>
           ) : (
@@ -208,6 +225,10 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       </div>
 
       <NodePorts />
+
+      {open && (
+        <ScriptWorkbench data={d} onClose={() => setOpen(false)} onChange={(patch) => updateNodeData(id, patch)} />
+      )}
     </div>
   )
 }
