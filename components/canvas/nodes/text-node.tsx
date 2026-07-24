@@ -6,9 +6,10 @@
 // data = { title, content(HTML) }。
 
 import { memo, useEffect, useReducer, type ReactNode } from "react"
-import { Handle, NodeResizeControl, NodeToolbar, Position, useReactFlow, type NodeProps } from "@xyflow/react"
+import { NodeResizeControl, NodeToolbar, Position, useReactFlow, type NodeProps } from "@xyflow/react"
 import { EditorContent, useEditor } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
+import { NodePorts } from "./node-ports"
 import {
   Bold,
   GripHorizontal,
@@ -78,12 +79,8 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
   }, [editor])
 
   return (
-    <div
-      className={cn(
-        "flex h-full w-full flex-col overflow-hidden rounded-2xl border bg-card shadow-sm transition-shadow",
-        selected ? "border-foreground shadow-md ring-1 ring-foreground/10" : "border-border",
-      )}
-    >
+    // 外层容器不裁剪:让连接端点圆球能露在节点外;缩放手柄/工具栏也定位在这一层
+    <div className="relative h-full w-full">
       {/* 右下角单个缩放手柄(斜线),拽它改尺寸 */}
       <NodeResizeControl
         position="bottom-right"
@@ -140,6 +137,13 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
         </NodeToolbar>
       )}
 
+      {/* 内层卡片:裁圆角、承载内容(端点/缩放手柄在外层,不被裁) */}
+      <div
+        className={cn(
+          "flex h-full w-full cursor-grab flex-col overflow-hidden rounded-2xl border bg-card shadow-sm transition-shadow active:cursor-grabbing",
+          selected ? "border-foreground shadow-md ring-1 ring-foreground/10" : "border-border",
+        )}
+      >
       {/* 顶部拖动把手(整条可拖) + 标题 */}
       <div className="flex shrink-0 cursor-grab items-center gap-1.5 border-b border-border px-2.5 py-2 active:cursor-grabbing">
         <GripHorizontal className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
@@ -156,8 +160,9 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
         <EditorContent editor={editor} className="h-full" />
       </div>
 
-      <Handle type="target" position={Position.Left} className="!h-2.5 !w-2.5 !border-2 !border-card !bg-muted-foreground" />
-      <Handle type="source" position={Position.Right} className="!h-2.5 !w-2.5 !border-2 !border-card !bg-vermilion" />
+      </div>
+
+      <NodePorts />
     </div>
   )
 })

@@ -5,7 +5,7 @@
 // data = { title, url, mediaType, filename }。
 
 import { memo, useRef, useState, type ComponentType } from "react"
-import { Handle, NodeToolbar, Position, useReactFlow, type NodeProps } from "@xyflow/react"
+import { NodeToolbar, Position, useReactFlow, type NodeProps } from "@xyflow/react"
 import {
   AudioLines,
   Crop,
@@ -31,6 +31,7 @@ import {
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useCanvas, uploadMedia } from "../canvas-context"
+import { NodePorts } from "./node-ports"
 
 type MediaKind = "image" | "video" | "audio"
 type MediaData = { title?: string; url?: string; mediaType?: string; filename?: string }
@@ -106,12 +107,8 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   }
 
   return (
-    <div
-      className={cn(
-        "w-80 cursor-grab overflow-hidden rounded-2xl border bg-card shadow-sm transition-shadow active:cursor-grabbing",
-        selected ? "border-foreground shadow-md ring-1 ring-foreground/10" : "border-border",
-      )}
-    >
+    // 外层容器不裁剪:端点圆球露在节点外;工具栏定位在这一层
+    <div className="relative w-80">
       {selected && d.url && (
         <NodeToolbar position={Position.Top} offset={10}>
           <div className="flex items-center gap-0.5 rounded-xl border border-border bg-card p-1 shadow-lg">
@@ -130,6 +127,13 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         </NodeToolbar>
       )}
 
+      {/* 内层卡片:裁圆角、承载内容(端点在外层,不被裁) */}
+      <div
+        className={cn(
+          "w-full cursor-grab overflow-hidden rounded-2xl border bg-card shadow-sm transition-shadow active:cursor-grabbing",
+          selected ? "border-foreground shadow-md ring-1 ring-foreground/10" : "border-border",
+        )}
+      >
       {/* 头部 */}
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
         <HeadIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -176,8 +180,9 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         }}
       />
 
-      <Handle type="target" position={Position.Left} className="!h-2.5 !w-2.5 !border-2 !border-card !bg-muted-foreground" />
-      <Handle type="source" position={Position.Right} className="!h-2.5 !w-2.5 !border-2 !border-card !bg-vermilion" />
+      </div>
+
+      <NodePorts />
     </div>
   )
 }

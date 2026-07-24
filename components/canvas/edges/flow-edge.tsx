@@ -50,11 +50,11 @@ export const FlowEdge = memo(function FlowEdge({
 
   return (
     <>
-      {/* 可见线:hover 变粗 */}
+      {/* 可见线:用墨色(与浅底相反),看得清;hover 变粗 */}
       <path
         d={edgePath}
         fill="none"
-        style={{ stroke: "var(--border)", strokeWidth: hovered ? 3 : 1.5, transition: "stroke-width 0.15s" }}
+        style={{ stroke: "var(--foreground)", strokeWidth: hovered ? 3 : 1.5, transition: "stroke-width 0.15s" }}
       />
       {/* hover 流光 */}
       {hovered && (

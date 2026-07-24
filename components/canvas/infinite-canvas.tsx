@@ -237,6 +237,7 @@ function CanvasInner({
           edgeTypes={edgeTypes}
           defaultEdgeOptions={{ type: "flow" }}
           connectionRadius={34}
+          connectionLineStyle={{ stroke: "var(--foreground)", strokeWidth: 1.5 }}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
