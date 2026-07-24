@@ -4,16 +4,21 @@
 // nodeTypes 给 React Flow;NODE_CATALOG 给「添加节点」菜单(type/label/icon/一句话/默认 data)。
 // 已有:文本 / 图片 / 视频 / 音频;脚本 / 分镜图等后续加入。
 
-import type { NodeTypes } from "@xyflow/react"
+import type { EdgeTypes, NodeTypes } from "@xyflow/react"
 import { FileText, Image as ImageIcon, Music, Video, type LucideIcon } from "lucide-react"
 import { TextNode } from "./text-node"
 import { ImageNode, VideoNode, AudioNode } from "./media-node"
+import { FlowEdge } from "../edges/flow-edge"
 
 export const nodeTypes: NodeTypes = {
   text: TextNode,
   image: ImageNode,
   video: VideoNode,
   audio: AudioNode,
+}
+
+export const edgeTypes: EdgeTypes = {
+  flow: FlowEdge,
 }
 
 export type NodeCatalogItem = {

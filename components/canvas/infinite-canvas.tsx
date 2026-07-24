@@ -22,7 +22,7 @@ import { ArrowLeft, ChevronLeft, ChevronRight, Clock, Plus, Sparkles, Upload } f
 import { animate, stagger } from "animejs"
 import { CanvasAgentPanel } from "./canvas-agent-panel"
 import { CanvasContext, uploadMedia } from "./canvas-context"
-import { nodeTypes, NODE_CATALOG } from "./nodes/registry"
+import { nodeTypes, edgeTypes, NODE_CATALOG } from "./nodes/registry"
 
 /// 画布图:节点 / 连线 / 视口。节点 = { id, type, position, data },data 形状由节点 type 决定。
 export type CanvasGraph = {
@@ -108,7 +108,7 @@ function CanvasInner({
   }, [nodes, edges, projectId, rf])
 
   const onConnect = useCallback(
-    (c: Connection) => setEdges((eds) => addEdge(c, eds)),
+    (c: Connection) => setEdges((eds) => addEdge({ ...c, type: "flow" }, eds)),
     [setEdges],
   )
 
@@ -234,6 +234,9 @@ function CanvasInner({
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
+          defaultEdgeOptions={{ type: "flow" }}
+          connectionRadius={34}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}

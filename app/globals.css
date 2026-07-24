@@ -216,6 +216,17 @@
       stroke-dashoffset: -14;
     }
   }
+  /* 画布连线 hover 流光:一段亮光沿线流过 */
+  .edge-glow {
+    stroke-dasharray: 16 140;
+    animation: edge-glow-move 1.3s linear infinite;
+    filter: drop-shadow(0 0 3px var(--vermilion));
+  }
+  @keyframes edge-glow-move {
+    to {
+      stroke-dashoffset: -156;
+    }
+  }
 }
 
 /* ─── React Flow 工作流画布覆写 ─── */
