@@ -26,13 +26,10 @@ import {
   autoTitleSession,
   appendMessage,
   listMessages,
-  setSessionSkill,
 } from "@/lib/chat/store"
 import { buildAgentTools } from "@/lib/agent/tools"
 import { getAgentConfig } from "@/lib/agent/config-store"
 import { assembleSystemPrompt } from "@/lib/agent/system-prompt"
-import { getSkill } from "@/lib/agent/skills"
-import { filmSkill } from "@/lib/agent/skills/film"
 import { getPromptSkill } from "@/lib/skills/store"
 
 /// UIMessage 的纯文本投影(落库的 content 字段,检索/降级展示用)
@@ -88,7 +85,6 @@ export async function POST(
         model?: string
         thinking?: boolean
         sessionId?: string
-        type?: string
         /// 本轮用「/」引用的技巧 id(直接取全文塞进 system)
         referencedSkillIds?: string[]
       }
@@ -117,15 +113,6 @@ export async function POST(
   // Agent 配置(每人每项目):自定义指令 / 温度 / 最大轮次 / 可用工具
   const config = await getAgentConfig(projectId, session.user.id)
 
-  // 类型(type)由前端手选(已删意图识别):新选覆盖并落库锁定;未带则复用会话已锁的 type,兜底微电影。
-  const selectedType = typeof body?.type === "string" ? body.type.trim() : ""
-  const skill = getSkill(selectedType) ?? getSkill(chat.skillId ?? "") ?? filmSkill
-  if (selectedType && getSkill(selectedType) && selectedType !== chat.skillId) {
-    await setSessionSkill(chat.id, selectedType, prisma).catch((error) =>
-      console.error("锁定会话类型失败:", error),
-    )
-  }
-
   // 本轮「/」引用的技巧:按活跃工作区取全文,直接进 system(创作顾问的手艺来源)
   const organizationId = await resolveActiveOrganization(
     { userId: session.user.id, activeOrganizationId: session.session.activeOrganizationId },
@@ -141,9 +128,8 @@ export async function POST(
           .map((s) => ({ name: s.name, body: s.body }))
       : []
 
-  // system 装配:平台契约 + 领域包背景 + 本轮引用技巧全文 + 自定指令(不再放渐进披露清单 / 项目现状)
+  // system 装配:平台契约 + 本轮引用技巧全文 + 自定指令(不再注入领域包 / 渐进披露 / 项目现状)
   const system = assembleSystemPrompt({
-    skill,
     instructions: config.instructions,
     referencedSkills,
   })
