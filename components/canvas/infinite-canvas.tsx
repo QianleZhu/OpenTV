@@ -22,7 +22,7 @@ import { ArrowLeft, ChevronLeft, ChevronRight, Clock, Plus, Sparkles, Upload } f
 import { animate, stagger } from "animejs"
 import { CanvasAgentPanel } from "./canvas-agent-panel"
 import { CanvasContext, uploadMedia } from "./canvas-context"
-import { nodeTypes, edgeTypes, NODE_CATALOG } from "./nodes/registry"
+import { nodeTypes, edgeTypes, NODE_CATALOG, NODE_PORTS } from "./nodes/registry"
 
 /// 画布图:节点 / 连线 / 视口。节点 = { id, type, position, data },data 形状由节点 type 决定。
 export type CanvasGraph = {
@@ -110,6 +110,18 @@ function CanvasInner({
   const onConnect = useCallback(
     (c: Connection) => setEdges((eds) => addEdge({ ...c, type: "flow" }, eds)),
     [setEdges],
+  )
+
+  // 连线类型校验:仅当「源节点的 out 类型」∈「目标节点的 in 类型集合」才允许连接。
+  // 拖线时不匹配的端点会被 React Flow 置灰、无法落线。
+  const isValidConnection = useCallback(
+    (c: Connection | Edge) => {
+      if (c.source === c.target) return false
+      const srcOut = NODE_PORTS[rf.getNode(c.source)?.type ?? ""]?.out
+      const tgtIn = NODE_PORTS[rf.getNode(c.target)?.type ?? ""]?.in ?? []
+      return !!srcOut && tgtIn.includes(srcOut)
+    },
+    [rf],
   )
 
   const addNode = useCallback(
@@ -238,6 +250,7 @@ function CanvasInner({
           defaultEdgeOptions={{ type: "flow" }}
           connectionRadius={34}
           connectionLineStyle={{ stroke: "var(--foreground)", strokeWidth: 1.5 }}
+          isValidConnection={isValidConnection}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}

@@ -5,13 +5,15 @@
 // 已有:文本 / 图片 / 视频 / 音频;脚本 / 分镜图等后续加入。
 
 import type { EdgeTypes, NodeTypes } from "@xyflow/react"
-import { FileText, Image as ImageIcon, Music, Video, type LucideIcon } from "lucide-react"
+import { FileText, Image as ImageIcon, Music, ScrollText, Video, type LucideIcon } from "lucide-react"
 import { TextNode } from "./text-node"
+import { ScriptNode } from "./script-node"
 import { ImageNode, VideoNode, AudioNode } from "./media-node"
 import { FlowEdge } from "../edges/flow-edge"
 
 export const nodeTypes: NodeTypes = {
   text: TextNode,
+  script: ScriptNode,
   image: ImageNode,
   video: VideoNode,
   audio: AudioNode,
@@ -19,6 +21,19 @@ export const nodeTypes: NodeTypes = {
 
 export const edgeTypes: EdgeTypes = {
   flow: FlowEdge,
+}
+
+/// 端口数据类型:连线合法性按类型判定(文本节点出 text,脚本节点入需要 text)。
+export type PortType = "text" | "image" | "video" | "audio" | "storyboard"
+
+/// 每个节点类型的端口:in = 左侧「入」可接受的类型集合;out = 右侧「出」产出的类型。
+/// 画布 isValidConnection 据此拦截:仅当「源的 out」∈「目标的 in」才允许连接。
+export const NODE_PORTS: Record<string, { in?: PortType[]; out?: PortType }> = {
+  text: { out: "text" }, // 文本节点是源:只出文本,无输入
+  script: { in: ["text"], out: "storyboard" }, // 接剧本/故事文本 → 出分镜脚本
+  image: { in: ["text"], out: "image" },
+  video: { in: ["text", "image"], out: "video" },
+  audio: { in: ["text"], out: "audio" },
 }
 
 export type NodeCatalogItem = {
@@ -40,6 +55,13 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
     icon: FileText,
     description: "剧本 / 文案 / 灵感",
     defaultData: { title: "", content: "" },
+  },
+  {
+    type: "script",
+    label: "脚本生成",
+    icon: ScrollText,
+    description: "剧本 → 分镜脚本",
+    defaultData: {},
   },
   {
     type: "image",

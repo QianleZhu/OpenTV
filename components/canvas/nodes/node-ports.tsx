@@ -6,21 +6,26 @@
 import { Handle, Position } from "@xyflow/react"
 import { Plus } from "lucide-react"
 
-export function NodePorts() {
+// input=false 用于「源」节点(如文本节点:只出不进)
+export function NodePorts({ input = true, output = true }: { input?: boolean; output?: boolean }) {
   return (
     <>
-      <Handle
-        type="target"
-        position={Position.Left}
-        className="!h-3.5 !w-3.5 !rounded-full !border !border-border !bg-card !shadow-sm transition-colors hover:!border-vermilion"
-      />
-      <Handle
-        type="source"
-        position={Position.Right}
-        className="!flex !h-5 !w-5 !items-center !justify-center !rounded-full !border !border-border !bg-card !shadow-sm transition-colors hover:!border-vermilion"
-      >
-        <Plus className="pointer-events-none h-3 w-3 text-muted-foreground" />
-      </Handle>
+      {input && (
+        <Handle
+          type="target"
+          position={Position.Left}
+          className="!h-3.5 !w-3.5 !rounded-full !border !border-border !bg-card !shadow-sm transition-colors hover:!border-vermilion"
+        />
+      )}
+      {output && (
+        <Handle
+          type="source"
+          position={Position.Right}
+          className="!flex !h-5 !w-5 !items-center !justify-center !rounded-full !border !border-border !bg-card !shadow-sm transition-colors hover:!border-vermilion"
+        >
+          <Plus className="pointer-events-none h-3 w-3 text-muted-foreground" />
+        </Handle>
+      )}
     </>
   )
 }

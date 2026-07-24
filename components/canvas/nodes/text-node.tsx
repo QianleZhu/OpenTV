@@ -162,7 +162,7 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
 
       </div>
 
-      <NodePorts />
+      <NodePorts input={false} />
     </div>
   )
 })
