@@ -7,6 +7,7 @@
 // 待接:资产逐个生成图(阶段2)、最终提示词合成(阶段3)、批量生视频——现均为占位。
 
 import { useEffect, useState } from "react"
+import { createPortal } from "react-dom"
 import { ArrowRight, Check, ChevronLeft, Plus, Sparkles, Trash2, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { SHOT_SIZES, type AssetKind, type ScriptAsset, type ScriptData, type Shot } from "@/lib/script/types"
@@ -84,7 +85,7 @@ export function ScriptWorkbench({
         ? `${generated}/${assets.length} 已生成`
         : `${composed}/${shots.length} 已合成`
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex flex-col bg-background">
       {/* 顶栏:步骤条 + 进度 + 关闭 */}
       <header className="flex shrink-0 items-center gap-4 border-b border-border px-5 py-3">
@@ -192,7 +193,8 @@ export function ScriptWorkbench({
           </button>
         )}
       </footer>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
