@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { AnimatePresence, motion } from "motion/react"
 import {
@@ -9,17 +9,21 @@ import {
   Background,
   BackgroundVariant,
   Controls,
+  addEdge,
   useNodesState,
   useEdgesState,
+  useReactFlow,
   type Node,
   type Edge,
+  type Connection,
 } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
 import { ArrowLeft, Plus, Sparkles } from "lucide-react"
 import { animate, stagger } from "animejs"
 import { CanvasAgentPanel } from "./canvas-agent-panel"
+import { nodeTypes, NODE_CATALOG } from "./nodes/registry"
 
-/// 画布图(第一步只做空壳:节点/连线/视口)。后续节点体系落地时再细化类型。
+/// 画布图:节点 / 连线 / 视口。节点 = { id, type, position, data },data 形状由节点 type 决定。
 export type CanvasGraph = {
   nodes: unknown[]
   edges: unknown[]
@@ -47,13 +51,16 @@ function CanvasInner({
   projectName: string
   initialGraph: CanvasGraph
 }) {
-  const [nodes, , onNodesChange] = useNodesState<Node>((initialGraph.nodes as Node[]) ?? [])
-  const [edges, , onEdgesChange] = useEdgesState<Edge>((initialGraph.edges as Edge[]) ?? [])
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>((initialGraph.nodes as Node[]) ?? [])
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>((initialGraph.edges as Edge[]) ?? [])
   const [agentOpen, setAgentOpen] = useState(true)
+  const [addOpen, setAddOpen] = useState(false)
   const introRef = useRef<HTMLDivElement>(null)
+  const addRef = useRef<HTMLDivElement>(null)
+  const rf = useReactFlow()
   const isEmpty = nodes.length === 0
 
-  // 空状态入场:元素依次淡入 + 轻微上移与放大(anime.js v4),克制不花哨
+  // 空状态入场动效(anime.js v4)
   useEffect(() => {
     if (!isEmpty || !introRef.current) return
     const items = introRef.current.querySelectorAll("[data-intro]")
@@ -67,6 +74,56 @@ function CanvasInner({
     })
   }, [isEmpty])
 
+  // 添加节点菜单:点击外部关闭
+  useEffect(() => {
+    if (!addOpen) return
+    const onDown = (e: PointerEvent) => {
+      if (!addRef.current?.contains(e.target as HTMLElement)) setAddOpen(false)
+    }
+    window.addEventListener("pointerdown", onDown)
+    return () => window.removeEventListener("pointerdown", onDown)
+  }, [addOpen])
+
+  // 自动保存:节点 / 连线变化后防抖写回 Canvas.graph(顺带存当前视口);跳过首帧
+  const firstSave = useRef(true)
+  useEffect(() => {
+    if (firstSave.current) {
+      firstSave.current = false
+      return
+    }
+    const t = setTimeout(() => {
+      const obj = rf.toObject()
+      void fetch(`/api/projects/${projectId}/canvas`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ graph: { nodes: obj.nodes, edges: obj.edges, viewport: obj.viewport } }),
+      }).catch(() => {})
+    }, 800)
+    return () => clearTimeout(t)
+  }, [nodes, edges, projectId, rf])
+
+  const onConnect = useCallback(
+    (c: Connection) => setEdges((eds) => addEdge(c, eds)),
+    [setEdges],
+  )
+
+  const addNode = useCallback(
+    (type: string) => {
+      const cat = NODE_CATALOG.find((c) => c.type === type)
+      if (!cat) return
+      const position = rf.screenToFlowPosition({
+        x: window.innerWidth / 2 - 200,
+        y: window.innerHeight / 2 - 120,
+      })
+      setNodes((nds) => [
+        ...nds,
+        { id: crypto.randomUUID(), type, position, data: { ...cat.defaultData } },
+      ])
+      setAddOpen(false)
+    },
+    [rf, setNodes],
+  )
+
   return (
     <div className="fixed inset-0 flex bg-background">
       {/* 画布主区 */}
@@ -74,15 +131,16 @@ function CanvasInner({
         <ReactFlow
           nodes={nodes}
           edges={edges}
+          nodeTypes={nodeTypes}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
+          onConnect={onConnect}
           defaultViewport={initialGraph.viewport ?? { x: 0, y: 0, zoom: 1 }}
           minZoom={0.2}
           maxZoom={2.5}
           proOptions={{ hideAttribution: true }}
           className="!bg-transparent"
         >
-          {/* 双层网格:疏朗的细线 + 更密的点阵,营造专业画布的纵深 */}
           <Background
             id="grid-lines"
             variant={BackgroundVariant.Lines}
@@ -91,13 +149,7 @@ function CanvasInner({
             color="var(--border)"
             style={{ opacity: 0.5 }}
           />
-          <Background
-            id="grid-dots"
-            variant={BackgroundVariant.Dots}
-            gap={28}
-            size={1}
-            color="var(--border)"
-          />
+          <Background id="grid-dots" variant={BackgroundVariant.Dots} gap={28} size={1} color="var(--border)" />
           <Controls
             showInteractive={false}
             position="bottom-right"
@@ -105,7 +157,7 @@ function CanvasInner({
           />
         </ReactFlow>
 
-        {/* 极轻的中心柔光 + 边缘压暗,让空旷画布有焦点与深度(不拦事件) */}
+        {/* 极轻的中心柔光 + 边缘压暗 */}
         <div
           aria-hidden
           className="pointer-events-none absolute inset-0 z-[1]"
@@ -117,19 +169,49 @@ function CanvasInner({
 
         {/* 顶部浮动栏 */}
         <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-5 py-4">
-          <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-border bg-card/70 py-1 pl-1 pr-3 shadow-sm ring-1 ring-foreground/[0.02] backdrop-blur-xl">
-            <Link
-              href="/workspace"
-              aria-label="返回工作台"
-              className="flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
-            >
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-            <span className="h-4 w-px bg-border" />
-            <span className="h-1.5 w-1.5 rounded-full bg-vermilion" aria-hidden />
-            <span className="ml-1.5 max-w-[36vw] truncate text-sm font-medium text-ink">
-              {projectName}
-            </span>
+          <div className="flex items-center gap-2">
+            <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-border bg-card/70 py-1 pl-1 pr-3 shadow-sm ring-1 ring-foreground/[0.02] backdrop-blur-xl">
+              <Link
+                href="/workspace"
+                aria-label="返回工作台"
+                className="flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </Link>
+              <span className="h-4 w-px bg-border" />
+              <span className="h-1.5 w-1.5 rounded-full bg-vermilion" aria-hidden />
+              <span className="ml-1.5 max-w-[28vw] truncate text-sm font-medium text-ink">{projectName}</span>
+            </div>
+
+            {/* 添加节点 */}
+            <div ref={addRef} className="pointer-events-auto relative">
+              <button
+                onClick={() => setAddOpen((v) => !v)}
+                className="flex items-center gap-1.5 rounded-full border border-border bg-card/70 px-3.5 py-2 text-xs font-medium text-ink shadow-sm ring-1 ring-foreground/[0.02] backdrop-blur-xl transition-all hover:border-foreground/20 hover:shadow-md"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                添加节点
+              </button>
+              {addOpen && (
+                <div className="absolute left-0 top-full mt-1.5 w-52 overflow-hidden rounded-xl border border-border bg-card p-1 shadow-lg">
+                  {NODE_CATALOG.map((c) => (
+                    <button
+                      key={c.type}
+                      onClick={() => addNode(c.type)}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent"
+                    >
+                      <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground">
+                        <c.icon className="h-4 w-4" />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-sm font-medium text-ink">{c.label}</span>
+                        <span className="block truncate text-xs text-muted-foreground">{c.description}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {!agentOpen && (
@@ -143,41 +225,31 @@ function CanvasInner({
           )}
         </header>
 
-        {/* 空状态引导(画布可自由平移缩放,容器不拦事件) */}
+        {/* 空状态引导 */}
         {isEmpty && (
           <div
             ref={introRef}
             className="pointer-events-none absolute inset-0 z-[2] flex flex-col items-center justify-center px-6 text-center"
           >
             <div data-intro className="relative">
-              {/* 图标背后的极轻蓝色柔光,吸引视线 */}
-              <div
-                aria-hidden
-                className="absolute inset-0 -z-10 rounded-full bg-vermilion/10 blur-2xl"
-              />
+              <div aria-hidden className="absolute inset-0 -z-10 rounded-full bg-vermilion/10 blur-2xl" />
               <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-border bg-card shadow-sm ring-1 ring-foreground/[0.03]">
                 <Plus className="h-7 w-7 text-vermilion" strokeWidth={1.75} />
               </div>
             </div>
-            <h2
-              data-intro
-              className="mt-6 font-heading text-xl font-semibold tracking-tight text-ink"
-            >
+            <h2 data-intro className="mt-6 font-heading text-xl font-semibold tracking-tight text-ink">
               空白画布
             </h2>
             <p data-intro className="mt-2 max-w-xs text-sm leading-relaxed text-muted-foreground">
-              这里是你的创作起点。节点体系正在开发中,很快就能在画布上添加脚本、分镜、视频节点。
+              从一个文本节点开始——放进你的剧本或灵感,后续再连上更多节点。
             </p>
             <button
               data-intro
-              disabled
-              className="group pointer-events-auto mt-7 inline-flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-sm text-muted-foreground shadow-sm transition-all"
+              onClick={() => addNode("text")}
+              className="pointer-events-auto mt-7 inline-flex items-center gap-2 rounded-full bg-ink px-4 py-2 text-sm font-medium text-paper shadow-sm transition-opacity hover:opacity-90"
             >
-              <span className="flex h-5 w-5 items-center justify-center rounded-full border border-dashed border-muted-foreground/40">
-                <Plus className="h-3 w-3" />
-              </span>
-              添加节点
-              <span className="text-xs text-muted-foreground/60">即将开放</span>
+              <Plus className="h-4 w-4" />
+              添加文本节点
             </button>
           </div>
         )}
