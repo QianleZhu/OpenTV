@@ -8,7 +8,7 @@
 
 import { memo, useRef, useState } from "react"
 import { useNodeConnections, useNodesData, useReactFlow, type NodeProps } from "@xyflow/react"
-import { ArrowUp, ChevronDown, FileText, Languages, List, ScrollText, Sparkles, Table2, User, Zap } from "lucide-react"
+import { ArrowRight, ArrowUp, Check, ChevronDown, FileText, Languages, List, ScrollText, Sparkles, User, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
 import { NodePorts } from "./node-ports"
@@ -47,11 +47,22 @@ export type ScriptData = {
   assets?: ScriptAsset[]
 }
 
+// 三种输入形式(目前仅「剧本生成分镜脚本」可用):
+//   script    — 在前面自动接一个「文本」节点作剧本输入 + 组合框补提示词
+//   character — 接 N 张图片(角色定妆)+ 提示词(即将开放)
+//   manual    — 直接打开工作台自己写分镜(即将开放)
 const SUGGESTIONS = [
-  { icon: List, label: "剧本生成分镜脚本" },
-  { icon: User, label: "角色生成分镜脚本" },
-  { icon: FileText, label: "自己编写分镜脚本" },
+  { icon: List, label: "剧本生成分镜脚本", mode: "script" as const },
+  { icon: User, label: "角色生成分镜脚本", mode: "character" as const, soon: true },
+  { icon: FileText, label: "自己编写分镜脚本", mode: "manual" as const, soon: true },
 ]
+
+// 节点收起态的三段状态线(与工作台阶段一致)
+const WB_STAGES = [
+  { n: 1, label: "确认镜头" },
+  { n: 2, label: "准备资产" },
+  { n: 3, label: "合成提示词" },
+] as const
 
 function stripHtml(html: string) {
   return html
@@ -62,7 +73,7 @@ function stripHtml(html: string) {
 }
 
 function ScriptNodeInner({ id, data, selected }: NodeProps) {
-  const { updateNodeData } = useReactFlow()
+  const { updateNodeData, addNodes, addEdges, getNode } = useReactFlow()
   const d = (data ?? {}) as ScriptData
   const [text, setText] = useState("")
   const [modelOpen, setModelOpen] = useState(false)
@@ -95,6 +106,26 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     setOpen(true)
   }
 
+  // 「剧本生成分镜脚本」:在本节点前面(左侧)自动建一个文本节点并连到输入端口
+  const attachScriptInput = () => {
+    if (connections.length > 0) {
+      taRef.current?.focus() // 已接入文本,不再重复创建
+      return
+    }
+    const pos = getNode(id)?.position ?? { x: 0, y: 0 }
+    const textId = crypto.randomUUID()
+    addNodes({
+      id: textId,
+      type: "text",
+      position: { x: pos.x - 400, y: pos.y },
+      width: 340,
+      height: 260,
+      data: { title: "剧本", content: "" },
+    })
+    addEdges({ id: `e-${textId}-${id}`, source: textId, target: id, type: "flow" })
+    setTimeout(() => taRef.current?.focus(), 0)
+  }
+
   return (
     <div className="relative w-[440px]">
       <div
@@ -117,20 +148,45 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
         {/* 主体:空态(建议) or 已接收剧本 */}
         <div className="min-h-0 px-4 pb-2 pt-5">
           {d.shots?.length ? (
-            <div className="flex flex-col gap-3">
-              <p className="line-clamp-3 whitespace-pre-wrap text-sm leading-relaxed text-ink">{d.story}</p>
-              <div className="flex items-center justify-between rounded-xl border border-border bg-background px-3 py-2">
-                <span className="text-xs text-muted-foreground">
-                  {d.shots.length} 镜头 · {d.assets?.length ?? 0} 资产
-                </span>
-                <button
-                  onClick={() => setOpen(true)}
-                  className="nodrag flex items-center gap-1.5 rounded-lg bg-ink px-3 py-1.5 text-xs font-medium text-paper transition-opacity hover:opacity-90"
-                >
-                  <Table2 className="h-3.5 w-3.5" />
-                  打开脚本工作台
-                </button>
+            <div className="flex flex-col items-center gap-6 pb-2">
+              {/* 插画 */}
+              <div className="flex w-24 flex-col items-center gap-1.5 pt-1 opacity-40">
+                <span className="h-1.5 w-full rounded-full bg-muted-foreground/40" />
+                <span className="h-1.5 w-full rounded-full bg-muted-foreground/40" />
+                <span className="h-1.5 w-2/3 self-start rounded-full bg-muted-foreground/40" />
               </div>
+              {/* 三段状态线 */}
+              <div className="flex items-start justify-center">
+                {WB_STAGES.map((st, i) => {
+                  const stage = d.stage ?? 1
+                  const done = st.n < stage
+                  const current = st.n === stage
+                  return (
+                    <div key={st.n} className="flex items-center">
+                      <div className="flex flex-col items-center gap-1.5">
+                        <span
+                          className={cn(
+                            "flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold",
+                            done ? "bg-vermilion text-paper" : current ? "bg-ink text-paper" : "border border-border text-muted-foreground",
+                          )}
+                        >
+                          {done ? <Check className="h-4 w-4" /> : st.n}
+                        </span>
+                        <span className={cn("text-[11px]", done || current ? "text-ink" : "text-muted-foreground")}>{st.label}</span>
+                      </div>
+                      {i < WB_STAGES.length - 1 && <span className="mx-2 mt-3.5 h-px w-10 bg-border" />}
+                    </div>
+                  )
+                })}
+              </div>
+              {/* 打开工作台 */}
+              <button
+                onClick={() => setOpen(true)}
+                className="nodrag flex w-full items-center justify-center gap-2 rounded-xl bg-ink py-2.5 text-sm font-medium text-paper transition-opacity hover:opacity-90"
+              >
+                打开脚本节点
+                <ArrowRight className="h-4 w-4" />
+              </button>
             </div>
           ) : (
             <div className="flex flex-col items-center gap-5">
@@ -146,11 +202,18 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
                   {SUGGESTIONS.map((s) => (
                     <button
                       key={s.label}
-                      onClick={() => taRef.current?.focus()}
-                      className="nodrag flex items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm text-ink transition-colors hover:bg-accent"
+                      disabled={s.soon}
+                      onClick={() => {
+                        if (s.mode === "script") attachScriptInput()
+                      }}
+                      className={cn(
+                        "nodrag flex items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm transition-colors",
+                        s.soon ? "cursor-not-allowed text-muted-foreground/50" : "text-ink hover:bg-accent",
+                      )}
                     >
                       <s.icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-                      {s.label}
+                      <span className="flex-1">{s.label}</span>
+                      {s.soon && <span className="text-[10px] text-muted-foreground/50">即将开放</span>}
                     </button>
                   ))}
                 </div>
@@ -159,8 +222,9 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
           )}
         </div>
 
-        {/* 组合框 */}
-        <div className="nodrag nowheel border-t border-border p-2.5">
+        {/* 组合框:仅未生成时显示(生成后收起为状态线) */}
+        {!d.shots?.length && (
+          <div className="nodrag nowheel border-t border-border p-2.5">
           <textarea
             ref={taRef}
             value={text}
@@ -221,7 +285,8 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
               </button>
             </div>
           </div>
-        </div>
+          </div>
+        )}
       </div>
 
       <NodePorts />
