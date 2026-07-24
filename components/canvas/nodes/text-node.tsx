@@ -89,8 +89,8 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
         position="bottom-right"
         minWidth={260}
         minHeight={160}
-        className="!border-none !bg-transparent"
-        style={{ width: 16, height: 16, transform: "translate(-6px, -6px)" }}
+        className="!left-auto !right-1.5 !top-auto !bottom-1.5 !transform-none !border-none !bg-transparent"
+        style={{ width: 14, height: 14 }}
       >
         <svg
           viewBox="0 0 12 12"
