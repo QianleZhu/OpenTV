@@ -90,7 +90,7 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
         minWidth={260}
         minHeight={160}
         className="!border-none !bg-transparent"
-        style={{ width: 20, height: 20 }}
+        style={{ width: 16, height: 16, transform: "translate(-6px, -6px)" }}
       >
         <svg
           viewBox="0 0 12 12"
@@ -98,7 +98,7 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
           stroke="currentColor"
           strokeWidth="1.5"
           strokeLinecap="round"
-          className="pointer-events-none absolute bottom-1 right-1 h-3 w-3 text-muted-foreground/50"
+          className="pointer-events-none h-full w-full text-muted-foreground/50"
         >
           <path d="M11 5 5 11M11 9 9 11" />
         </svg>
