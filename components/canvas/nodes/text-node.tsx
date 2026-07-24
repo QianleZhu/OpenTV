@@ -1,16 +1,17 @@
 "use client"
 
-// 文本节点:画布上最基础的节点(LibTV 流程入口)——富文本剧本 / 文案 / 灵感。
-// 用 Tiptap 做所见即所得编辑;选中时节点上方浮出格式工具栏(H1/H2/H3、正文、加粗/斜体、列表、分隔线)。
-// data = { title, content(HTML) };编辑经 updateNodeData 写回,触发画布自动保存。
+// 文本节点:富文本剧本 / 文案 / 灵感(Tiptap)。
+// 拖动:顶部把手(整条 cursor-grab)拖节点;编辑区留给打字(nodrag)。
+// 尺寸:选中时 NodeResizer 四边四角可拽,上下左右拉伸(尺寸随节点持久化)。
+// data = { title, content(HTML) }。
 
 import { memo, useEffect, useReducer, type ReactNode } from "react"
-import { Handle, NodeToolbar, Position, useReactFlow, type NodeProps } from "@xyflow/react"
+import { Handle, NodeResizer, NodeToolbar, Position, useReactFlow, type NodeProps } from "@xyflow/react"
 import { EditorContent, useEditor } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
 import {
   Bold,
-  FileText,
+  GripHorizontal,
   Heading1,
   Heading2,
   Heading3,
@@ -25,7 +26,7 @@ import { cn } from "@/lib/utils"
 export type TextNodeData = { title?: string; content?: string }
 
 const PROSE =
-  "min-h-[3.5rem] text-[13px] leading-relaxed text-ink outline-none [&_h1]:my-1.5 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:my-1.5 [&_h2]:text-[15px] [&_h2]:font-semibold [&_h3]:my-1 [&_h3]:text-sm [&_h3]:font-medium [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5 [&_hr]:my-2 [&_hr]:border-t [&_hr]:border-border [&_strong]:font-semibold"
+  "h-full text-[13px] leading-relaxed text-ink outline-none [&_h1]:my-1.5 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:my-1.5 [&_h2]:text-[15px] [&_h2]:font-semibold [&_h3]:my-1 [&_h3]:text-sm [&_h3]:font-medium [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5 [&_hr]:my-2 [&_hr]:border-t [&_hr]:border-border [&_strong]:font-semibold"
 
 function Tb({
   onClick,
@@ -67,7 +68,6 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
     onUpdate: ({ editor }) => updateNodeData(id, { content: editor.getHTML() }),
   })
 
-  // 工具栏 active 态随选区/内容实时更新
   useEffect(() => {
     if (!editor) return
     const fn = () => force()
@@ -80,10 +80,19 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
   return (
     <div
       className={cn(
-        "w-80 cursor-grab overflow-hidden rounded-2xl border bg-card shadow-sm transition-shadow active:cursor-grabbing",
+        "flex h-full w-full flex-col overflow-hidden rounded-2xl border bg-card shadow-sm transition-shadow",
         selected ? "border-foreground shadow-md ring-1 ring-foreground/10" : "border-border",
       )}
     >
+      {/* 选中时可拽四边四角改尺寸 */}
+      <NodeResizer
+        isVisible={selected}
+        minWidth={260}
+        minHeight={160}
+        lineClassName="!border-foreground/30"
+        handleClassName="!h-2 !w-2 !rounded-sm !border-card !bg-foreground"
+      />
+
       {editor && (
         <NodeToolbar isVisible={selected} position={Position.Top} offset={10}>
           <div className="flex items-center gap-0.5 rounded-xl border border-border bg-card p-1 shadow-lg">
@@ -120,9 +129,9 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
         </NodeToolbar>
       )}
 
-      {/* 头部:图标 + 标题(可作拖拽把手) */}
-      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-        <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      {/* 顶部拖动把手(整条可拖) + 标题 */}
+      <div className="flex shrink-0 cursor-grab items-center gap-1.5 border-b border-border px-2.5 py-2 active:cursor-grabbing">
+        <GripHorizontal className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
         <input
           value={d.title ?? ""}
           onChange={(e) => updateNodeData(id, { title: e.target.value })}
@@ -131,12 +140,11 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
         />
       </div>
 
-      {/* 富文本正文 */}
-      <div className="nodrag nowheel max-h-80 overflow-y-auto px-3 py-2.5">
-        <EditorContent editor={editor} />
+      {/* 富文本正文(编辑区,不拖;撑满剩余高度可滚动) */}
+      <div className="nodrag nowheel min-h-0 flex-1 overflow-y-auto px-3 py-2.5">
+        <EditorContent editor={editor} className="h-full" />
       </div>
 
-      {/* 端口:左入右出(数据引用 / 血缘) */}
       <Handle type="target" position={Position.Left} className="!h-2.5 !w-2.5 !border-2 !border-card !bg-muted-foreground" />
       <Handle type="source" position={Position.Right} className="!h-2.5 !w-2.5 !border-2 !border-card !bg-vermilion" />
     </div>

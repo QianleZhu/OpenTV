@@ -119,10 +119,13 @@ function CanvasInner({
       const position = rf.screenToFlowPosition(
         screen ?? { x: window.innerWidth / 2 - 200, y: window.innerHeight / 2 - 120 },
       )
-      setNodes((nds) => [
-        ...nds,
-        { id: crypto.randomUUID(), type, position, data: { ...cat.defaultData } },
-      ])
+      const node: Node = { id: crypto.randomUUID(), type, position, data: { ...cat.defaultData } }
+      // 文本节点可缩放:给个初始尺寸作 NodeResizer 基准(其余节点内容自适应)
+      if (type === "text") {
+        node.width = 340
+        node.height = 260
+      }
+      setNodes((nds) => [...nds, node])
       setAddOpen(false)
       setCtxMenu(null)
     },
