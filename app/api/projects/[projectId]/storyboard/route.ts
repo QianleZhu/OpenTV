@@ -1,10 +1,11 @@
-// POST = 脚本节点阶段1:剧本 → AI 生成分镜 + 资产。返回 { assets, shots }。
-// 生成较慢(数十秒),放长超时上限;结果不缓存。
+// POST = 脚本节点阶段1:剧本 → LangGraph 多步生成(提炼资产→分镜→校对→修订)。
+// 以 NDJSON 流式返回:每步一行 {type:"step",label},最后一行 {type:"result",assets,shots};
+// 出错则 {type:"error",error}。生成较慢(串多次模型调用),放长超时上限。
 
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { findAccessibleProject } from "@/lib/workflow/project-access"
-import { generateStoryboard } from "@/lib/script/storyboard"
+import { streamStoryboard } from "@/lib/script/storyboard"
 
 export const maxDuration = 300
 
@@ -25,21 +26,27 @@ export async function POST(
   const script = body?.script?.trim()
   if (!script) return NextResponse.json({ error: "剧本不能为空" }, { status: 400 })
 
-  try {
-    const result = await generateStoryboard({
-      script,
-      instruction: body?.instruction,
-      model: body?.model,
-    })
-    if (result.shots.length === 0) {
-      return NextResponse.json({ error: "未能从剧本生成分镜,请补充更多剧情细节" }, { status: 422 })
-    }
-    return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } })
-  } catch (e) {
-    console.error("[storyboard] 生成失败", e)
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : "生成失败,请重试" },
-      { status: 500 },
-    )
-  }
+  const encoder = new TextEncoder()
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (obj: unknown) => controller.enqueue(encoder.encode(JSON.stringify(obj) + "\n"))
+      try {
+        let hasShots = false
+        for await (const ev of streamStoryboard({ script, instruction: body?.instruction, model: body?.model })) {
+          if (ev.type === "result") hasShots = ev.shots.length > 0
+          send(ev)
+        }
+        if (!hasShots) send({ type: "error", error: "未能从剧本生成分镜,请补充更多剧情细节" })
+      } catch (e) {
+        console.error("[storyboard] 生成失败", e)
+        send({ type: "error", error: e instanceof Error ? e.message : "生成失败,请重试" })
+      } finally {
+        controller.close()
+      }
+    },
+  })
+
+  return new Response(stream, {
+    headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" },
+  })
 }
