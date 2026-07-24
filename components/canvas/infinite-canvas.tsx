@@ -18,7 +18,7 @@ import {
   type Connection,
 } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
-import { ArrowLeft, Plus, Sparkles } from "lucide-react"
+import { ArrowLeft, ChevronLeft, ChevronRight, Plus, Sparkles } from "lucide-react"
 import { animate, stagger } from "animejs"
 import { CanvasAgentPanel } from "./canvas-agent-panel"
 import { nodeTypes, NODE_CATALOG } from "./nodes/registry"
@@ -56,6 +56,7 @@ function CanvasInner({
   const [agentOpen, setAgentOpen] = useState(true)
   const [addOpen, setAddOpen] = useState(false)
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null)
+  const [ctxView, setCtxView] = useState<"main" | "nodes">("main")
   const introRef = useRef<HTMLDivElement>(null)
   const addRef = useRef<HTMLDivElement>(null)
   const rf = useReactFlow()
@@ -138,6 +139,7 @@ function CanvasInner({
           onConnect={onConnect}
           onPaneContextMenu={(e) => {
             e.preventDefault()
+            setCtxView("main")
             setCtxMenu({ x: e.clientX, y: e.clientY })
           }}
           onPaneClick={() => {
@@ -264,28 +266,65 @@ function CanvasInner({
         )}
       </div>
 
-      {/* 右键画布:添加节点上下文菜单 */}
+      {/* 右键画布:上下文菜单(一级操作 + 二级「添加节点」) */}
       {ctxMenu && (
         <div
-          className="fixed z-40 w-52 overflow-hidden rounded-xl border border-border bg-card p-1 shadow-lg"
+          className="fixed z-40 w-56 overflow-hidden rounded-xl border border-border bg-card p-1 shadow-lg"
           style={{ left: ctxMenu.x, top: ctxMenu.y }}
         >
-          <p className="px-2.5 py-1.5 text-[11px] tracking-wide text-muted-foreground">添加节点</p>
-          {NODE_CATALOG.map((c) => (
-            <button
-              key={c.type}
-              onClick={() => addNode(c.type, { x: ctxMenu.x, y: ctxMenu.y })}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent"
-            >
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground">
-                <c.icon className="h-4 w-4" />
-              </span>
-              <span className="min-w-0">
-                <span className="block text-sm font-medium text-ink">{c.label}</span>
-                <span className="block truncate text-xs text-muted-foreground">{c.description}</span>
-              </span>
-            </button>
-          ))}
+          {ctxView === "main" ? (
+            <>
+              <button disabled className="flex w-full cursor-not-allowed items-center rounded-lg px-3 py-2 text-left text-sm text-muted-foreground/50">
+                上传
+              </button>
+              <button disabled className="flex w-full cursor-not-allowed items-center rounded-lg px-3 py-2 text-left text-sm text-muted-foreground/50">
+                保存到我的资产
+              </button>
+              <div className="my-1 h-px bg-border" />
+              <button
+                onClick={() => setCtxView("nodes")}
+                className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm text-ink transition-colors hover:bg-accent"
+              >
+                添加节点
+                <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+              </button>
+              <div className="my-1 h-px bg-border" />
+              <button disabled className="flex w-full cursor-not-allowed items-center justify-between rounded-lg px-3 py-2 text-left text-sm text-muted-foreground/50">
+                撤销 <span className="text-xs">⌘Z</span>
+              </button>
+              <button disabled className="flex w-full cursor-not-allowed items-center justify-between rounded-lg px-3 py-2 text-left text-sm text-muted-foreground/50">
+                重做 <span className="text-xs">⇧⌘Z</span>
+              </button>
+              <div className="my-1 h-px bg-border" />
+              <button disabled className="flex w-full cursor-not-allowed items-center justify-between rounded-lg px-3 py-2 text-left text-sm text-muted-foreground/50">
+                粘贴 <span className="text-xs">⌘V</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                onClick={() => setCtxView("main")}
+                className="mb-0.5 flex w-full items-center gap-1 rounded-lg px-2.5 py-1.5 text-left text-[11px] tracking-wide text-muted-foreground transition-colors hover:text-ink"
+              >
+                <ChevronLeft className="h-3 w-3" /> 添加节点
+              </button>
+              {NODE_CATALOG.map((c) => (
+                <button
+                  key={c.type}
+                  onClick={() => addNode(c.type, { x: ctxMenu.x, y: ctxMenu.y })}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent"
+                >
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground">
+                    <c.icon className="h-4 w-4" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium text-ink">{c.label}</span>
+                    <span className="block truncate text-xs text-muted-foreground">{c.description}</span>
+                  </span>
+                </button>
+              ))}
+            </>
+          )}
         </div>
       )}
 
