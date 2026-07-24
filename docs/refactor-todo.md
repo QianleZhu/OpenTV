@@ -48,11 +48,22 @@
 
 ## 阶段 3 · 数据模型 + 页面重构
 
-- [ ] Prisma:`project` 与 `canvas` 从 1:多 → **1:1**;项目加**形态**字段(`creative` / `production`)
-- [ ] 退役「一个 project 多画布 + 多 chat 对话」模型 + 现有多工作流([project-workflows.ts](../lib/workflow/project-workflows.ts))
-- [ ] UI:tab 式(chat/workflow/assets/…)→ **画布为主体 + Agent 侧边栏**(v0 式渐进分屏的终点)
-- [ ] 现有 chat Agent → 降级为画布侧边 copilot(建节点 / 调节点数据的 actions)
+**已完成(2026-07-24 第一步):**
+- [x] Project 加 `kind`(canvas/workflow)+ 新建 Canvas 表(1:1);先加不删
+- [x] 创建流程选形态(画布默认 / workflow 置灰未开放)
+- [x] 新路由 `/canvas/[projectId]`:全屏无限画布(React Flow)+ 右侧可收起 Agent 侧栏(UI 壳)+ anime.js
+- [x] 项目入口改跳 `/canvas/[id]`;删除旧 `app/projects/[id]` 整套页面
+
+**待办:**
+- [ ] 旧 `components/project/*` 孤儿组件 + 旧数据表分批清理(先加不删的收尾)
+- [ ] Canvas 图读写/持久化(视口 + 节点落库到 `Canvas.graph`)
 - [ ] 节点对外契约落地:`state schema + 端口 + actions + 视图`(见 spec §4)
+
+**Agent 侧栏(copilot)方向:**
+- [x] UI 壳 + 可收起
+- [ ] 复用旧模块:**AgentConfig 配置保留、skills(PromptSkill + read_skill)保留**
+- [ ] **删掉多数旧工具**(build_workflow / instantiate_workflow_preset / update_workflow / run_workflow / read_workflow / read_run_results + 旧内容库工具)
+- [ ] 新增画布 copilot 工具(建节点 / 调节点数据),接后端对话
 
 ---
 
