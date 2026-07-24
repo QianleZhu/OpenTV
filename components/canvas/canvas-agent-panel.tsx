@@ -1,9 +1,9 @@
 "use client"
 
 // 画布右侧 Agent copilot 侧栏:接真实 Agent 模块(AI SDK useChat 流式对话)。
-// 能力:流式对话 / 图片附件 / 停止 / 重新生成 / 新对话 / 模型与思考选择 / 配置(工具·skills)。
-// 后端与旧 chat 页共用同一套 API(/api/projects/[id]/chat··· + agent-config + skills)。
-// 见 docs/specs/2026-07-24-canvas-dual-form-architecture.md。
+// 能力:流式对话 / 图片附件 / 停止 / 重新生成 / 新对话 / 模型与思考选择 / 配置(工具·skills) /
+//   「/」引用技巧库(选中生成 chip,发送时把该技巧全文随本轮交给 Agent)。
+// 后端与旧 chat 页共用同一套 API(/api/projects/[id]/chat··· + agent-config;技巧库为工作区级 /api/skills)。
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useChat } from "@ai-sdk/react"
@@ -23,9 +23,11 @@ import {
   FileText,
   Clapperboard,
   UserRound,
+  Wand2,
 } from "lucide-react"
 import { DEFAULT_AGENT_CONFIG, type AgentConfigData } from "@/lib/agent/config"
 import { useSession } from "@/lib/auth-client"
+import { cn } from "@/lib/utils"
 import {
   CHAT_MODELS,
   useStickToBottom,
@@ -36,6 +38,7 @@ import {
 } from "./agent-chat-ui"
 
 type Attachment = FileUIPart & { uploading?: boolean }
+type SkillRef = { id: string; name: string }
 
 const SUGGESTIONS = [
   { icon: FileText, label: "帮我写一版剧本" },
@@ -54,6 +57,14 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
   const [agentNotice, setAgentNotice] = useState<string | null>(null)
   const [agentConfig, setAgentConfig] = useState<AgentConfigData>(DEFAULT_AGENT_CONFIG)
   const [configOpen, setConfigOpen] = useState(false)
+  // 「/」引用技巧:选中的技巧(chip)、工作区技巧候选、以及 / 选择器状态
+  const [referencedSkills, setReferencedSkills] = useState<SkillRef[]>([])
+  const [allSkills, setAllSkills] = useState<SkillRef[]>([])
+  const [skillMenu, setSkillMenu] = useState<{ open: boolean; query: string; index: number }>({
+    open: false,
+    query: "",
+    index: 0,
+  })
   const fileRef = useRef<HTMLInputElement>(null)
   const { scrollerRef, contentRef, scrollToBottom } = useStickToBottom<HTMLDivElement, HTMLDivElement>()
 
@@ -74,7 +85,6 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
   const busy = status === "submitted" || status === "streaming"
   const uploading = attachments.some((a) => a.uploading)
 
-  // 保存配置补丁(乐观更新 + 服务端规整回填)
   const saveConfig = useCallback(
     async (patch: Partial<AgentConfigData>) => {
       setAgentConfig((c) => ({ ...c, ...patch }))
@@ -95,7 +105,6 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
     [projectId],
   )
 
-  // 挂载:载入 Agent 配置(初始化模型/思考)
   useEffect(() => {
     let alive = true
     fetch(`/api/projects/${projectId}/agent-config`)
@@ -112,7 +121,6 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
     }
   }, [projectId])
 
-  // 挂载:载入默认会话历史(含工具轨迹)
   useEffect(() => {
     let alive = true
     fetch(`/api/projects/${projectId}/chat`)
@@ -142,6 +150,45 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
     setThinking(value)
     void saveConfig({ thinking: value })
   }
+
+  // 首次触发「/」时拉一次工作区技巧候选(缓存)
+  async function ensureSkills() {
+    if (allSkills.length > 0) return
+    try {
+      const r = await fetch(`/api/skills`)
+      if (r.ok) setAllSkills(((await r.json()) as { skills?: SkillRef[] }).skills ?? [])
+    } catch {
+      /* 拉取失败不阻塞输入 */
+    }
+  }
+
+  // 输入变化:检测末尾的 /query(行首或空格后的 /,query 无空格)→ 开技巧选择器
+  function onInputChange(v: string) {
+    setInput(v)
+    const m = v.match(/(?:^|\s)\/([^\s/]*)$/)
+    if (m) {
+      void ensureSkills()
+      setSkillMenu({ open: true, query: m[1], index: 0 })
+    } else if (skillMenu.open) {
+      setSkillMenu((s) => ({ ...s, open: false }))
+    }
+  }
+
+  function addReferencedSkill(s: SkillRef) {
+    setReferencedSkills((prev) => (prev.some((r) => r.id === s.id) ? prev : [...prev, { id: s.id, name: s.name }]))
+    setInput((prev) => prev.replace(/\/[^\s/]*$/, "")) // 去掉刚输入的 /query
+    setSkillMenu({ open: false, query: "", index: 0 })
+  }
+
+  const filteredSkills = skillMenu.open
+    ? allSkills
+        .filter(
+          (s) =>
+            !referencedSkills.some((r) => r.id === s.id) &&
+            (skillMenu.query === "" || s.name.toLowerCase().includes(skillMenu.query.toLowerCase())),
+        )
+        .slice(0, 8)
+    : []
 
   async function attach(files: FileList | null) {
     if (!files) return
@@ -181,11 +228,16 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
     const files = attachments
       .filter((a) => !a.uploading)
       .map(({ type, url, mediaType, filename }) => ({ type, url, mediaType, filename }))
+    const referencedSkillIds = referencedSkills.map((s) => s.id)
     setInput("")
     setAttachments([])
+    setReferencedSkills([])
     setAgentNotice(null)
     scrollToBottom()
-    void sendMessage({ text: text || "(见附件)", files }, { body: { model, thinking, sessionId: activeSessionId } })
+    void sendMessage(
+      { text: text || "(见附件)", files },
+      { body: { model, thinking, sessionId: activeSessionId, referencedSkillIds } },
+    )
     requestAnimationFrame(() => {
       const bubbles = contentRef.current?.querySelectorAll<HTMLElement>('[data-msg="user"]')
       const last = bubbles?.[bubbles.length - 1]
@@ -206,6 +258,7 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
     }
     setMessages([])
     setInput("")
+    setReferencedSkills([])
   }
 
   const lastMsg = messages[messages.length - 1]
@@ -270,7 +323,7 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
               </div>
               <p className="mt-4 text-sm font-medium text-ink">从一句话开始</p>
               <p className="mt-1.5 max-w-[15rem] text-xs leading-relaxed text-muted-foreground">
-                说出想法,我会帮你在画布上创作。试试:
+                说出想法,我会帮你在画布上创作。输入 <span className="font-mono text-ink">/</span> 可引用技巧库。试试:
               </p>
               <div className="mt-5 flex w-full flex-col gap-2">
                 {SUGGESTIONS.map(({ icon: Icon, label }) => (
@@ -309,7 +362,7 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
       </div>
 
       {/* composer */}
-      <div className="shrink-0 border-t border-border p-3">
+      <div className="relative shrink-0 border-t border-border p-3">
         {uploadError && <p className="mb-2 px-1 text-xs text-destructive">{uploadError}</p>}
         {attachments.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-2">
@@ -333,18 +386,93 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
             ))}
           </div>
         )}
+
+        {/* 「/」技巧选择器(向上弹) */}
+        {skillMenu.open && (
+          <div className="absolute inset-x-3 bottom-full z-40 mb-2 overflow-hidden rounded-xl border border-border bg-card p-1 shadow-lg">
+            {filteredSkills.length === 0 ? (
+              <div className="px-3 py-2.5 text-xs text-muted-foreground">
+                {allSkills.length === 0 ? "工作区暂无技巧(去「技巧库」添加)" : "没有匹配的技巧"}
+              </div>
+            ) : (
+              <ul className="flex flex-col">
+                {filteredSkills.map((s, i) => (
+                  <li key={s.id}>
+                    <button
+                      type="button"
+                      onClick={() => addReferencedSkill(s)}
+                      onMouseEnter={() => setSkillMenu((m) => ({ ...m, index: i }))}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors",
+                        i === Math.min(skillMenu.index, filteredSkills.length - 1)
+                          ? "bg-accent text-ink"
+                          : "text-foreground/80",
+                      )}
+                    >
+                      <Wand2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         <div className="rounded-2xl border border-border bg-background px-3 py-2.5 shadow-sm transition-colors focus-within:border-vermilion/60 focus-within:ring-1 focus-within:ring-vermilion/30">
+          {referencedSkills.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {referencedSkills.map((s) => (
+                <span
+                  key={s.id}
+                  className="inline-flex items-center gap-1 rounded-md border border-vermilion/30 bg-vermilion/[0.06] py-0.5 pl-1.5 pr-1 text-xs text-vermilion"
+                >
+                  <Wand2 className="h-3 w-3 shrink-0" />
+                  <span className="max-w-32 truncate">{s.name}</span>
+                  <button
+                    onClick={() => setReferencedSkills((prev) => prev.filter((r) => r.id !== s.id))}
+                    aria-label="移除引用"
+                    className="rounded p-0.5 hover:bg-vermilion/10"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
           <textarea
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => onInputChange(e.target.value)}
             onKeyDown={(e) => {
+              if (skillMenu.open && filteredSkills.length > 0) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault()
+                  setSkillMenu((s) => ({ ...s, index: (s.index + 1) % filteredSkills.length }))
+                  return
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault()
+                  setSkillMenu((s) => ({ ...s, index: (s.index - 1 + filteredSkills.length) % filteredSkills.length }))
+                  return
+                }
+                if (e.key === "Enter") {
+                  e.preventDefault()
+                  addReferencedSkill(filteredSkills[Math.min(skillMenu.index, filteredSkills.length - 1)])
+                  return
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault()
+                  setSkillMenu((s) => ({ ...s, open: false }))
+                  return
+                }
+              }
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault()
                 send()
               }
             }}
             rows={1}
-            placeholder="说点什么…(Enter 发送,Shift+Enter 换行)"
+            placeholder="说点什么…(输入 / 引用技巧;Enter 发送)"
             className="max-h-40 w-full resize-none bg-transparent text-sm text-ink outline-none placeholder:text-muted-foreground/50"
           />
           <div className="mt-1.5 flex items-center justify-between">

@@ -33,6 +33,8 @@ export function assembleSystemPrompt(input: {
   instructions?: string
   /// 为本 Agent 勾选启用的技巧库(元数据;全文经 read_skill 按需取)
   promptSkills?: { id: string; name: string; whenToUse: string; description: string }[]
+  /// 本轮用户在对话里用「/」显式引用的技巧(直接给全文,优先级高于渐进披露)
+  referencedSkills?: { name: string; body: string }[]
 }): string {
   const { skill } = input
   const sections = [BASE]
@@ -57,6 +59,13 @@ export function assembleSystemPrompt(input: {
     sections.push(
       `## 已启用的技巧库(渐进式披露:下面只给「何时用」判据;命中场景就用 read_skill 按 id 取全文,严格照做,别凭记忆臆造)\n${manifest}`,
     )
+  }
+
+  // 本轮「/」引用的技巧:直接给全文(用户主动点名,优先参考,不必再 read_skill)
+  const referencedSkills = input.referencedSkills ?? []
+  if (referencedSkills.length > 0) {
+    const blocks = referencedSkills.map((s) => `### ${s.name}\n${s.body}`).join("\n\n")
+    sections.push(`## 本轮用户引用的技巧(全文,须优先参考并严格照做)\n${blocks}`)
   }
 
   const instructions = input.instructions?.trim()

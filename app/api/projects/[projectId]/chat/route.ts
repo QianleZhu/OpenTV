@@ -84,7 +84,15 @@ export async function POST(
   if (!project) return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
 
   const body = (await request.json().catch(() => null)) as
-    | { messages?: UIMessage[]; model?: string; thinking?: boolean; sessionId?: string; type?: string }
+    | {
+        messages?: UIMessage[]
+        model?: string
+        thinking?: boolean
+        sessionId?: string
+        type?: string
+        /// 本轮用「/」引用的技巧 id(直接取全文塞进 system)
+        referencedSkillIds?: string[]
+      }
     | null
   const messages = body?.messages
   if (!Array.isArray(messages) || messages.length === 0) {
@@ -137,13 +145,25 @@ export async function POST(
     description: s.description,
   }))
 
-  // system 装配:技能包(概览 + 规范清单)+ 技巧库清单 + 创作者自定指令 + 项目现状
+  // 本轮「/」引用的技巧:按 id 取全文(工作区级),直接进 system(区别于渐进披露)
+  const referencedIds = Array.isArray(body?.referencedSkillIds)
+    ? body.referencedSkillIds.filter((x): x is string => typeof x === "string")
+    : []
+  const referencedSkills =
+    organizationId && referencedIds.length > 0
+      ? (await Promise.all(referencedIds.map((id) => getPromptSkill(organizationId, id, prisma))))
+          .filter((s): s is NonNullable<typeof s> => !!s)
+          .map((s) => ({ name: s.name, body: s.body }))
+      : []
+
+  // system 装配:领域包(概览 + 规范清单)+ 技巧库清单 + 本轮引用技巧全文 + 创作者自定指令 + 项目现状
   const projectSummary = await buildProjectSummary(projectId, prisma)
   const system = assembleSystemPrompt({
     skill,
     projectSummary,
     instructions: config.instructions,
     promptSkills: promptSkillMeta,
+    referencedSkills,
   })
 
   // 模型选择:前端传规范 ID(gpt-5.1/claude-opus-4-8/gemini-3.1-pro…);getAgentModel 内部
