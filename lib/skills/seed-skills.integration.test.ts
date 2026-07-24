@@ -18,6 +18,7 @@ try {
 }
 
 const PROJECT_ID = process.env.SEED_PROJECT_ID || "cmrg4j6e10001x2pytuatgigk"
+const ORG_ID = process.env.SEED_ORG_ID || ""
 const USER_ID = process.env.SEED_USER_ID || "n4rorOLtx0oi4SK57tk3FHOrh3BZvHjs"
 const run = process.env.RUN_SEED_SKILLS === "go"
 
@@ -208,23 +209,23 @@ describe.skipIf(!run)("技巧库种子(免费·DB 写:删旧建新)", () => {
     const { prisma } = await import("@/lib/db")
     const { listPromptSkills, createPromptSkill, deletePromptSkill } = await import("./store")
 
-    const before = await listPromptSkills(PROJECT_ID, prisma)
+    const before = await listPromptSkills(ORG_ID, prisma)
     let removed = 0
     for (const s of before) {
       if (s.source === "github") {
-        await deletePromptSkill({ projectId: PROJECT_ID, id: s.id }, prisma, new Date())
+        await deletePromptSkill({ organizationId: ORG_ID, id: s.id }, prisma, new Date())
         removed++
       }
     }
     let created = 0
     for (const s of SEED_SKILLS) {
       await createPromptSkill(
-        { projectId: PROJECT_ID, createdById: USER_ID, source: "github", ...s },
+        { organizationId: ORG_ID, createdById: USER_ID, source: "github", ...s },
         prisma,
       )
       created++
     }
-    const after = await listPromptSkills(PROJECT_ID, prisma)
+    const after = await listPromptSkills(ORG_ID, prisma)
     for (const s of SEED_SKILLS) {
       const row = after.find((r) => r.name === s.name)
       expect(row, `种子 ${s.name} 应存在`).toBeTruthy()

@@ -394,7 +394,6 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
 
       {configOpen && (
         <AgentConfigModal
-          projectId={projectId}
           config={agentConfig}
           onClose={() => setConfigOpen(false)}
           onSave={(patch) => {

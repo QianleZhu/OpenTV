@@ -590,12 +590,10 @@ function ResultCard({ icon, title }: { icon: React.ReactNode; title: string }) {
 type ConfigTab = "general" | "tools" | "knowledge" | "skills"
 
 export function AgentConfigModal({
-  projectId,
   config,
   onClose,
   onSave,
 }: {
-  projectId: string
   config: AgentConfigData
   onClose: () => void
   onSave: (patch: Partial<AgentConfigData>) => void
@@ -613,13 +611,13 @@ export function AgentConfigModal({
     if (tab === "skills" && skillsList.length === 0) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- fetching data safely
       setLoadingSkills(true)
-      fetch(`/api/projects/${projectId}/skills`)
+      fetch(`/api/skills`)
         .then((r) => r.json())
         .then((data) => setSkillsList(data.skills || []))
         .catch(console.error)
         .finally(() => setLoadingSkills(false))
     }
-  }, [tab, projectId, skillsList.length])
+  }, [tab, skillsList.length])
 
   const toggleTool = (name: AgentToolName) =>
     setTools((prev) => (prev.includes(name) ? prev.filter((t) => t !== name) : [...prev, name]))

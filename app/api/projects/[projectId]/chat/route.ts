@@ -17,6 +17,7 @@ import {
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { findAccessibleProject } from "@/lib/workflow/project-access"
+import { resolveActiveOrganization } from "@/lib/active-org"
 import { getAgentModel } from "@/lib/ai/agent-model"
 import { chatModelReasoning } from "@/lib/ai/model-registry"
 import {
@@ -118,10 +119,14 @@ export async function POST(
     )
   }
 
-  // 技巧库:取本 Agent 勾选启用的技巧(元数据进 system,全文经 read_skill 按需取)
+  // 技巧库现为工作区(组织)级:按活跃工作区取本 Agent 勾选启用的技巧(元数据进 system,全文经 read_skill 按需取)
+  const organizationId = await resolveActiveOrganization(
+    { userId: session.user.id, activeOrganizationId: session.session.activeOrganizationId },
+    prisma,
+  )
   const enabledSkills =
-    config.enabledSkillIds.length > 0
-      ? (await listPromptSkills(projectId, prisma)).filter((s) =>
+    organizationId && config.enabledSkillIds.length > 0
+      ? (await listPromptSkills(organizationId, prisma)).filter((s) =>
           config.enabledSkillIds.includes(s.id),
         )
       : []
@@ -166,7 +171,10 @@ export async function POST(
         skill,
         enabledTools: config.tools,
         promptSkills: promptSkillMeta,
-        readSkillBody: (id) => getPromptSkill(projectId, id, prisma).then((s) => s?.body ?? null),
+        readSkillBody: (id) =>
+          organizationId
+            ? getPromptSkill(organizationId, id, prisma).then((s) => s?.body ?? null)
+            : Promise.resolve(null),
       }),
       // 一轮内最多调几次工具(可在 Agent 配置里改);防失控
       stopWhen: stepCountIs(config.maxTurns),

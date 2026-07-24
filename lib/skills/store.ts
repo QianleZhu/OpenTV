@@ -1,5 +1,6 @@
 // 提示词技巧库(Skills 模块)数据访问层。生产传 prisma,测试注入内存假库(与 content/store 同范式)。
-// 与知识库是两个模块。Agent 按渐进式披露读取:列表给元数据(不含 body),取全文才拉 body。
+// 技巧库为**工作区(组织)级**共享资源(2026-07-24 起):在 workspace 管理,该工作区下所有项目/画布的 Agent 可启用。
+// Agent 按渐进式披露读取:列表给元数据(不含 body),取全文才拉 body。
 
 /// 列表 / Agent 清单用的精简信息(不含正文 body)
 export type PromptSkillSummary = {
@@ -36,13 +37,13 @@ const SUMMARY_SELECT = {
 }
 const FULL_SELECT = { ...SUMMARY_SELECT, body: true }
 
-/// 列出项目的技巧(元数据,新的在前);Agent 清单与 Skills 页列表都用它
+/// 列出工作区的技巧(元数据,新的在前);Agent 清单与技巧库页列表都用它
 export function listPromptSkills(
-  projectId: string,
+  organizationId: string,
   db: PromptSkillDatabase,
 ): Promise<PromptSkillSummary[]> {
   return db.promptSkill.findMany({
-    where: { projectId, deletedAt: null },
+    where: { organizationId, deletedAt: null },
     orderBy: { updatedAt: "desc" },
     select: SUMMARY_SELECT,
   })
@@ -50,12 +51,12 @@ export function listPromptSkills(
 
 /// 取单个技巧全文(校验归属);不存在返回 null。read_skill 工具 + 编辑页用
 export async function getPromptSkill(
-  projectId: string,
+  organizationId: string,
   id: string,
   db: PromptSkillDatabase,
 ): Promise<PromptSkillFull | null> {
   const row = await db.promptSkill.findFirst({
-    where: { id, projectId, deletedAt: null },
+    where: { id, organizationId, deletedAt: null },
     select: FULL_SELECT,
   })
   if (!row) return null
@@ -82,12 +83,12 @@ export type PromptSkillInput = {
 
 /// 新建技巧
 export function createPromptSkill(
-  input: { projectId: string; createdById: string } & PromptSkillInput,
+  input: { organizationId: string; createdById: string } & PromptSkillInput,
   db: PromptSkillDatabase,
 ): Promise<{ id: string }> {
   return db.promptSkill.create({
     data: {
-      projectId: input.projectId,
+      organizationId: input.organizationId,
       createdById: input.createdById,
       name: input.name,
       description: input.description ?? "",
@@ -100,13 +101,13 @@ export function createPromptSkill(
   })
 }
 
-/// 更新技巧(先校验归属);不属于该项目返回 null
+/// 更新技巧(先校验归属);不属于该工作区返回 null
 export async function updatePromptSkill(
-  input: { projectId: string; id: string; patch: Partial<PromptSkillInput> },
+  input: { organizationId: string; id: string; patch: Partial<PromptSkillInput> },
   db: PromptSkillDatabase,
 ): Promise<{ id: string } | null> {
   const found = await db.promptSkill.findFirst({
-    where: { id: input.id, projectId: input.projectId, deletedAt: null },
+    where: { id: input.id, organizationId: input.organizationId, deletedAt: null },
     select: { id: true },
   })
   if (!found) return null
@@ -117,14 +118,14 @@ export async function updatePromptSkill(
   })
 }
 
-/// 软删除(先校验归属);不属于该项目返回 null
+/// 软删除(先校验归属);不属于该工作区返回 null
 export async function deletePromptSkill(
-  input: { projectId: string; id: string },
+  input: { organizationId: string; id: string },
   db: PromptSkillDatabase,
   now: Date,
 ): Promise<{ id: string } | null> {
   const found = await db.promptSkill.findFirst({
-    where: { id: input.id, projectId: input.projectId, deletedAt: null },
+    where: { id: input.id, organizationId: input.organizationId, deletedAt: null },
     select: { id: true },
   })
   if (!found) return null

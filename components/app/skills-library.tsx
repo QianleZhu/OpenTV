@@ -1,13 +1,10 @@
 "use client"
 
+// 技巧库管理(工作区级):在 workspace 增删改技巧。归当前活跃工作区,该工作区下所有画布的 Agent 可启用。
+// 走组织级 API /api/skills;编辑态有「返回列表」。
+
 import { useState } from "react"
-import {
-  ArrowLeft,
-  Loader2,
-  Plus,
-  Trash2,
-  Wand2,
-} from "lucide-react"
+import { ArrowLeft, Loader2, Plus, Trash2, Wand2 } from "lucide-react"
 import { useConfirm } from "@/components/ui/confirm-dialog"
 
 type SkillSummary = {
@@ -35,20 +32,14 @@ const inputCls =
 const textareaCls =
   "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-ink outline-none transition-colors placeholder:text-muted-foreground/50 hover:border-foreground/25 focus:border-foreground/40 font-mono"
 
-export function SkillsLibrary({
-  projectId,
-  initialItems,
-}: {
-  projectId: string
-  initialItems: SkillSummary[]
-}) {
+export function SkillsLibrary({ initialItems }: { initialItems: SkillSummary[] }) {
   const [items, setItems] = useState<SkillSummary[]>(initialItems)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const { confirm, dialog } = useConfirm()
 
-  const base = `/api/projects/${projectId}/skills`
+  const base = `/api/skills`
 
   async function refresh() {
     const res = await fetch(base)
@@ -79,13 +70,7 @@ export function SkillsLibrary({
 
   function startNew() {
     setError(null)
-    setDraft({
-      name: "",
-      description: "",
-      whenToUse: "",
-      category: "general",
-      body: "",
-    })
+    setDraft({ name: "", description: "", whenToUse: "", category: "general", body: "" })
   }
 
   async function save() {
@@ -119,10 +104,7 @@ export function SkillsLibrary({
   }
 
   async function remove(id: string) {
-    const ok = await confirm({
-      title: "确定删除此技巧？",
-      danger: true,
-    })
+    const ok = await confirm({ title: "确定删除此技巧？", danger: true })
     if (!ok) return
     setBusy(true)
     try {
@@ -244,7 +226,7 @@ export function SkillsLibrary({
         <div>
           <h2 className="font-heading text-2xl font-semibold tracking-tight text-ink">技巧库 (Skills)</h2>
           <p className="mt-1.5 text-sm text-muted-foreground">
-            把常用的提示词模板、创作手艺沉淀在这里，让 Agent 在对话中调用。
+            把常用的提示词模板、创作手艺沉淀在这里——本工作区共享,画布里的 Agent 可在配置中启用。
           </p>
         </div>
         <button
@@ -276,10 +258,7 @@ export function SkillsLibrary({
               key={item.id}
               className="group relative flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-3.5 shadow-sm transition-all hover:border-foreground/20 hover:shadow-md"
             >
-              <button
-                onClick={() => openEdit(item.id)}
-                className="flex min-w-0 flex-1 items-center gap-3 text-left"
-              >
+              <button onClick={() => openEdit(item.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground transition-colors group-hover:text-ink">
                   <Wand2 className="h-5 w-5" />
                 </span>
