@@ -39,6 +39,7 @@ export function InfiniteCanvas(props: {
 }
 
 function CanvasInner({
+  projectId,
   projectName,
   initialGraph,
 }: {
@@ -194,7 +195,7 @@ function CanvasInner({
             className="relative h-full shrink-0 overflow-hidden border-l border-border bg-card"
           >
             <div className="absolute inset-y-0 right-0 w-[384px]">
-              <CanvasAgentPanel onClose={() => setAgentOpen(false)} />
+              <CanvasAgentPanel projectId={projectId} onClose={() => setAgentOpen(false)} />
             </div>
           </motion.aside>
         )}
