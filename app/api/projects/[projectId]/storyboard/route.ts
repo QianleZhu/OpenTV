@@ -7,7 +7,8 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { findAccessibleProject } from "@/lib/workflow/project-access"
-import { getStoryboard, setStoryboardStage, startStoryboard } from "@/lib/script/store"
+import { getStoryboard, patchStoryboard, startStoryboard } from "@/lib/script/store"
+import type { ScriptAsset, Shot } from "@/lib/script/types"
 
 export const maxDuration = 300
 
@@ -53,12 +54,15 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   const { projectId } = await params
   const g = await guard(request, projectId)
   if (g.error) return g.error
-  const body = (await request.json().catch(() => null)) as { nodeId?: string; stage?: number } | null
+  const body = (await request.json().catch(() => null)) as
+    | { nodeId?: string; stage?: number; shots?: Shot[]; assets?: ScriptAsset[] }
+    | null
   const nodeId = body?.nodeId?.trim()
-  const stage = body?.stage
-  if (!nodeId || typeof stage !== "number") {
-    return NextResponse.json({ error: "参数不合法" }, { status: 400 })
-  }
-  await setStoryboardStage(projectId, nodeId, stage)
+  if (!nodeId) return NextResponse.json({ error: "缺少 nodeId" }, { status: 400 })
+  await patchStoryboard(projectId, nodeId, {
+    stage: typeof body?.stage === "number" ? body.stage : undefined,
+    shots: Array.isArray(body?.shots) ? body.shots : undefined,
+    assets: Array.isArray(body?.assets) ? body.assets : undefined,
+  })
   return NextResponse.json({ ok: true })
 }

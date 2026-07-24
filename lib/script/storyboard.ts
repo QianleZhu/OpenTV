@@ -10,7 +10,7 @@
 import { generateText, jsonSchema, Output, type JSONSchema7 } from "ai"
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph"
 import { getAgentModel } from "@/lib/ai/agent-model"
-import type { ScriptAsset, Shot } from "./types"
+import { SHOT_SIZES, type ScriptAsset, type Shot } from "./types"
 import {
   ASSET_SYSTEM,
   assetUser,
@@ -48,7 +48,7 @@ const SHOT_ITEM: JSONSchema7 = {
   properties: {
     duration: { type: "number", description: "镜头时长(秒),3–10" },
     scene: { type: "string", description: "画面描述;用到的资产用其规范名(逐字)" },
-    shotSize: { type: "string", description: "景别(远景/全景/中景/近景/特写…)" },
+    shotSize: { type: "string", enum: [...SHOT_SIZES], description: "景别(枚举)" },
     mood: { type: "string", description: "光影氛围(时间/色调/光线/情绪)" },
     dialogue: { type: "string", description: "对白/旁白,格式「角色:台词」;没有则空字符串" },
     sfx: { type: "string", description: "音效" },

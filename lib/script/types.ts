@@ -2,6 +2,23 @@
 
 export type AssetKind = "character" | "scene" | "prop"
 
+/// 景别枚举(由远及近 + 人物取景),AI 输出与 UI 下拉共用。
+export const SHOT_SIZES = [
+  "大远景",
+  "远景",
+  "全景",
+  "中远景",
+  "中景",
+  "中近景",
+  "近景",
+  "特写",
+  "大特写",
+  "头肩景",
+  "半身景",
+  "全身景",
+] as const
+export type ShotSize = (typeof SHOT_SIZES)[number]
+
 /// 资产:人物 / 场景 / 道具。name 是规范名(镜头描述里逐字引用 + 高亮),后续据此生成定妆/场景图。
 export type ScriptAsset = {
   id: string

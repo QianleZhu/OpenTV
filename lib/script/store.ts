@@ -35,11 +35,18 @@ export async function getStoryboard(projectId: string, nodeId: string): Promise<
   return row ? toRecord(row) : null
 }
 
-export async function setStoryboardStage(projectId: string, nodeId: string, stage: number): Promise<void> {
-  await prisma.storyboard.update({
-    where: { projectId_nodeId: { projectId, nodeId } },
-    data: { stage },
-  })
+/// 编辑落库:更新提供的字段(阶段 / 分镜 / 资产)。工作台改分镜、切阶段都走这里。
+export async function patchStoryboard(
+  projectId: string,
+  nodeId: string,
+  patch: { stage?: number; shots?: Shot[]; assets?: ScriptAsset[] },
+): Promise<void> {
+  const data: Prisma.StoryboardUpdateInput = {}
+  if (typeof patch.stage === "number") data.stage = patch.stage
+  if (patch.shots) data.shots = patch.shots as unknown as Prisma.InputJsonValue
+  if (patch.assets) data.assets = patch.assets as unknown as Prisma.InputJsonValue
+  if (Object.keys(data).length === 0) return
+  await prisma.storyboard.update({ where: { projectId_nodeId: { projectId, nodeId } }, data })
 }
 
 /// 开始生成:写 running 记录并「分离执行」实际生成(不 await),立即返回 running 记录。

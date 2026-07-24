@@ -11,7 +11,7 @@ import { useNodeConnections, useNodesData, useReactFlow, type NodeProps } from "
 import { ArrowRight, ArrowUp, Check, ChevronDown, FileText, Languages, List, Loader2, ScrollText, Sparkles, User, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
-import type { ScriptData, StoryboardRecord } from "@/lib/script/types"
+import type { ScriptAsset, ScriptData, Shot, StoryboardRecord } from "@/lib/script/types"
 import { useCanvas } from "../canvas-context"
 import { NodePorts } from "./node-ports"
 import { ScriptWorkbench } from "./script-workbench"
@@ -145,16 +145,26 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     }
   }
 
-  const patchStage = async (next: number) => {
-    setSb((prev) => (prev ? { ...prev, stage: next } : prev))
+  // 工作台的编辑落库:阶段切换 / 分镜编辑 / 资产编辑,乐观更新本地再 PATCH。
+  const applyPatch = async (patch: { stage?: number; shots?: Shot[]; assets?: ScriptAsset[] }) => {
+    setSb((prev) =>
+      prev
+        ? {
+            ...prev,
+            ...(typeof patch.stage === "number" ? { stage: patch.stage } : {}),
+            ...(patch.shots ? { shots: patch.shots } : {}),
+            ...(patch.assets ? { assets: patch.assets } : {}),
+          }
+        : prev,
+    )
     try {
       await fetch(`/api/projects/${projectId}/storyboard`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nodeId: id, stage: next }),
+        body: JSON.stringify({ nodeId: id, ...patch }),
       })
     } catch {
-      /* 进度是次要状态,失败静默(下次读会纠正) */
+      /* 编辑落库失败静默(下次读会纠正) */
     }
   }
 
@@ -364,9 +374,9 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
         <ScriptWorkbench
           data={wbData}
           onClose={() => setOpen(false)}
-          onChange={(patch) => {
-            if (typeof patch.stage === "number") void patchStage(patch.stage)
-          }}
+          onChange={(patch) =>
+            void applyPatch({ stage: patch.stage, shots: patch.shots, assets: patch.assets })
+          }
         />
       )}
     </div>
