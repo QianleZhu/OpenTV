@@ -89,7 +89,7 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
         position="bottom-right"
         minWidth={260}
         minHeight={160}
-        className="!left-auto !right-1.5 !top-auto !bottom-1.5 !transform-none !border-none !bg-transparent"
+        className="!left-auto !right-1.5 !top-auto !bottom-1.5 !z-20 !transform-none !border-none !bg-transparent"
         style={{ width: 14, height: 14 }}
       >
         <svg
@@ -151,8 +151,8 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
         />
       </div>
 
-      {/* 富文本正文(编辑区,不拖;撑满剩余高度可滚动) */}
-      <div className="nodrag nowheel min-h-0 flex-1 overflow-y-auto px-3 py-2.5">
+      {/* 富文本正文(编辑区,不拖;撑满剩余高度可滚动;文本光标而非拖动手型) */}
+      <div className="nodrag nowheel min-h-0 flex-1 cursor-text overflow-y-auto px-3 py-2.5">
         <EditorContent editor={editor} className="h-full" />
       </div>
 
