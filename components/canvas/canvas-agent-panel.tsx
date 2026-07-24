@@ -66,6 +66,7 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
     index: 0,
   })
   const fileRef = useRef<HTMLInputElement>(null)
+  const taRef = useRef<HTMLTextAreaElement>(null)
   const { scrollerRef, contentRef, scrollToBottom } = useStickToBottom<HTMLDivElement, HTMLDivElement>()
 
   const { data: session } = useSession()
@@ -141,6 +142,14 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
       alive = false
     }
   }, [projectId, setMessages, scrollToBottom])
+
+  // 输入框自动增高:内容变多时上抬(min-h 保底约 3 行不挤),到上限再内部滚动
+  useEffect(() => {
+    const el = taRef.current
+    if (!el) return
+    el.style.height = "auto"
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`
+  }, [input])
 
   const pickModel = (value: string) => {
     setModel(value)
@@ -441,6 +450,7 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
             </div>
           )}
           <textarea
+            ref={taRef}
             value={input}
             onChange={(e) => onInputChange(e.target.value)}
             onKeyDown={(e) => {
@@ -473,7 +483,7 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
             }}
             rows={1}
             placeholder="说点什么…(输入 / 引用技巧;Enter 发送)"
-            className="max-h-40 w-full resize-none bg-transparent text-sm text-ink outline-none placeholder:text-muted-foreground/50"
+            className="min-h-[4.25rem] max-h-40 w-full resize-none overflow-y-auto bg-transparent text-sm leading-relaxed text-ink outline-none placeholder:text-muted-foreground/50"
           />
           <div className="mt-1.5 flex items-center justify-between">
             <button
