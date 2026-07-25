@@ -22,7 +22,7 @@ export async function POST(
   if (!project) return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
 
   const body = (await request.json().catch(() => null)) as
-    | { nodeId?: string; assetId?: string; prompt?: string; model?: string }
+    | { nodeId?: string; assetId?: string; prompt?: string; model?: string; imageUrls?: string[] }
     | null
   const nodeId = body?.nodeId?.trim()
   const assetId = body?.assetId?.trim()
@@ -31,7 +31,11 @@ export async function POST(
   if (!prompt) return NextResponse.json({ error: "缺少生图提示词" }, { status: 400 })
 
   try {
-    const imageUrl = await generateAssetImage(projectId, { prompt, model: body?.model })
+    const imageUrl = await generateAssetImage(projectId, {
+      prompt,
+      model: body?.model,
+      imageUrls: Array.isArray(body?.imageUrls) ? body.imageUrls : undefined,
+    })
     await patchAsset(projectId, nodeId, assetId, { imageUrl })
     return NextResponse.json({ imageUrl }, { headers: { "Cache-Control": "no-store" } })
   } catch (e) {

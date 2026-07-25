@@ -184,14 +184,17 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     }
   }
 
-  const generateAsset = async (assetId: string, model?: string) => {
+  const generateAsset = async (
+    assetId: string,
+    opts?: { model?: string; prompt?: string; refImages?: string[] },
+  ) => {
     const asset = sb?.assets.find((a) => a.id === assetId)
     if (!asset) return
-    const prompt = (asset.imagePrompt || asset.description || asset.name || "").trim()
+    const prompt = (opts?.prompt || asset.imagePrompt || asset.description || asset.name || "").trim()
     const res = await fetch(`/api/projects/${projectId}/storyboard/asset-image`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nodeId: id, assetId, prompt, model }),
+      body: JSON.stringify({ nodeId: id, assetId, prompt, model: opts?.model, imageUrls: opts?.refImages }),
     })
     if (!res.ok) {
       const j = (await res.json().catch(() => null)) as { error?: string } | null
@@ -206,6 +209,12 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const uploadAsset = async (assetId: string, file: File) => {
     const r = await uploadMedia(projectId, file)
     await patchAssetLocal(assetId, { imageUrl: r.url })
+  }
+
+  // 上传参考图(img2img):只回 URL,不改 imageUrl
+  const uploadRef = async (file: File) => {
+    const r = await uploadMedia(projectId, file)
+    return r.url
   }
 
   // 「剧本生成分镜脚本」:在本节点前面(左侧)自动建一个文本节点并连到输入端口
@@ -420,6 +429,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
           onPatchAsset={(assetId, patch) => void patchAssetLocal(assetId, patch)}
           onGenerateAsset={generateAsset}
           onUploadAsset={uploadAsset}
+          onUploadRef={uploadRef}
         />
       )}
     </div>

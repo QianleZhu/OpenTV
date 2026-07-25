@@ -8,7 +8,7 @@
 
 import { useEffect, useState } from "react"
 import { createPortal } from "react-dom"
-import { ArrowRight, Check, ChevronLeft, Loader2, Plus, Sparkles, Trash2, Upload, X } from "lucide-react"
+import { ArrowRight, Check, ChevronDown, ChevronLeft, Image as ImageIcon, Loader2, Plus, Sparkles, Trash2, Upload, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
 import { SHOT_SIZES, type AssetKind, type ScriptAsset, type ScriptData, type Shot } from "@/lib/script/types"
@@ -53,6 +53,13 @@ function Highlighted({ text, names }: { text: string; names: string[] }) {
   )
 }
 
+export type AssetActions = {
+  onPatchAsset: (assetId: string, patch: Partial<ScriptAsset>) => void
+  onGenerateAsset: (assetId: string, opts?: { model?: string; prompt?: string; refImages?: string[] }) => Promise<void>
+  onUploadAsset: (assetId: string, file: File) => Promise<void>
+  onUploadRef: (file: File) => Promise<string>
+}
+
 export function ScriptWorkbench({
   data,
   onClose,
@@ -60,14 +67,12 @@ export function ScriptWorkbench({
   onPatchAsset,
   onGenerateAsset,
   onUploadAsset,
+  onUploadRef,
 }: {
   data: ScriptData
   onClose: () => void
   onChange: (patch: Partial<ScriptData>) => void
-  onPatchAsset: (assetId: string, patch: Partial<ScriptAsset>) => void
-  onGenerateAsset: (assetId: string, model?: string) => Promise<void>
-  onUploadAsset: (assetId: string, file: File) => Promise<void>
-}) {
+} & AssetActions) {
   const stage = data.stage ?? 1
   const shots = data.shots ?? []
   const assets = data.assets ?? []
@@ -166,6 +171,7 @@ export function ScriptWorkbench({
             onPatchAsset={onPatchAsset}
             onGenerateAsset={onGenerateAsset}
             onUploadAsset={onUploadAsset}
+            onUploadRef={onUploadRef}
           />
         )}
         {stage === 3 && <PromptList shots={shots} names={assetNames} />}
@@ -586,22 +592,17 @@ function DialogueEditor({
   )
 }
 
-/* ── 阶段2:资产(人物/场景/道具)—— AI 生图 / 上传 / 编辑 ── */
+/* ── 阶段2:资产(人物/场景/道具)—— 卡片选中 → 抽屉(AI 生图 / 上传 / 编辑) ── */
 function AssetGrid({
   assets,
   onPatchAsset,
   onGenerateAsset,
   onUploadAsset,
-}: {
-  assets: ScriptAsset[]
-  onPatchAsset: (assetId: string, patch: Partial<ScriptAsset>) => void
-  onGenerateAsset: (assetId: string, model?: string) => Promise<void>
-  onUploadAsset: (assetId: string, file: File) => Promise<void>
-}) {
+  onUploadRef,
+}: { assets: ScriptAsset[] } & AssetActions) {
   const [editing, setEditing] = useState<string | null>(null)
   const [busy, setBusy] = useState<Set<string>>(new Set())
   const [err, setErr] = useState<string | null>(null)
-  const [model, setModel] = useState(IMAGE_MODELS[0]?.value)
 
   const run = async (id: string, fn: () => Promise<void>) => {
     setErr(null)
@@ -618,8 +619,6 @@ function AssetGrid({
       })
     }
   }
-  const gen = (id: string) => run(id, () => onGenerateAsset(id, model))
-  const upload = (id: string, f: File) => run(id, () => onUploadAsset(id, f))
 
   const editingAsset = assets.find((a) => a.id === editing) ?? null
 
@@ -643,9 +642,8 @@ function AssetGrid({
                   key={a.id}
                   asset={a}
                   busy={busy.has(a.id)}
-                  onGenerate={() => gen(a.id)}
-                  onUpload={(f) => upload(a.id, f)}
-                  onEdit={() => setEditing(a.id)}
+                  active={editing === a.id}
+                  onClick={() => setEditing(a.id)}
                 />
               ))}
             </div>
@@ -658,33 +656,40 @@ function AssetGrid({
           key={editingAsset.id}
           asset={editingAsset}
           busy={busy.has(editingAsset.id)}
-          model={model}
-          onModelChange={setModel}
           onClose={() => setEditing(null)}
           onPatch={(p) => onPatchAsset(editingAsset.id, p)}
-          onGenerate={() => gen(editingAsset.id)}
-          onUpload={(f) => upload(editingAsset.id, f)}
+          onGenerate={(opts) => run(editingAsset.id, () => onGenerateAsset(editingAsset.id, opts))}
+          onUpload={(f) => run(editingAsset.id, () => onUploadAsset(editingAsset.id, f))}
+          onUploadRef={onUploadRef}
+          onError={setErr}
         />
       )}
     </div>
   )
 }
 
+/* 卡片:整卡可点选 → 展开抽屉;hover 高亮 + 小手;无图显骨架 */
 function AssetCard({
   asset,
   busy,
-  onGenerate,
-  onUpload,
-  onEdit,
+  active,
+  onClick,
 }: {
   asset: ScriptAsset
   busy: boolean
-  onGenerate: () => void
-  onUpload: (f: File) => void
-  onEdit: () => void
+  active: boolean
+  onClick: () => void
 }) {
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm transition-shadow hover:shadow-md">
+    <button
+      onClick={onClick}
+      className={cn(
+        "group block overflow-hidden rounded-xl border bg-card text-left shadow-sm transition-all",
+        active
+          ? "border-foreground ring-2 ring-foreground/15"
+          : "border-border hover:border-foreground/30 hover:shadow-md hover:ring-1 hover:ring-foreground/10",
+      )}
+    >
       <div className="relative flex aspect-square items-center justify-center overflow-hidden bg-background">
         {busy ? (
           <div className="flex flex-col items-center gap-2 text-muted-foreground">
@@ -692,73 +697,70 @@ function AssetCard({
             <span className="text-xs">生成中…</span>
           </div>
         ) : asset.imageUrl ? (
-          <button onClick={onEdit} className="h-full w-full">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={asset.imageUrl} alt={asset.name} className="h-full w-full object-cover" />
-          </button>
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={asset.imageUrl}
+            alt={asset.name}
+            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+          />
         ) : (
-          <button onClick={onGenerate} className="flex flex-col items-center gap-1.5 text-muted-foreground transition-colors hover:text-ink">
-            <Sparkles className="h-5 w-5" />
-            <span className="text-xs">生成图片</span>
-          </button>
+          // 骨架态
+          <div className="flex w-full flex-col items-center gap-3 px-6">
+            <ImageIcon className="h-6 w-6 text-muted-foreground/30" />
+            <div className="w-full space-y-1.5">
+              <div className="h-2 w-3/4 rounded bg-muted" />
+              <div className="h-2 w-full rounded bg-muted" />
+              <div className="h-2 w-1/2 rounded bg-muted" />
+            </div>
+          </div>
         )}
       </div>
       <div className="p-3">
-        <button onClick={onEdit} className="block w-full text-left">
-          <p className="truncate text-sm font-medium text-ink">{asset.name}</p>
-          {asset.description && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{asset.description}</p>}
-        </button>
-        <div className="mt-2 flex items-center gap-1">
-          <button
-            onClick={onGenerate}
-            disabled={busy}
-            className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-border py-1 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:text-ink disabled:opacity-40"
-          >
-            <Sparkles className="h-3 w-3" />
-            {asset.imageUrl ? "重新生成" : "生成"}
-          </button>
-          <label className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg border border-border py-1 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:text-ink">
-            <Upload className="h-3 w-3" />
-            上传
-            <input
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0]
-                if (f) onUpload(f)
-                e.target.value = ""
-              }}
-            />
-          </label>
-        </div>
+        <p className="truncate text-sm font-medium text-ink">{asset.name}</p>
+        {asset.description && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{asset.description}</p>}
       </div>
-    </div>
+    </button>
   )
 }
 
+/* 编辑抽屉:形象(生成/上传)+ 模型(组件下拉)+ 参考图(img2img)+ 名称 + 生图提示词 */
 function AssetDrawer({
   asset,
   busy,
-  model,
-  onModelChange,
   onClose,
   onPatch,
   onGenerate,
   onUpload,
+  onUploadRef,
+  onError,
 }: {
   asset: ScriptAsset
   busy: boolean
-  model?: string
-  onModelChange: (v: string) => void
   onClose: () => void
   onPatch: (patch: Partial<ScriptAsset>) => void
-  onGenerate: () => void
+  onGenerate: (opts: { model?: string; prompt?: string; refImages?: string[] }) => void
   onUpload: (f: File) => void
+  onUploadRef: (f: File) => Promise<string>
+  onError: (msg: string) => void
 }) {
   const [name, setName] = useState(asset.name)
   const [prompt, setPrompt] = useState(asset.imagePrompt ?? "")
+  const [model, setModel] = useState(IMAGE_MODELS[0]?.value)
+  const [refs, setRefs] = useState<string[]>([])
+  const [refBusy, setRefBusy] = useState(false)
   const dirty = name !== asset.name || prompt !== (asset.imagePrompt ?? "")
+
+  const addRef = async (f: File) => {
+    setRefBusy(true)
+    try {
+      const url = await onUploadRef(f)
+      setRefs((r) => [...r, url])
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "参考图上传失败")
+    } finally {
+      setRefBusy(false)
+    }
+  }
 
   return (
     <>
@@ -788,32 +790,22 @@ function AssetDrawer({
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={asset.imageUrl} alt={asset.name} className="h-full w-full object-contain" />
               ) : (
-                <span className="text-xs text-muted-foreground/60">暂无图,点下方生成或上传</span>
+                <div className="flex flex-col items-center gap-2 text-muted-foreground/40">
+                  <ImageIcon className="h-7 w-7" />
+                  <span className="text-xs">暂无图,填提示词后生成或上传</span>
+                </div>
               )}
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <button
-                onClick={onGenerate}
+                onClick={() => onGenerate({ model, prompt, refImages: refs })}
                 disabled={busy}
                 className="flex items-center gap-1.5 rounded-lg bg-ink px-3 py-1.5 text-xs font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 {asset.imageUrl ? "重新生成" : "生成图片"}
               </button>
-              {/* 生图模型(目前仅 gpt-image-2) */}
-              <select
-                value={model}
-                onChange={(e) => onModelChange(e.target.value)}
-                disabled={busy}
-                title="生图模型"
-                className="rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-muted-foreground outline-none focus:border-foreground disabled:opacity-40"
-              >
-                {IMAGE_MODELS.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
+              <Dropdown value={model} options={IMAGE_MODELS} disabled={busy} onChange={setModel} />
               <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-ink">
                 <Upload className="h-3.5 w-3.5" />
                 上传
@@ -824,6 +816,39 @@ function AssetDrawer({
                   onChange={(e) => {
                     const f = e.target.files?.[0]
                     if (f) onUpload(f)
+                    e.target.value = ""
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* 参考图(img2img,可选) */}
+          <div>
+            <p className="mb-1.5 text-xs text-muted-foreground">参考图(可选,锁形象)</p>
+            <div className="flex flex-wrap gap-2">
+              {refs.map((u, i) => (
+                <div key={i} className="relative h-16 w-16 overflow-hidden rounded-lg border border-border">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={u} alt="参考图" className="h-full w-full object-cover" />
+                  <button
+                    onClick={() => setRefs((r) => r.filter((_, j) => j !== i))}
+                    className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded bg-background/80 text-muted-foreground hover:text-destructive"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+              <label className="flex h-16 w-16 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-border text-muted-foreground transition-colors hover:border-foreground/30 hover:text-ink">
+                {refBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                <span className="text-[10px]">参考图</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    if (f) void addRef(f)
                     e.target.value = ""
                   }}
                 />
@@ -871,6 +896,57 @@ function AssetDrawer({
   )
 }
 
+/* 轻量下拉组件(替代原生 select) */
+function Dropdown({
+  value,
+  options,
+  onChange,
+  disabled,
+}: {
+  value?: string
+  options: { value: string; label: string }[]
+  onChange: (v: string) => void
+  disabled?: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const cur = options.find((o) => o.value === value)?.label ?? "选择"
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => setOpen((o) => !o)}
+        className="flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:text-ink disabled:opacity-40"
+      >
+        {cur}
+        <ChevronDown className="h-3 w-3" />
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-[70]" onClick={() => setOpen(false)} />
+          <div className="absolute left-0 top-full z-[71] mt-1 min-w-[150px] rounded-lg border border-border bg-card p-1 shadow-lg">
+            {options.map((o) => (
+              <button
+                key={o.value}
+                type="button"
+                onClick={() => {
+                  onChange(o.value)
+                  setOpen(false)
+                }}
+                className={cn(
+                  "flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent",
+                  o.value === value ? "text-ink" : "text-muted-foreground",
+                )}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
 /* ── 阶段3:合成提示词 ── */
 function PromptList({ shots, names }: { shots: Shot[]; names: string[] }) {
   return (
