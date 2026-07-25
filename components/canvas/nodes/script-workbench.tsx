@@ -100,8 +100,37 @@ export function ScriptWorkbench({
     n === 1
       ? `${shots.length} 个镜头已就绪`
       : n === 2
-        ? `${generated}/${assets.length} 已生成`
+        ? `${generated}/${assets.length} 已生成${assets.length - generated > 0 ? `、还差 ${assets.length - generated} 个` : ""}`
         : `${composed}/${shots.length} 已合成`
+
+  // 阶段2 资产生图/上传的忙碌 + 错误 状态提升到这里,便于「一键生成所有资产」并发触发时
+  // 卡片/抽屉与批量共用同一套 spinner。
+  const [assetBusy, setAssetBusy] = useState<Set<string>>(new Set())
+  const [assetErr, setAssetErr] = useState<string | null>(null)
+  const runAsset = async (id: string, fn: () => Promise<void>) => {
+    setAssetErr(null)
+    setAssetBusy((p) => new Set(p).add(id))
+    try {
+      await fn()
+    } catch (e) {
+      setAssetErr(e instanceof Error ? e.message : "操作失败")
+    } finally {
+      setAssetBusy((p) => {
+        const n = new Set(p)
+        n.delete(id)
+        return n
+      })
+    }
+  }
+  const missingAssets = assets.filter((a) => !a.imageUrl)
+  const batchGenerate = async () => {
+    const queue = [...missingAssets]
+    // 并发 3 个 worker,避免一次打太多生图请求
+    const worker = async () => {
+      for (let a = queue.shift(); a; a = queue.shift()) await runAsset(a.id, () => onGenerateAsset(a.id))
+    }
+    await Promise.all([worker(), worker(), worker()])
+  }
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex flex-col bg-background">
@@ -171,6 +200,10 @@ export function ScriptWorkbench({
           <AssetGrid
             assets={assets}
             shots={shots}
+            busy={assetBusy}
+            err={assetErr}
+            runAsset={runAsset}
+            setErr={setAssetErr}
             onRenameSync={(oldName, newName) =>
               onChange({
                 shots: shots.map((s) => ({
@@ -211,24 +244,47 @@ export function ScriptWorkbench({
             </button>
           )}
         </div>
-        {stage < 3 ? (
-          <button
-            onClick={() => onChange({ stage: (stage + 1) as 2 | 3 })}
-            className="flex items-center gap-2 rounded-full bg-ink px-4 py-2 text-sm font-medium text-paper shadow-sm transition-opacity hover:opacity-90"
-          >
-            下一步:{stage === 1 ? "准备资产" : "合成提示词"}
-            <ArrowRight className="h-4 w-4" />
-          </button>
-        ) : (
-          <button
-            disabled
-            className="flex cursor-not-allowed items-center gap-2 rounded-full bg-ink/40 px-4 py-2 text-sm font-medium text-paper"
-            title="即将开放"
-          >
-            <Sparkles className="h-4 w-4" />
-            批量生视频
-          </button>
-        )}
+        <div className="flex items-center gap-3">
+          {/* 阶段2:一键并发生成所有缺图资产 */}
+          {stage === 2 && missingAssets.length > 0 && (
+            <>
+              <span className="flex items-center gap-1 text-xs text-[oklch(0.7_0.15_60)]">
+                <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                {missingAssets.length} 个资产缺设定图
+              </span>
+              <button
+                onClick={() => void batchGenerate()}
+                disabled={assetBusy.size > 0}
+                className="flex items-center gap-2 rounded-full border border-border px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-accent disabled:opacity-50"
+              >
+                {assetBusy.size > 0 ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Sparkles className="h-4 w-4" />
+                )}
+                {assetBusy.size > 0 ? "生成中…" : "一键生成所有资产"}
+              </button>
+            </>
+          )}
+          {stage < 3 ? (
+            <button
+              onClick={() => onChange({ stage: (stage + 1) as 2 | 3 })}
+              className="flex items-center gap-2 rounded-full bg-ink px-4 py-2 text-sm font-medium text-paper shadow-sm transition-opacity hover:opacity-90"
+            >
+              下一步:{stage === 1 ? "准备资产" : "合成提示词"}
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          ) : (
+            <button
+              disabled
+              className="flex cursor-not-allowed items-center gap-2 rounded-full bg-ink/40 px-4 py-2 text-sm font-medium text-paper"
+              title="即将开放"
+            >
+              <Sparkles className="h-4 w-4" />
+              批量生视频
+            </button>
+          )}
+        </div>
       </footer>
     </div>,
     document.body,
@@ -609,6 +665,10 @@ function DialogueEditor({
 function AssetGrid({
   assets,
   shots,
+  busy,
+  err,
+  runAsset,
+  setErr,
   onRenameSync,
   onPatchAsset,
   onGenerateAsset,
@@ -618,28 +678,14 @@ function AssetGrid({
 }: {
   assets: ScriptAsset[]
   shots: Shot[]
+  busy: Set<string>
+  err: string | null
+  runAsset: (id: string, fn: () => Promise<void>) => Promise<void>
+  setErr: (msg: string | null) => void
   onRenameSync: (oldName: string, newName: string) => void
 } & AssetActions) {
   const [editing, setEditing] = useState<string | null>(null)
-  const [busy, setBusy] = useState<Set<string>>(new Set())
-  const [err, setErr] = useState<string | null>(null)
   const [sync, setSync] = useState<{ oldName: string; newName: string; shots: Shot[] } | null>(null)
-
-  const run = async (id: string, fn: () => Promise<void>) => {
-    setErr(null)
-    setBusy((prev) => new Set(prev).add(id))
-    try {
-      await fn()
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "操作失败")
-    } finally {
-      setBusy((prev) => {
-        const n = new Set(prev)
-        n.delete(id)
-        return n
-      })
-    }
-  }
 
   // 保存资产改动;若改了名且有分镜引用旧名,弹「同步替换分镜文本」
   const saveAsset = (assetId: string, patch: Partial<ScriptAsset>) => {
@@ -657,7 +703,7 @@ function AssetGrid({
   const editingAsset = assets.find((a) => a.id === editing) ?? null
 
   return (
-    <div className="mx-auto max-w-5xl space-y-8 px-6 py-6">
+    <div className="space-y-8 px-8 py-6">
       {err && (
         <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">{err}</p>
       )}
@@ -669,7 +715,7 @@ function AssetGrid({
               {KIND_LABEL[kind]}
               <span className="ml-2 text-xs font-normal text-muted-foreground">{list.length}</span>
             </h3>
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+            <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
               {list.map((a) => (
                 <AssetCard
                   key={a.id}
@@ -692,8 +738,8 @@ function AssetGrid({
           busy={busy.has(editingAsset.id)}
           onClose={() => setEditing(null)}
           onPatch={(p) => saveAsset(editingAsset.id, p)}
-          onGenerate={(opts) => run(editingAsset.id, () => onGenerateAsset(editingAsset.id, opts))}
-          onUpload={(f) => run(editingAsset.id, () => onUploadAsset(editingAsset.id, f))}
+          onGenerate={(opts) => runAsset(editingAsset.id, () => onGenerateAsset(editingAsset.id, opts))}
+          onUpload={(f) => runAsset(editingAsset.id, () => onUploadAsset(editingAsset.id, f))}
           onUploadRef={onUploadRef}
           onError={setErr}
         />
@@ -720,7 +766,7 @@ function AddAssetCard({ onClick }: { onClick: () => void }) {
   return (
     <button
       onClick={onClick}
-      className="flex aspect-square flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border text-muted-foreground transition-colors hover:border-foreground/30 hover:text-ink"
+      className="flex aspect-video flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border text-muted-foreground transition-colors hover:border-foreground/30 hover:text-ink"
     >
       <Plus className="h-6 w-6" />
       <span className="text-xs">新增</span>
@@ -832,7 +878,7 @@ function AssetCard({
           : "border-border hover:border-foreground/30 hover:shadow-md hover:ring-1 hover:ring-foreground/10",
       )}
     >
-      <div className="relative flex aspect-square items-center justify-center overflow-hidden bg-background">
+      <div className="relative flex aspect-video items-center justify-center overflow-hidden bg-background">
         {busy ? (
           <div className="flex flex-col items-center gap-2 text-muted-foreground">
             <Loader2 className="h-5 w-5 animate-spin text-vermilion" />
