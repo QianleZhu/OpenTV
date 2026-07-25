@@ -6,7 +6,7 @@
 // 数据来自 data(脚本节点提交后由 AI 生成);编辑经 onChange({shots|assets|stage}) 落库。
 // 待接:资产逐个生成图(阶段2)、最终提示词合成(阶段3)、批量生视频——现均为占位。
 
-import { useEffect, useState } from "react"
+import { Fragment, useEffect, useState } from "react"
 import { createPortal } from "react-dom"
 import { ArrowRight, Check, ChevronDown, ChevronLeft, Image as ImageIcon, Loader2, Plus, Sparkles, Trash2, Upload, X } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -58,6 +58,7 @@ export type AssetActions = {
   onGenerateAsset: (assetId: string, opts?: { model?: string; prompt?: string; refImages?: string[] }) => Promise<void>
   onUploadAsset: (assetId: string, file: File) => Promise<void>
   onUploadRef: (file: File) => Promise<string>
+  onAddAsset: (kind: AssetKind) => Promise<string>
 }
 
 export function ScriptWorkbench({
@@ -68,6 +69,7 @@ export function ScriptWorkbench({
   onGenerateAsset,
   onUploadAsset,
   onUploadRef,
+  onAddAsset,
 }: {
   data: ScriptData
   onClose: () => void
@@ -168,10 +170,21 @@ export function ScriptWorkbench({
         {stage === 2 && (
           <AssetGrid
             assets={assets}
+            shots={shots}
+            onRenameSync={(oldName, newName) =>
+              onChange({
+                shots: shots.map((s) => ({
+                  ...s,
+                  scene: s.scene ? s.scene.split(oldName).join(newName) : s.scene,
+                  dialogue: s.dialogue ? s.dialogue.split(oldName).join(newName) : s.dialogue,
+                })),
+              })
+            }
             onPatchAsset={onPatchAsset}
             onGenerateAsset={onGenerateAsset}
             onUploadAsset={onUploadAsset}
             onUploadRef={onUploadRef}
+            onAddAsset={onAddAsset}
           />
         )}
         {stage === 3 && <PromptList shots={shots} names={assetNames} />}
@@ -595,14 +608,22 @@ function DialogueEditor({
 /* ── 阶段2:资产(人物/场景/道具)—— 卡片选中 → 抽屉(AI 生图 / 上传 / 编辑) ── */
 function AssetGrid({
   assets,
+  shots,
+  onRenameSync,
   onPatchAsset,
   onGenerateAsset,
   onUploadAsset,
   onUploadRef,
-}: { assets: ScriptAsset[] } & AssetActions) {
+  onAddAsset,
+}: {
+  assets: ScriptAsset[]
+  shots: Shot[]
+  onRenameSync: (oldName: string, newName: string) => void
+} & AssetActions) {
   const [editing, setEditing] = useState<string | null>(null)
   const [busy, setBusy] = useState<Set<string>>(new Set())
   const [err, setErr] = useState<string | null>(null)
+  const [sync, setSync] = useState<{ oldName: string; newName: string; shots: Shot[] } | null>(null)
 
   const run = async (id: string, fn: () => Promise<void>) => {
     setErr(null)
@@ -620,6 +641,19 @@ function AssetGrid({
     }
   }
 
+  // 保存资产改动;若改了名且有分镜引用旧名,弹「同步替换分镜文本」
+  const saveAsset = (assetId: string, patch: Partial<ScriptAsset>) => {
+    const oldName = assets.find((a) => a.id === assetId)?.name
+    onPatchAsset(assetId, patch)
+    const newName = patch.name
+    if (oldName && newName && oldName !== newName) {
+      const hit = shots.filter((s) => s.scene?.includes(oldName) || s.dialogue?.includes(oldName))
+      if (hit.length) setSync({ oldName, newName, shots: hit })
+    }
+  }
+
+  const add = async (kind: AssetKind) => setEditing(await onAddAsset(kind))
+
   const editingAsset = assets.find((a) => a.id === editing) ?? null
 
   return (
@@ -629,7 +663,6 @@ function AssetGrid({
       )}
       {KIND_ORDER.map((kind) => {
         const list = assets.filter((a) => a.kind === kind)
-        if (list.length === 0) return null
         return (
           <section key={kind}>
             <h3 className="mb-3 text-sm font-semibold tracking-tight text-ink">
@@ -646,6 +679,7 @@ function AssetGrid({
                   onClick={() => setEditing(a.id)}
                 />
               ))}
+              <AddAssetCard onClick={() => void add(kind)} />
             </div>
           </section>
         )
@@ -657,14 +691,122 @@ function AssetGrid({
           asset={editingAsset}
           busy={busy.has(editingAsset.id)}
           onClose={() => setEditing(null)}
-          onPatch={(p) => onPatchAsset(editingAsset.id, p)}
+          onPatch={(p) => saveAsset(editingAsset.id, p)}
           onGenerate={(opts) => run(editingAsset.id, () => onGenerateAsset(editingAsset.id, opts))}
           onUpload={(f) => run(editingAsset.id, () => onUploadAsset(editingAsset.id, f))}
           onUploadRef={onUploadRef}
           onError={setErr}
         />
       )}
+
+      {sync && (
+        <RenameSyncModal
+          oldName={sync.oldName}
+          newName={sync.newName}
+          shots={sync.shots}
+          onCancel={() => setSync(null)}
+          onConfirm={() => {
+            onRenameSync(sync.oldName, sync.newName)
+            setSync(null)
+          }}
+        />
+      )}
     </div>
+  )
+}
+
+/* 新增资产卡(虚线 +新增) */
+function AddAssetCard({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="flex aspect-square flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border text-muted-foreground transition-colors hover:border-foreground/30 hover:text-ink"
+    >
+      <Plus className="h-6 w-6" />
+      <span className="text-xs">新增</span>
+    </button>
+  )
+}
+
+/* 改名 → 同步替换分镜文本弹窗(参考图2) */
+function RenameSyncModal({
+  oldName,
+  newName,
+  shots,
+  onCancel,
+  onConfirm,
+}: {
+  oldName: string
+  newName: string
+  shots: Shot[]
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  return createPortal(
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-foreground/20 p-4" onClick={onCancel}>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[80vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-xl"
+      >
+        <header className="flex items-center justify-between border-b border-border px-5 py-3.5">
+          <span className="text-sm font-semibold text-ink">同步替换分镜文本?</span>
+          <button
+            onClick={onCancel}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </header>
+        <div className="min-h-0 flex-1 overflow-auto px-5 py-4">
+          <p className="mb-3 text-xs text-muted-foreground">检测到以下分镜文本命中了旧名称:</p>
+          <div className="space-y-2.5">
+            {shots.map((s) => {
+              const field = s.scene?.includes(oldName) ? s.scene : s.dialogue?.includes(oldName) ? s.dialogue : ""
+              return (
+                <div key={s.id} className="rounded-lg border border-border bg-background p-3 text-sm leading-relaxed text-ink">
+                  <NameDiff text={field ?? ""} oldName={oldName} newName={newName} />
+                </div>
+              )
+            })}
+          </div>
+        </div>
+        <footer className="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
+          <button
+            onClick={onCancel}
+            className="rounded-lg border border-border px-4 py-2 text-sm text-muted-foreground transition-colors hover:text-ink"
+          >
+            取消
+          </button>
+          <button
+            onClick={onConfirm}
+            className="rounded-lg bg-ink px-4 py-2 text-sm font-medium text-paper transition-opacity hover:opacity-90"
+          >
+            同步替换并保存
+          </button>
+        </footer>
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+/* 旧名(红删除线)→ 新名(蓝)的行内 diff */
+function NameDiff({ text, oldName, newName }: { text: string; oldName: string; newName: string }) {
+  const parts = text.split(oldName)
+  return (
+    <>
+      {parts.map((p, i) => (
+        <Fragment key={i}>
+          {p}
+          {i < parts.length - 1 && (
+            <>
+              <span className="rounded bg-destructive/10 px-0.5 text-destructive line-through">{oldName}</span>{" "}
+              <span className="rounded bg-vermilion/10 px-0.5 text-vermilion">{newName}</span>
+            </>
+          )}
+        </Fragment>
+      ))}
+    </>
   )
 }
 

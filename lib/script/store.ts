@@ -35,6 +35,17 @@ export async function getStoryboard(projectId: string, nodeId: string): Promise<
   return row ? toRecord(row) : null
 }
 
+/// 追加一个资产(读-改-写,避免与整块 assets 写抢覆盖)。
+export async function addAsset(projectId: string, nodeId: string, asset: ScriptAsset): Promise<void> {
+  const row = await prisma.storyboard.findUnique({ where: { projectId_nodeId: { projectId, nodeId } } })
+  if (!row) throw new Error("分镜记录不存在")
+  const assets = [...((row.assets as ScriptAsset[] | null) ?? []), asset]
+  await prisma.storyboard.update({
+    where: { projectId_nodeId: { projectId, nodeId } },
+    data: { assets: assets as unknown as Prisma.InputJsonValue },
+  })
+}
+
 /// 精准更新单个资产(读-改-写,避免与整块 assets 写抢覆盖)。生图/上传/改名都走这里。
 export async function patchAsset(
   projectId: string,

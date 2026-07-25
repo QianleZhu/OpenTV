@@ -11,7 +11,7 @@ import { useNodeConnections, useNodesData, useReactFlow, type NodeProps } from "
 import { ArrowRight, ArrowUp, Check, ChevronDown, FileText, Languages, List, Loader2, ScrollText, Sparkles, User, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
-import type { ScriptAsset, ScriptData, Shot, StoryboardRecord } from "@/lib/script/types"
+import type { AssetKind, ScriptAsset, ScriptData, Shot, StoryboardRecord } from "@/lib/script/types"
 import { useCanvas, uploadMedia } from "../canvas-context"
 import { NodePorts } from "./node-ports"
 import { ScriptWorkbench } from "./script-workbench"
@@ -215,6 +215,29 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const uploadRef = async (file: File) => {
     const r = await uploadMedia(projectId, file)
     return r.url
+  }
+
+  // 新增一个资产(追加到 assets),返回新 id 供工作台打开抽屉编辑
+  const addAssetHandler = async (kind: AssetKind): Promise<string> => {
+    const label = kind === "character" ? "人物" : kind === "scene" ? "场景" : "道具"
+    const newAsset: ScriptAsset = {
+      id: `a-${crypto.randomUUID().slice(0, 8)}`,
+      kind,
+      name: `新${label}`,
+      description: "",
+      imagePrompt: "",
+    }
+    setSb((prev) => (prev ? { ...prev, assets: [...prev.assets, newAsset] } : prev))
+    try {
+      await fetch(`/api/projects/${projectId}/storyboard`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nodeId: id, addAsset: newAsset }),
+      })
+    } catch {
+      /* 静默:下次读会纠正 */
+    }
+    return newAsset.id
   }
 
   // 「剧本生成分镜脚本」:在本节点前面(左侧)自动建一个文本节点并连到输入端口
@@ -430,6 +453,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
           onGenerateAsset={generateAsset}
           onUploadAsset={uploadAsset}
           onUploadRef={uploadRef}
+          onAddAsset={addAssetHandler}
         />
       )}
     </div>
