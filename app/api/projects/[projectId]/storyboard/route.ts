@@ -7,7 +7,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { findAccessibleProject } from "@/lib/workflow/project-access"
-import { addAsset, getStoryboard, patchAsset, patchStoryboard, startStoryboard } from "@/lib/script/store"
+import { addAsset, deleteAsset, getStoryboard, patchAsset, patchStoryboard, startStoryboard } from "@/lib/script/store"
 import type { ScriptAsset, Shot } from "@/lib/script/types"
 
 export const maxDuration = 300
@@ -63,6 +63,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         assetId?: string
         asset?: Partial<ScriptAsset>
         addAsset?: ScriptAsset
+        removeAssetId?: string
       }
     | null
   const nodeId = body?.nodeId?.trim()
@@ -70,6 +71,11 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   // 新增资产
   if (body?.addAsset) {
     await addAsset(projectId, nodeId, body.addAsset)
+    return NextResponse.json({ ok: true })
+  }
+  // 删除资产
+  if (body?.removeAssetId) {
+    await deleteAsset(projectId, nodeId, body.removeAssetId)
     return NextResponse.json({ ok: true })
   }
   // 单个资产精准更新(改名 / 改生图提示词 / 上传图)走 patchAsset,避免与整块写抢覆盖

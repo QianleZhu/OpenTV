@@ -6,7 +6,7 @@
 // 数据来自 data(脚本节点提交后由 AI 生成);编辑经 onChange({shots|assets|stage}) 落库。
 // 待接:资产逐个生成图(阶段2)、最终提示词合成(阶段3)、批量生视频——现均为占位。
 
-import { Fragment, useEffect, useState } from "react"
+import { Fragment, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { ArrowRight, Check, ChevronDown, ChevronLeft, Image as ImageIcon, Loader2, Plus, Sparkles, Trash2, Upload, X } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -59,6 +59,7 @@ export type AssetActions = {
   onUploadAsset: (assetId: string, file: File) => Promise<void>
   onUploadRef: (file: File) => Promise<string>
   onAddAsset: (kind: AssetKind) => Promise<string>
+  onDeleteAsset: (assetId: string) => Promise<void>
 }
 
 export function ScriptWorkbench({
@@ -70,6 +71,7 @@ export function ScriptWorkbench({
   onUploadAsset,
   onUploadRef,
   onAddAsset,
+  onDeleteAsset,
 }: {
   data: ScriptData
   onClose: () => void
@@ -218,6 +220,7 @@ export function ScriptWorkbench({
             onUploadAsset={onUploadAsset}
             onUploadRef={onUploadRef}
             onAddAsset={onAddAsset}
+            onDeleteAsset={onDeleteAsset}
           />
         )}
         {stage === 3 && <PromptList shots={shots} names={assetNames} />}
@@ -675,6 +678,7 @@ function AssetGrid({
   onUploadAsset,
   onUploadRef,
   onAddAsset,
+  onDeleteAsset,
 }: {
   assets: ScriptAsset[]
   shots: Shot[]
@@ -686,6 +690,10 @@ function AssetGrid({
 } & AssetActions) {
   const [editing, setEditing] = useState<string | null>(null)
   const [sync, setSync] = useState<{ oldName: string; newName: string; shots: Shot[] } | null>(null)
+  const [menu, setMenu] = useState<{ asset: ScriptAsset; x: number; y: number } | null>(null)
+  const [del, setDel] = useState<{ asset: ScriptAsset; refShots: Shot[] } | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const pendingUpload = useRef<string | null>(null)
 
   // 保存资产改动;若改了名且有分镜引用旧名,弹「同步替换分镜文本」
   const saveAsset = (assetId: string, patch: Partial<ScriptAsset>) => {
@@ -699,6 +707,15 @@ function AssetGrid({
   }
 
   const add = async (kind: AssetKind) => setEditing(await onAddAsset(kind))
+  const triggerReplace = (assetId: string) => {
+    pendingUpload.current = assetId
+    fileRef.current?.click()
+  }
+  const openDelete = (asset: ScriptAsset) =>
+    setDel({
+      asset,
+      refShots: shots.filter((s) => s.scene?.includes(asset.name) || s.dialogue?.includes(asset.name)),
+    })
 
   const editingAsset = assets.find((a) => a.id === editing) ?? null
 
@@ -723,6 +740,10 @@ function AssetGrid({
                   busy={busy.has(a.id)}
                   active={editing === a.id}
                   onClick={() => setEditing(a.id)}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    setMenu({ asset: a, x: e.clientX, y: e.clientY })
+                  }}
                 />
               ))}
               <AddAssetCard onClick={() => void add(kind)} />
@@ -757,7 +778,220 @@ function AssetGrid({
           }}
         />
       )}
+
+      {/* 「替换图片」用的隐藏文件框 */}
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          const id = pendingUpload.current
+          pendingUpload.current = null
+          if (f && id) void runAsset(id, () => onUploadAsset(id, f))
+          e.target.value = ""
+        }}
+      />
+
+      {menu && (
+        <AssetMenu
+          asset={menu.asset}
+          x={menu.x}
+          y={menu.y}
+          onClose={() => setMenu(null)}
+          onReplace={() => {
+            triggerReplace(menu.asset.id)
+            setMenu(null)
+          }}
+          onGenerate={() => {
+            const a = menu.asset
+            void runAsset(a.id, () => onGenerateAsset(a.id))
+            setMenu(null)
+          }}
+          onClear={() => {
+            onPatchAsset(menu.asset.id, { imageUrl: "" })
+            setMenu(null)
+          }}
+          onEdit={() => {
+            setEditing(menu.asset.id)
+            setMenu(null)
+          }}
+          onDelete={() => {
+            openDelete(menu.asset)
+            setMenu(null)
+          }}
+        />
+      )}
+
+      {del && (
+        <DeleteAssetModal
+          asset={del.asset}
+          refShots={del.refShots}
+          onCancel={() => setDel(null)}
+          onConfirm={(scrub) => {
+            if (scrub) onRenameSync(del.asset.name, "")
+            void onDeleteAsset(del.asset.id)
+            setDel(null)
+          }}
+        />
+      )}
     </div>
+  )
+}
+
+/* 资产右键菜单 */
+function AssetMenu({
+  asset,
+  x,
+  y,
+  onClose,
+  onReplace,
+  onGenerate,
+  onClear,
+  onEdit,
+  onDelete,
+}: {
+  asset: ScriptAsset
+  x: number
+  y: number
+  onClose: () => void
+  onReplace: () => void
+  onGenerate: () => void
+  onClear: () => void
+  onEdit: () => void
+  onDelete: () => void
+}) {
+  const label = KIND_LABEL[asset.kind]
+  const items = [
+    { label: "替换图片", onClick: onReplace },
+    { label: `AI 生${label}`, onClick: onGenerate },
+    { label: "编辑", onClick: onEdit },
+    ...(asset.imageUrl ? [{ label: "清除图片", onClick: onClear }] : []),
+  ]
+  const left = Math.min(x, window.innerWidth - 200)
+  const top = Math.min(y, window.innerHeight - 260)
+  return createPortal(
+    <>
+      <div
+        className="fixed inset-0 z-[75]"
+        onClick={onClose}
+        onContextMenu={(e) => {
+          e.preventDefault()
+          onClose()
+        }}
+      />
+      <div className="fixed z-[76] min-w-[180px] rounded-xl border border-border bg-card p-1.5 shadow-xl" style={{ left, top }}>
+        {items.map((it) => (
+          <button
+            key={it.label}
+            onClick={it.onClick}
+            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-ink transition-colors hover:bg-accent"
+          >
+            {it.label}
+          </button>
+        ))}
+        <div className="my-1 h-px bg-border" />
+        <button
+          onClick={onDelete}
+          className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-destructive transition-colors hover:bg-destructive/10"
+        >
+          删除
+        </button>
+      </div>
+    </>,
+    document.body,
+  )
+}
+
+/* 删除资产确认(被分镜引用时提供处理方式,参考图2) */
+function DeleteAssetModal({
+  asset,
+  refShots,
+  onCancel,
+  onConfirm,
+}: {
+  asset: ScriptAsset
+  refShots: Shot[]
+  onCancel: () => void
+  onConfirm: (scrub: boolean) => void
+}) {
+  const [scrub, setScrub] = useState(false)
+  const label = KIND_LABEL[asset.kind]
+  const referenced = refShots.length > 0
+  return createPortal(
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-foreground/20 p-4" onClick={onCancel}>
+      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-lg rounded-2xl border border-border bg-card p-5 shadow-xl">
+        <h3 className="text-base font-semibold text-ink">删除资产</h3>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+          {referenced ? (
+            <>
+              资产「<span className="text-ink">{asset.name}</span>」({label})在 {refShots.length} 个分镜里被引用。删除前请选择如何处理分镜里的文字:
+            </>
+          ) : (
+            <>
+              确认删除资产「<span className="text-ink">{asset.name}</span>」({label})?
+            </>
+          )}
+        </p>
+        {referenced && (
+          <div className="mt-4 space-y-2">
+            <DeleteOption
+              selected={!scrub}
+              onClick={() => setScrub(false)}
+              title="仅删除资产,保留分镜中的文字"
+              desc="分镜里的名称 / 描述 / 台词文字保持原样"
+            />
+            <DeleteOption
+              selected={scrub}
+              onClick={() => setScrub(true)}
+              title={`同时从分镜文字中移除「${asset.name}」`}
+              desc="把画面描述 / 对白里的该名称删掉,保留其余文字"
+            />
+          </div>
+        )}
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            onClick={onCancel}
+            className="rounded-lg border border-border px-4 py-2 text-sm text-muted-foreground transition-colors hover:text-ink"
+          >
+            取消
+          </button>
+          <button
+            onClick={() => onConfirm(referenced ? scrub : false)}
+            className="rounded-lg bg-destructive px-4 py-2 text-sm font-medium text-paper transition-opacity hover:opacity-90"
+          >
+            删除
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+function DeleteOption({
+  selected,
+  onClick,
+  title,
+  desc,
+}: {
+  selected: boolean
+  onClick: () => void
+  title: string
+  desc: string
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={cn(
+        "block w-full rounded-xl border px-4 py-3 text-left transition-colors",
+        selected ? "border-destructive ring-1 ring-destructive/20" : "border-border hover:border-foreground/30",
+      )}
+    >
+      <p className="text-sm font-medium text-ink">{title}</p>
+      <p className="mt-0.5 text-xs text-muted-foreground">{desc}</p>
+    </button>
   )
 }
 
@@ -862,15 +1096,18 @@ function AssetCard({
   busy,
   active,
   onClick,
+  onContextMenu,
 }: {
   asset: ScriptAsset
   busy: boolean
   active: boolean
   onClick: () => void
+  onContextMenu: (e: React.MouseEvent) => void
 }) {
   return (
     <button
       onClick={onClick}
+      onContextMenu={onContextMenu}
       className={cn(
         "group block overflow-hidden rounded-xl border bg-card text-left shadow-sm transition-all",
         active

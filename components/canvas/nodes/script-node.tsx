@@ -240,6 +240,19 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     return newAsset.id
   }
 
+  const deleteAssetHandler = async (assetId: string) => {
+    setSb((prev) => (prev ? { ...prev, assets: prev.assets.filter((a) => a.id !== assetId) } : prev))
+    try {
+      await fetch(`/api/projects/${projectId}/storyboard`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nodeId: id, removeAssetId: assetId }),
+      })
+    } catch {
+      /* 静默 */
+    }
+  }
+
   // 「剧本生成分镜脚本」:在本节点前面(左侧)自动建一个文本节点并连到输入端口
   const attachScriptInput = () => {
     if (connections.length > 0) {
@@ -454,6 +467,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
           onUploadAsset={uploadAsset}
           onUploadRef={uploadRef}
           onAddAsset={addAssetHandler}
+          onDeleteAsset={deleteAssetHandler}
         />
       )}
     </div>
