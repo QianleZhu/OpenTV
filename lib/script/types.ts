@@ -48,6 +48,7 @@ export type Shot = {
 export type ScriptData = {
   story?: string
   model?: string // 规范模型 ID
+  style?: string // 风格包 id(StylePack),默认 cinematic
   stage?: 1 | 2 | 3
   shots?: Shot[]
   assets?: ScriptAsset[]

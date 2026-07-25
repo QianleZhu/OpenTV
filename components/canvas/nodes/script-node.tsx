@@ -8,10 +8,11 @@
 
 import { memo, useCallback, useEffect, useRef, useState } from "react"
 import { useNodeConnections, useNodesData, useReactFlow, type NodeProps } from "@xyflow/react"
-import { ArrowRight, ArrowUp, Check, ChevronDown, FileText, Languages, List, Loader2, ScrollText, Sparkles, User, Zap } from "lucide-react"
+import { ArrowRight, ArrowUp, Check, ChevronDown, FileText, Languages, List, Loader2, Palette, ScrollText, Sparkles, User, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
 import type { AssetKind, ScriptAsset, ScriptData, Shot, StoryboardRecord } from "@/lib/script/types"
+import { styleOptions } from "@/lib/script/styles/registry"
 import { useCanvas, uploadMedia } from "../canvas-context"
 import { NodePorts } from "./node-ports"
 import { ScriptWorkbench } from "./script-workbench"
@@ -19,6 +20,7 @@ import { ScriptWorkbench } from "./script-workbench"
 export type { AssetKind, ScriptAsset, ScriptData, Shot } from "@/lib/script/types"
 
 const CHAT_MODELS = modelOptions("chat")
+const STYLE_OPTIONS = styleOptions()
 
 // 三种输入形式(目前仅「剧本生成分镜脚本」可用):
 //   script    — 在前面自动接一个「文本」节点作剧本输入 + 组合框补提示词
@@ -51,6 +53,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const d = (data ?? {}) as ScriptData
   const [text, setText] = useState("")
   const [modelOpen, setModelOpen] = useState(false)
+  const [styleOpen, setStyleOpen] = useState(false)
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(true) // 初次 GET 记录
   const [sb, setSb] = useState<StoryboardRecord | null>(null)
@@ -60,6 +63,8 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
 
   const model = d.model ?? CHAT_MODELS[0]?.value
   const modelLabel = CHAT_MODELS.find((m) => m.value === model)?.label ?? "模型"
+  const style = d.style ?? STYLE_OPTIONS[0]?.value
+  const styleLabel = STYLE_OPTIONS.find((s) => s.value === style)?.label ?? "风格"
 
   const running = sb?.status === "running"
   const hasResult = sb?.status === "done" && (sb.shots?.length ?? 0) > 0
@@ -129,7 +134,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       const res = await fetch(`/api/projects/${projectId}/storyboard`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nodeId: id, script, instruction, model }),
+        body: JSON.stringify({ nodeId: id, script, instruction, model, style }),
       })
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null
@@ -404,35 +409,67 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
               className="nodrag nowheel w-full resize-none bg-transparent px-1.5 py-1 text-sm text-ink outline-none placeholder:text-muted-foreground/50"
             />
             <div className="mt-1.5 flex items-center justify-between">
-              {/* 模型选择 */}
-              <div className="relative">
-                <button
-                  onClick={() => setModelOpen((o) => !o)}
-                  className="nodrag flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-ink"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  {modelLabel}
-                  <ChevronDown className="h-3 w-3" />
-                </button>
-                {modelOpen && (
-                  <div className="absolute bottom-full left-0 z-10 mb-1.5 max-h-64 w-56 overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-lg">
-                    {CHAT_MODELS.map((m) => (
-                      <button
-                        key={m.value}
-                        onClick={() => {
-                          updateNodeData(id, { model: m.value })
-                          setModelOpen(false)
-                        }}
-                        className={cn(
-                          "flex w-full items-center rounded-lg px-3 py-1.5 text-left text-xs transition-colors hover:bg-accent",
-                          m.value === model ? "text-ink" : "text-muted-foreground",
-                        )}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
+              <div className="flex items-center gap-1.5">
+                {/* 模型选择 */}
+                <div className="relative">
+                  <button
+                    onClick={() => setModelOpen((o) => !o)}
+                    className="nodrag flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-ink"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {modelLabel}
+                    <ChevronDown className="h-3 w-3" />
+                  </button>
+                  {modelOpen && (
+                    <div className="absolute bottom-full left-0 z-10 mb-1.5 max-h-64 w-56 overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-lg">
+                      {CHAT_MODELS.map((m) => (
+                        <button
+                          key={m.value}
+                          onClick={() => {
+                            updateNodeData(id, { model: m.value })
+                            setModelOpen(false)
+                          }}
+                          className={cn(
+                            "flex w-full items-center rounded-lg px-3 py-1.5 text-left text-xs transition-colors hover:bg-accent",
+                            m.value === model ? "text-ink" : "text-muted-foreground",
+                          )}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                {/* 风格包选择 */}
+                <div className="relative">
+                  <button
+                    onClick={() => setStyleOpen((o) => !o)}
+                    className="nodrag flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-ink"
+                  >
+                    <Palette className="h-3.5 w-3.5" />
+                    {styleLabel}
+                    <ChevronDown className="h-3 w-3" />
+                  </button>
+                  {styleOpen && (
+                    <div className="absolute bottom-full left-0 z-10 mb-1.5 max-h-64 w-48 overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-lg">
+                      {STYLE_OPTIONS.map((s) => (
+                        <button
+                          key={s.value}
+                          onClick={() => {
+                            updateNodeData(id, { style: s.value })
+                            setStyleOpen(false)
+                          }}
+                          className={cn(
+                            "flex w-full items-center rounded-lg px-3 py-1.5 text-left text-xs transition-colors hover:bg-accent",
+                            s.value === style ? "text-ink" : "text-muted-foreground",
+                          )}
+                        >
+                          {s.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
               <div className="flex items-center gap-2.5">
                 <Languages className="h-4 w-4 text-muted-foreground/50" />

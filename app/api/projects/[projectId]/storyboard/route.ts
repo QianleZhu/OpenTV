@@ -35,7 +35,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const g = await guard(request, projectId)
   if (g.error) return g.error
   const body = (await request.json().catch(() => null)) as
-    | { nodeId?: string; script?: string; instruction?: string; model?: string }
+    | { nodeId?: string; script?: string; instruction?: string; model?: string; style?: string }
     | null
   const nodeId = body?.nodeId?.trim()
   const script = body?.script?.trim()
@@ -46,6 +46,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     script,
     instruction: body?.instruction,
     model: body?.model,
+    style: body?.style,
   })
   return NextResponse.json(record, { headers: { "Cache-Control": "no-store" } })
 }
