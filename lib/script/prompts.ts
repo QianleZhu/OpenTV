@@ -12,8 +12,23 @@
 //  未来可按题材(古风/科幻/营销号…)出多套变体,或把这份沉淀进技巧库让运营可调。
 // ════════════════════════════════════════════════════════════════════════
 
+import type { FewShot } from "./styles/types"
+
 const block = (title: string, body: string) => `【${title}】\n${body}`
 const join = (...parts: string[]) => parts.filter(Boolean).join("\n\n")
+
+/// 组装系统提示词:基础(角色/结构/schema)+ 风格包手艺 + few-shot 金样例。
+export function assembleSystem(base: string, craft?: string, examples?: FewShot[]): string {
+  return [base, craft, renderFewShots(examples)].filter(Boolean).join("\n\n")
+}
+
+function renderFewShots(examples?: FewShot[]): string {
+  if (!examples?.length) return ""
+  const body = examples
+    .map((e, i) => `示例${i + 1}\n输入:\n${e.input}\n输出:\n${e.output}`)
+    .join("\n\n")
+  return `【参考示例(照此格式/具象度/口吻,不要照抄内容)】\n${body}`
+}
 
 /* ───────────────────────── ① 资产设计 ───────────────────────── */
 
