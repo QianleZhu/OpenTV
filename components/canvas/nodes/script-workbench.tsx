@@ -10,7 +10,12 @@ import { useEffect, useState } from "react"
 import { createPortal } from "react-dom"
 import { ArrowRight, Check, ChevronLeft, Loader2, Plus, Sparkles, Trash2, Upload, X } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { modelOptions } from "@/lib/ai/model-registry"
 import { SHOT_SIZES, type AssetKind, type ScriptAsset, type ScriptData, type Shot } from "@/lib/script/types"
+
+// 生图模型选项:当前注册表只启用 gpt-image-2(其余在 model-registry 里注释掉);
+// 取消注释即自动多出选项。
+const IMAGE_MODELS = modelOptions("image")
 
 const STAGES = [
   { n: 1 as const, label: "确认镜头" },
@@ -60,7 +65,7 @@ export function ScriptWorkbench({
   onClose: () => void
   onChange: (patch: Partial<ScriptData>) => void
   onPatchAsset: (assetId: string, patch: Partial<ScriptAsset>) => void
-  onGenerateAsset: (assetId: string) => Promise<void>
+  onGenerateAsset: (assetId: string, model?: string) => Promise<void>
   onUploadAsset: (assetId: string, file: File) => Promise<void>
 }) {
   const stage = data.stage ?? 1
@@ -590,12 +595,13 @@ function AssetGrid({
 }: {
   assets: ScriptAsset[]
   onPatchAsset: (assetId: string, patch: Partial<ScriptAsset>) => void
-  onGenerateAsset: (assetId: string) => Promise<void>
+  onGenerateAsset: (assetId: string, model?: string) => Promise<void>
   onUploadAsset: (assetId: string, file: File) => Promise<void>
 }) {
   const [editing, setEditing] = useState<string | null>(null)
   const [busy, setBusy] = useState<Set<string>>(new Set())
   const [err, setErr] = useState<string | null>(null)
+  const [model, setModel] = useState(IMAGE_MODELS[0]?.value)
 
   const run = async (id: string, fn: () => Promise<void>) => {
     setErr(null)
@@ -612,7 +618,7 @@ function AssetGrid({
       })
     }
   }
-  const gen = (id: string) => run(id, () => onGenerateAsset(id))
+  const gen = (id: string) => run(id, () => onGenerateAsset(id, model))
   const upload = (id: string, f: File) => run(id, () => onUploadAsset(id, f))
 
   const editingAsset = assets.find((a) => a.id === editing) ?? null
@@ -652,6 +658,8 @@ function AssetGrid({
           key={editingAsset.id}
           asset={editingAsset}
           busy={busy.has(editingAsset.id)}
+          model={model}
+          onModelChange={setModel}
           onClose={() => setEditing(null)}
           onPatch={(p) => onPatchAsset(editingAsset.id, p)}
           onGenerate={() => gen(editingAsset.id)}
@@ -732,6 +740,8 @@ function AssetCard({
 function AssetDrawer({
   asset,
   busy,
+  model,
+  onModelChange,
   onClose,
   onPatch,
   onGenerate,
@@ -739,6 +749,8 @@ function AssetDrawer({
 }: {
   asset: ScriptAsset
   busy: boolean
+  model?: string
+  onModelChange: (v: string) => void
   onClose: () => void
   onPatch: (patch: Partial<ScriptAsset>) => void
   onGenerate: () => void
@@ -779,7 +791,7 @@ function AssetDrawer({
                 <span className="text-xs text-muted-foreground/60">暂无图,点下方生成或上传</span>
               )}
             </div>
-            <div className="mt-2 flex items-center gap-2">
+            <div className="mt-2 flex flex-wrap items-center gap-2">
               <button
                 onClick={onGenerate}
                 disabled={busy}
@@ -788,6 +800,20 @@ function AssetDrawer({
                 <Sparkles className="h-3.5 w-3.5" />
                 {asset.imageUrl ? "重新生成" : "生成图片"}
               </button>
+              {/* 生图模型(目前仅 gpt-image-2) */}
+              <select
+                value={model}
+                onChange={(e) => onModelChange(e.target.value)}
+                disabled={busy}
+                title="生图模型"
+                className="rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-muted-foreground outline-none focus:border-foreground disabled:opacity-40"
+              >
+                {IMAGE_MODELS.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
               <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-ink">
                 <Upload className="h-3.5 w-3.5" />
                 上传

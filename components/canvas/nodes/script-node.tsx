@@ -184,14 +184,14 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     }
   }
 
-  const generateAsset = async (assetId: string) => {
+  const generateAsset = async (assetId: string, model?: string) => {
     const asset = sb?.assets.find((a) => a.id === assetId)
     if (!asset) return
     const prompt = (asset.imagePrompt || asset.description || asset.name || "").trim()
     const res = await fetch(`/api/projects/${projectId}/storyboard/asset-image`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nodeId: id, assetId, prompt }),
+      body: JSON.stringify({ nodeId: id, assetId, prompt, model }),
     })
     if (!res.ok) {
       const j = (await res.json().catch(() => null)) as { error?: string } | null
