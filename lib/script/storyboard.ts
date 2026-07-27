@@ -111,11 +111,12 @@ const ASSET_IMAGE_SCHEMA: JSONSchema7 = {
 /* ── 模型调用(结构化)+ 序列化 ── */
 
 async function llmObject<T>(model: string | undefined, system: string, prompt: string, schema: JSONSchema7): Promise<T> {
+  // 不下发 temperature:GPT-5.x / 推理型模型只接受默认值(1),显式传 0.8 会 400;
+  // 用各模型默认即可(创意度靠提示词 + few-shots,不靠温度)。
   const result = await generateText({
     model: getAgentModel(model),
     system,
     prompt,
-    temperature: 0.8,
     output: Output.object({ schema: jsonSchema<T>(schema) }),
   })
   return result.output
