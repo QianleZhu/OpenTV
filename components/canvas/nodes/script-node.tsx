@@ -21,6 +21,9 @@ export type { AssetKind, ScriptAsset, ScriptData, Shot } from "@/lib/script/type
 
 const CHAT_MODELS = modelOptions("chat")
 
+/// 新建脚本节点时组合框的默认文案(常见流程:接一个文本节点当剧本 → 这句作为指令)
+const DEFAULT_PROMPT = "根据我上传的剧本生成一个完整的故事脚本"
+
 /// 风格 = 一组技巧的命名捆绑(来自 /api/styles);选一个风格 = 把它的每步技巧填进选择
 type StyleOption = { id: string; name: string; skills: StepSkills }
 
@@ -53,7 +56,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const { updateNodeData, addNodes, addEdges, getNode } = useReactFlow()
   const { projectId } = useCanvas()
   const d = (data ?? {}) as ScriptData
-  const [text, setText] = useState("")
+  const [text, setText] = useState(DEFAULT_PROMPT)
   const [modelOpen, setModelOpen] = useState(false)
   const [styleOpen, setStyleOpen] = useState(false)
   const [skillOpen, setSkillOpen] = useState(false)
