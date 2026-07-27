@@ -342,8 +342,12 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
   /// 确保资产图子节点存在(不存在则拉出资产组壳 + 每个资产一个 assetImage 节点,
   /// 各自连线到脚本节点 = 被脚本引用)。返回 assetId → nodeId 映射,供分镜图/视频连引用线。
   const ensureAssetNodes = (): Record<string, string> => {
+    // 资产图 = 图片节点(带 assetId 绑定);兼容旧类型名 assetImage
     const existing = getNodes().filter(
-      (n) => n.type === "assetImage" && (n.data as { scriptNodeId?: string }).scriptNodeId === id,
+      (n) =>
+        (n.type === "image" || n.type === "assetImage") &&
+        (n.data as { scriptNodeId?: string; assetId?: string }).scriptNodeId === id &&
+        !!(n.data as { assetId?: string }).assetId,
     )
     if (existing.length > 0) {
       return Object.fromEntries(existing.map((n) => [(n.data as { assetId?: string }).assetId ?? "", n.id]))
@@ -373,7 +377,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       map[a.id] = nid
       nodes.push({
         id: nid,
-        type: "assetImage",
+        type: "image", // 资产图就是图片节点(assetId 绑定 → 读写 Storyboard 记录)
         parentId: shellId,
         extent: "parent",
         position: { x: GAP + (i % cols) * (CELL_W + GAP), y: HEAD + Math.floor(i / cols) * (CELL_H + GAP) },
@@ -419,7 +423,8 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       const nid = crypto.randomUUID()
       nodes.push({
         id: nid,
-        type: kind === "frames" ? "shotFrame" : "shotVideo",
+        // 分镜图=图片节点、分镜视频=视频节点(shotId 绑定 → 读写 Storyboard 记录)
+        type: kind === "frames" ? "image" : "video",
         parentId: shellId,
         extent: "parent",
         position: { x: GAP + (i % cols) * (CELL_W + GAP), y: HEAD + Math.floor(i / cols) * (CELL_H + GAP) },

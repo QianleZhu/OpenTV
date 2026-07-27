@@ -1,16 +1,20 @@
 "use client"
 
-// 媒体节点:图片(AI 生图)/ 视频(AI 生视频)/ 音频(上传)。
-// 图片/视频是「生成节点」:接收输入(连线进来的图片 = 参考图,文本 = 提示词)+ 底部 composer
-//   (提示词 + 参数条:模型/模式/画幅/分辨率/时长/音频)→ 生成;也支持上传直接填充。
-// 参数存 node.data(随画布持久化);顶部功能栏(打光/扩图/剪辑/去字幕…)对齐 LibTV,
-// 均为独立 AI 能力,当前占位灰显,后续逐个接。
+// 统一媒体节点:图片(AI 生图/上传)/ 视频(AI 生视频/上传)/ 音频(上传)。
+// 「分镜视频就是视频节点、资产图/分镜图就是图片节点」——同一组件,按 data 里的绑定决定数据源:
+//   · 绑定 assetId              → 资产设定图(读写 Storyboard 记录,生成走 /storyboard/asset-image)
+//   · 绑定 shotId(图片节点)   → 分镜图(shot.imagePrompt / frameUrl,走 /storyboard/frame)
+//   · 绑定 shotId(视频节点)   → 分镜视频(shot.videoPrompt / videoUrl,走 /storyboard/video)
+//   · 无绑定                    → 独立生成节点(node.data,走 /generate/*)
+// 样式对齐 LibTV:标题浮在卡片上方、卡片=纯媒体;选中时下方浮出 composer
+// (chips 占位 + 参考图/资产图锚定 + 提示词(资产名高亮)+ 参数条 + 发送)。
 
 import { memo, useRef, useState, type ComponentType } from "react"
 import { NodeToolbar, Position, useNodeConnections, useNodesData, useReactFlow, type NodeProps } from "@xyflow/react"
 import {
   ArrowUp,
   AudioLines,
+  Camera,
   Crop,
   Eraser,
   Expand,
@@ -20,11 +24,14 @@ import {
   Image as ImageIcon,
   LayoutGrid,
   Loader2,
+  MapPin,
   Maximize2,
   Music,
+  Plus,
   Rotate3d,
   ScanLine,
   Scissors,
+  Shield,
   Sparkles,
   Sun,
   Upload,
@@ -36,9 +43,18 @@ import {
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions, videoModelOptions, videoDurationRange } from "@/lib/ai/model-registry"
+import { collectAssetRefs } from "@/lib/script/refs"
 import { useCanvas, uploadMedia } from "../canvas-context"
 import { NodePorts } from "./node-ports"
 import { Dropdown } from "./dropdown"
+import { HighlightArea } from "./highlight-area"
+import {
+  generateAssetMedia,
+  generateShotMedia,
+  patchAssetData,
+  patchShotPrompt,
+  useStoryboard,
+} from "./storyboard-store"
 
 type MediaKind = "image" | "video" | "audio"
 type MediaData = {
@@ -46,14 +62,18 @@ type MediaData = {
   url?: string
   mediaType?: string
   filename?: string
-  // 生成配置(图片/视频节点)
+  // 生成配置(节点级,随画布持久化)
   prompt?: string
   model?: string
-  mode?: "ref" | "i2v" // 视频:全能参考 / 首尾帧
+  mode?: "ref" | "i2v"
   aspectRatio?: string
   quality?: string
   duration?: number
   audio?: boolean
+  // 绑定(来自脚本节点的实体):有绑定则数据源是 Storyboard 记录
+  scriptNodeId?: string
+  assetId?: string
+  shotId?: string
 }
 type Icon = ComponentType<{ className?: string }>
 
@@ -63,6 +83,14 @@ const QUALITIES = ["480p", "720p", "1080p"].map((v) => ({ value: v, label: v }))
 const MODES = [
   { value: "ref", label: "全能参考" },
   { value: "i2v", label: "首尾帧" },
+]
+/// composer 顶部 chips(对齐 LibTV;均为独立能力,先占位)
+const COMPOSER_CHIPS: { icon: Icon; label: string }[] = [
+  { icon: Plus, label: "参考" },
+  { icon: MapPin, label: "标记" },
+  { icon: Sparkles, label: "特效" },
+  { icon: Shield, label: "角色库" },
+  { icon: Camera, label: "运镜" },
 ]
 
 const CONFIG: Record<
@@ -117,15 +145,38 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   const cfg = CONFIG[kind]
   const fileRef = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false) // 上传
-  const [genBusy, setGenBusy] = useState(false) // 生成
+  const [localGen, setLocalGen] = useState(false) // 独立节点生成
   const [err, setErr] = useState<string | null>(null)
   const HeadIcon = cfg.headIcon
-  const isGen = kind !== "audio" // 图片/视频是生成节点
+  const isGen = kind !== "audio"
 
-  // 输入 = 连线:图片节点(url)→ 参考图(编号 图片1..N);文本节点 → 提示词兜底
+  // ── 绑定解析:资产图 / 分镜图 / 分镜视频 → 数据源 = Storyboard 记录 ──
+  const bound = isGen && !!d.scriptNodeId && (!!d.assetId || !!d.shotId)
+  const { record, busy: storeBusy } = useStoryboard(projectId, bound ? d.scriptNodeId : undefined)
+  const asset = bound && d.assetId ? record?.assets.find((a) => a.id === d.assetId) : undefined
+  const shot = bound && d.shotId ? record?.shots.find((s) => s.id === d.shotId) : undefined
+  const busyKey = asset ? `asset:${d.assetId}` : shot ? `${kind === "image" ? "frame" : "video"}:${d.shotId}` : ""
+  const genBusy = bound ? storeBusy.has(busyKey) : localGen
+
+  const url = bound ? (asset ? asset.imageUrl : kind === "image" ? shot?.frameUrl : shot?.videoUrl) : d.url
+  const promptVal = bound
+    ? (asset ? (asset.imagePrompt ?? "") : (kind === "image" ? shot?.imagePrompt : shot?.videoPrompt) ?? "")
+    : (d.prompt ?? "")
+  const title =
+    d.title ||
+    (asset
+      ? asset.name
+      : shot
+        ? `${kind === "image" ? "分镜图" : "分镜视频"}-#${shot.id}`
+        : isGen
+          ? `AI 生${cfg.label}`
+          : `未命名${cfg.label}`)
+  const assetNames = bound ? (record?.assets ?? []).map((a) => a.name) : []
+
+  // 输入 = 连线(独立节点):图片节点 → 参考图;文本节点 → 提示词兜底
   const connections = useNodeConnections({ handleType: "target", id })
   const sources = useNodesData(connections.map((c) => c.source))
-  const refImages = sources
+  const edgeRefs = sources
     .filter((s) => s?.type === "image")
     .map((s) => {
       const dd = (s?.data ?? {}) as MediaData
@@ -138,12 +189,15 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
     .filter(Boolean)
     .join("\n")
 
-  // 视频参数(带默认值;改动即存 node.data)
+  // 绑定分镜/分镜图:资产图锚定(提示词引用到的资产,生成时按序作参考图)
+  const anchorRefs = bound && shot && record ? collectAssetRefs(promptVal, record.assets) : []
+
+  // 视频/图片参数(存 node.data)
   const mode = d.mode ?? "ref"
   const videoModels = videoModelOptions(mode === "i2v" ? "i2v" : "ref")
   const videoModel = videoModels.some((m) => m.value === d.model) ? d.model : videoModels[0]?.value
   const [minDur, maxDur] = videoDurationRange(videoModel)
-  const duration = Math.min(maxDur, Math.max(minDur, d.duration ?? 8))
+  const duration = Math.min(maxDur, Math.max(minDur, d.duration ?? (shot?.duration ?? 8)))
   const imageModel = d.model && IMAGE_MODELS.some((m) => m.value === d.model) ? d.model : IMAGE_MODELS[0]?.value
 
   async function onFile(f?: File | null) {
@@ -152,7 +206,13 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
     setErr(null)
     try {
       const r = await uploadMedia(projectId, f)
-      updateNodeData(id, { url: r.url, mediaType: r.mediaType, filename: r.filename })
+      if (bound && asset && d.scriptNodeId && d.assetId) {
+        await patchAssetData(d.scriptNodeId, d.assetId, { imageUrl: r.url })
+      } else if (bound && shot && d.scriptNodeId && d.shotId) {
+        await patchShotPrompt(d.scriptNodeId, d.shotId, kind === "image" ? { frameUrl: r.url } : { videoUrl: r.url })
+      } else {
+        updateNodeData(id, { url: r.url, mediaType: r.mediaType, filename: r.filename })
+      }
     } catch (e) {
       setErr(e instanceof Error ? e.message : "上传失败")
     } finally {
@@ -160,47 +220,77 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
     }
   }
 
+  function setPrompt(v: string) {
+    if (bound && asset && d.scriptNodeId && d.assetId) void patchAssetData(d.scriptNodeId, d.assetId, { imagePrompt: v })
+    else if (bound && shot && d.scriptNodeId && d.shotId)
+      void patchShotPrompt(d.scriptNodeId, d.shotId, kind === "image" ? { imagePrompt: v } : { videoPrompt: v })
+    else updateNodeData(id, { prompt: v })
+  }
+
   async function generate() {
     if (genBusy) return
-    const prompt = (d.prompt || inputText).trim()
-    if (!prompt) return
-    setGenBusy(true)
     setErr(null)
     try {
-      const res = await fetch(
-        `/api/projects/${projectId}/generate/${kind === "image" ? "image" : "video"}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(
+      if (bound && d.scriptNodeId) {
+        // 绑定实体:走 storyboard 可持久生成(服务端写回记录,离开不丢)
+        if (asset && d.assetId) {
+          await generateAssetMedia(d.scriptNodeId, d.assetId, { model: imageModel })
+        } else if (shot && d.shotId) {
+          await generateShotMedia(
+            d.scriptNodeId,
+            kind === "image" ? "frame" : "video",
+            d.shotId,
             kind === "image"
-              ? { prompt, model: imageModel, imageUrls: refImages.map((r) => r.url), size: d.aspectRatio ?? "16:9" }
+              ? { model: imageModel, size: d.aspectRatio ?? "16:9" }
               : {
-                  prompt,
                   model: videoModel,
-                  imageUrls: refImages.map((r) => r.url),
                   durationSec: duration,
                   aspectRatio: d.aspectRatio ?? "16:9",
                   quality: d.quality ?? "720p",
                   generateAudio: d.audio ?? true,
                 },
-          ),
-        },
-      )
+          )
+        }
+        return
+      }
+      // 独立节点:通用生成
+      const prompt = (promptVal || inputText).trim()
+      if (!prompt) return
+      setLocalGen(true)
+      const res = await fetch(`/api/projects/${projectId}/generate/${kind === "image" ? "image" : "video"}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          kind === "image"
+            ? { prompt, model: imageModel, imageUrls: edgeRefs.map((r) => r.url), size: d.aspectRatio ?? "16:9" }
+            : {
+                prompt,
+                model: videoModel,
+                imageUrls: edgeRefs.map((r) => r.url),
+                durationSec: duration,
+                aspectRatio: d.aspectRatio ?? "16:9",
+                quality: d.quality ?? "720p",
+                generateAudio: d.audio ?? true,
+              },
+        ),
+      })
       const j = (await res.json().catch(() => null)) as { url?: string; error?: string } | null
       if (!res.ok || !j?.url) throw new Error(j?.error || "生成失败")
       updateNodeData(id, { url: j.url, mediaType: kind === "image" ? "image/png" : "video/mp4" })
     } catch (e) {
       setErr(e instanceof Error ? e.message : "生成失败")
     } finally {
-      setGenBusy(false)
+      setLocalGen(false)
     }
   }
 
+  const canSend = bound ? !!promptVal.trim() : !!(promptVal || inputText).trim()
+
   return (
-    // 外层容器不裁剪:端点圆球露在节点外;工具栏定位在这一层
+    // 外层容器不裁剪:端点圆球露在节点外;工具栏/composer 定位在这一层
     <div className={cn("relative", kind === "video" ? "w-[380px]" : "w-80")}>
-      {selected && d.url && (
+      {/* 顶部功能栏(有媒体时) */}
+      {selected && url && (
         <NodeToolbar position={Position.Top} offset={10}>
           <div className="flex items-center gap-0.5 rounded-xl border border-border bg-card p-1 shadow-lg">
             {cfg.tools.map((t) => (
@@ -218,93 +308,129 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         </NodeToolbar>
       )}
 
-      {/* 内层卡片:裁圆角、承载内容(端点在外层,不被裁) */}
+      {/* 标题:浮在卡片上方(LibTV 式) */}
+      <div className="mb-1 flex items-center gap-1.5 px-1">
+        <HeadIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        <input
+          value={d.title ?? ""}
+          onChange={(e) => updateNodeData(id, { title: e.target.value })}
+          placeholder={title}
+          className="nodrag w-full bg-transparent text-xs font-medium text-ink outline-none placeholder:text-muted-foreground"
+        />
+      </div>
+
+      {/* 媒体卡片:纯媒体 */}
       <div
         className={cn(
-          "w-full cursor-grab overflow-hidden rounded-2xl border bg-card shadow-sm transition-shadow active:cursor-grabbing",
+          "w-full cursor-grab overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow active:cursor-grabbing",
           selected ? "border-foreground shadow-md ring-1 ring-foreground/10" : "border-border",
         )}
       >
-        {/* 头部 */}
-        <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-          <HeadIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          <input
-            value={d.title ?? ""}
-            onChange={(e) => updateNodeData(id, { title: e.target.value })}
-            placeholder={isGen ? `AI 生${cfg.label}` : `未命名${cfg.label}`}
-            className="nodrag w-full bg-transparent text-xs font-medium text-ink outline-none placeholder:text-muted-foreground/50"
-          />
-        </div>
-
-        {/* 媒体区 */}
-        <div className="p-2">
-          {genBusy ? (
-            <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 rounded-xl bg-background text-muted-foreground">
-              <Loader2 className="h-5 w-5 animate-spin text-vermilion" />
-              <span className="text-xs">生成中…{kind === "video" ? "(视频较慢,请勿关闭页面)" : ""}</span>
-            </div>
-          ) : d.url ? (
-            kind === "image" ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={d.url} alt={d.title || d.filename || "图片"} draggable={false} className="w-full rounded-xl object-contain" />
-            ) : kind === "video" ? (
-              <video src={d.url} controls className="nodrag nowheel w-full rounded-xl" />
-            ) : (
-              <audio src={d.url} controls className="nodrag w-full" />
-            )
+        {genBusy ? (
+          <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 bg-background text-muted-foreground">
+            <Loader2 className="h-5 w-5 animate-spin text-vermilion" />
+            <span className="text-xs">生成中…{kind === "video" ? "(视频较慢)" : ""}</span>
+          </div>
+        ) : url ? (
+          kind === "image" ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={url} alt={title} draggable={false} className="w-full object-contain" />
+          ) : kind === "video" ? (
+            <video src={url} controls className="nodrag nowheel w-full" />
           ) : (
-            <button
-              onClick={() => fileRef.current?.click()}
-              disabled={busy}
-              className="nodrag flex aspect-video w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-background text-muted-foreground transition-colors hover:border-foreground/20 hover:text-ink disabled:opacity-60"
-            >
-              {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Upload className="h-5 w-5" />}
-              <span className="text-xs">
-                {busy ? "上传中…" : isGen ? `上传${cfg.label},或在下方用 AI 生成` : `点击上传${cfg.label}`}
-              </span>
-            </button>
-          )}
-          {err && <p className="mt-1.5 px-1 text-xs text-destructive">{err}</p>}
-        </div>
+            <div className="p-2">
+              <audio src={url} controls className="nodrag w-full" />
+            </div>
+          )
+        ) : (
+          <button
+            onClick={() => fileRef.current?.click()}
+            disabled={busy}
+            className="nodrag flex aspect-video w-full flex-col items-center justify-center gap-2 bg-background text-muted-foreground transition-colors hover:text-ink disabled:opacity-60"
+          >
+            {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Upload className="h-5 w-5" />}
+            <span className="text-xs">
+              {busy ? "上传中…" : isGen ? `上传${cfg.label},或选中节点用 AI 生成` : `点击上传${cfg.label}`}
+            </span>
+          </button>
+        )}
+        {err && <p className="px-2 py-1.5 text-xs text-destructive">{err}</p>}
+      </div>
 
-        {/* 生成 composer(图片/视频节点) */}
-        {isGen && (
-          <div className="nodrag nowheel border-t border-border p-2.5">
-            {/* 参考图条(来自连线的图片节点) */}
-            {refImages.length > 0 && (
-              <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                {refImages.map((r, i) => (
-                  <span key={`${r.url}-${i}`} title={r.name} className="relative h-9 w-9 overflow-hidden rounded-lg border border-border">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={r.url} alt={r.name} className="h-full w-full object-cover" />
-                    <span className="absolute left-0 top-0 flex h-3.5 w-3.5 items-center justify-center rounded-br-md bg-foreground/60 text-[8px] font-medium text-paper">
-                      {i + 1}
+      {/* composer:选中时浮在卡片下方(LibTV 式) */}
+      {isGen && (
+        <NodeToolbar isVisible={selected} position={Position.Bottom} offset={12}>
+          <div className="nodrag nowheel w-[460px] rounded-2xl border border-border bg-card p-3 shadow-xl">
+            {/* chips 行(占位) */}
+            <div className="mb-2 flex items-center gap-1">
+              {COMPOSER_CHIPS.map((c) => (
+                <button
+                  key={c.label}
+                  disabled
+                  title={`${c.label}(即将开放)`}
+                  className="flex h-6 cursor-not-allowed items-center gap-1 rounded-full border border-border px-2 text-[11px] text-muted-foreground/60"
+                >
+                  <c.icon className="h-3 w-3" />
+                  {c.label}
+                </button>
+              ))}
+            </div>
+
+            {/* 参考图:绑定 → 资产图锚定;独立 → 连线进来的图片节点 */}
+            {(anchorRefs.length > 0 || edgeRefs.length > 0) && (
+              <div className="mb-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(anchorRefs.length > 0
+                    ? anchorRefs.map((r) => ({ url: r.asset.imageUrl!, name: r.asset.name }))
+                    : edgeRefs
+                  ).map((r, i) => (
+                    <span key={`${r.url}-${i}`} title={r.name} className="relative h-10 w-10 overflow-hidden rounded-lg border border-border">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={r.url} alt={r.name} className="h-full w-full object-cover" />
+                      <span className="absolute left-0 top-0 flex h-3.5 w-3.5 items-center justify-center rounded-br-md bg-foreground/60 text-[8px] font-medium text-paper">
+                        {i + 1}
+                      </span>
                     </span>
-                  </span>
-                ))}
-                <span className="text-[10px] text-muted-foreground/60">
-                  {kind === "video" && mode === "i2v" ? "首帧(+尾帧)" : "参考图,提示词可用 @图片N 引用"}
-                </span>
+                  ))}
+                </div>
+                {anchorRefs.length > 0 && (
+                  <div className="mt-1.5 space-y-0.5">
+                    <p className="text-[11px] text-muted-foreground">资产图锚定:</p>
+                    {anchorRefs.map((r) => (
+                      <p key={r.asset.id} className="text-[11px] text-ink">
+                        {r.asset.kind === "character" ? "角色" : r.asset.kind === "scene" ? "场景" : "道具"}{" "}
+                        <span className="text-vermilion">{r.asset.name}</span> 的参考图是{" "}
+                        <span className="rounded bg-accent px-1 font-medium">图片{r.slot}</span>
+                      </p>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
-            <textarea
-              value={d.prompt ?? ""}
-              onChange={(e) => updateNodeData(id, { prompt: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  void generate()
-                }
-              }}
-              rows={2}
-              placeholder={inputText ? "已接入文本作提示词,可在此补充/覆盖" : `描述要生成的${cfg.label}…`}
-              className="w-full resize-none bg-transparent px-1 py-0.5 text-xs leading-relaxed text-ink outline-none placeholder:text-muted-foreground/50"
+
+            {/* 提示词(绑定时资产名高亮 + 自动保存) */}
+            <HighlightArea
+              value={promptVal}
+              names={assetNames}
+              onChange={setPrompt}
+              rows={kind === "video" ? 6 : 3}
+              placeholder={
+                bound
+                  ? "提示词(自动保存;来自阶段3 合成,可改)"
+                  : inputText
+                    ? "已接入文本作提示词,可在此补充/覆盖"
+                    : `描述要生成的${cfg.label},参考图可用 @图片N 引用…`
+              }
+              className="max-h-56 overflow-y-auto rounded-lg border border-border bg-background focus-within:border-foreground"
             />
-            {/* 参数条 */}
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+
+            {/* 参数条 + 发送 */}
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
               {kind === "video" ? (
                 <>
-                  <Dropdown size="xs" value={mode} options={MODES} onChange={(v) => updateNodeData(id, { mode: v, model: undefined })} />
+                  {!bound && (
+                    <Dropdown size="xs" value={mode} options={MODES} onChange={(v) => updateNodeData(id, { mode: v, model: undefined })} />
+                  )}
                   <Dropdown size="xs" value={videoModel} options={videoModels} onChange={(v) => updateNodeData(id, { model: v })} />
                   <Dropdown size="xs" value={d.aspectRatio ?? "16:9"} options={ASPECTS} onChange={(v) => updateNodeData(id, { aspectRatio: v })} />
                   <Dropdown size="xs" value={d.quality ?? "720p"} options={QUALITIES} onChange={(v) => updateNodeData(id, { quality: v })} />
@@ -341,28 +467,35 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                 </>
               )}
               <button
-                onClick={() => void generate()}
-                disabled={genBusy || (!d.prompt?.trim() && !inputText)}
-                title={d.url ? `重新生成${cfg.label}` : `生成${cfg.label}`}
-                className="ml-auto flex h-7 w-7 items-center justify-center rounded-full bg-ink text-paper transition-opacity hover:opacity-90 disabled:opacity-30"
+                onClick={() => fileRef.current?.click()}
+                title={`上传${cfg.label}`}
+                className="flex h-6 w-6 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:text-ink"
               >
-                {genBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUp className="h-3.5 w-3.5" />}
+                <Upload className="h-3 w-3" />
+              </button>
+              <button
+                onClick={() => void generate()}
+                disabled={genBusy || !canSend}
+                title={url ? `重新生成${cfg.label}` : `生成${cfg.label}`}
+                className="ml-auto flex h-8 w-8 items-center justify-center rounded-full bg-ink text-paper transition-opacity hover:opacity-90 disabled:opacity-30"
+              >
+                {genBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
               </button>
             </div>
           </div>
-        )}
+        </NodeToolbar>
+      )}
 
-        <input
-          ref={fileRef}
-          type="file"
-          accept={cfg.accept}
-          className="hidden"
-          onChange={(e) => {
-            void onFile(e.target.files?.[0])
-            e.target.value = ""
-          }}
-        />
-      </div>
+      <input
+        ref={fileRef}
+        type="file"
+        accept={cfg.accept}
+        className="hidden"
+        onChange={(e) => {
+          void onFile(e.target.files?.[0])
+          e.target.value = ""
+        }}
+      />
 
       <NodePorts />
     </div>

@@ -20,7 +20,15 @@ export async function POST(
   if (!project) return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
 
   const body = (await request.json().catch(() => null)) as
-    | { nodeId?: string; shotId?: string; model?: string }
+    | {
+        nodeId?: string
+        shotId?: string
+        model?: string
+        aspectRatio?: string
+        quality?: string
+        durationSec?: number
+        generateAudio?: boolean
+      }
     | null
   const nodeId = body?.nodeId?.trim()
   const shotId = body?.shotId?.trim()
@@ -35,6 +43,10 @@ export async function POST(
       shot,
       assets: record.assets,
       model: body?.model,
+      aspectRatio: body?.aspectRatio,
+      quality: body?.quality,
+      durationSec: body?.durationSec,
+      generateAudio: body?.generateAudio,
     })
     await patchShot(projectId, nodeId, shotId, { videoUrl })
     return NextResponse.json({ videoUrl }, { headers: { "Cache-Control": "no-store" } })

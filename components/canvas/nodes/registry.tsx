@@ -9,7 +9,7 @@ import { FileText, Image as ImageIcon, Music, ScrollText, Video, type LucideIcon
 import { TextNode } from "./text-node"
 import { ScriptNode } from "./script-node"
 import { ImageNode, VideoNode, AudioNode } from "./media-node"
-import { GroupShellNode, AssetImageNode, ShotFrameNode, ShotVideoNode } from "./group-nodes"
+import { GroupShellNode } from "./group-nodes"
 import { FlowEdge } from "../edges/flow-edge"
 
 export const nodeTypes: NodeTypes = {
@@ -18,12 +18,13 @@ export const nodeTypes: NodeTypes = {
   image: ImageNode,
   video: VideoNode,
   audio: AudioNode,
-  // 组 = 批量执行的壳(父节点);真正实体是子节点(assetImage/shotFrame/shotVideo)
+  // 组 = 批量执行的壳(父节点);组里的实体就是统一的 图片/视频 节点(带绑定 data)
   shotGroup: GroupShellNode,
   assetGroup: GroupShellNode,
-  assetImage: AssetImageNode, // 资产图节点:输出给引用它的节点(连线 = 引用)
-  shotFrame: ShotFrameNode, // 分镜图节点:入 = 引用的资产图
-  shotVideo: ShotVideoNode, // 分镜视频节点:入 = 引用的资产图
+  // 旧类型别名(历史画布兼容):分镜视频=视频节点、资产图/分镜图=图片节点,同一组件按 data 绑定取数
+  assetImage: ImageNode,
+  shotFrame: ImageNode,
+  shotVideo: VideoNode,
 }
 
 export const edgeTypes: EdgeTypes = {

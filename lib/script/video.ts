@@ -39,7 +39,15 @@ export async function generateVideo(projectId: string, params: VideoGenParams): 
 
 export async function generateShotVideo(
   projectId: string,
-  input: { shot: Shot; assets: ScriptAsset[]; model?: string },
+  input: {
+    shot: Shot
+    assets: ScriptAsset[]
+    model?: string
+    aspectRatio?: string
+    quality?: string
+    durationSec?: number
+    generateAudio?: boolean
+  },
 ): Promise<string> {
   const prompt = input.shot.videoPrompt?.trim()
   if (!prompt) throw new Error("该分镜还没有视频运动提示词,请先在阶段3 合成")
@@ -50,7 +58,10 @@ export async function generateShotVideo(
     prompt: anchorPrompt(prompt, refs),
     imageUrls: refUrls(refs),
     model: input.model,
-    durationSec: input.shot.duration ?? 5,
+    durationSec: input.durationSec ?? input.shot.duration ?? 5,
+    aspectRatio: input.aspectRatio,
+    quality: input.quality,
+    generateAudio: input.generateAudio,
   })
 }
 

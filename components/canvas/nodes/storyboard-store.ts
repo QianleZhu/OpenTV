@@ -80,11 +80,13 @@ export function isBusy(scriptNodeId: string, kind: string, shotId: string): bool
   return entries.get(scriptNodeId)?.busy.has(`${kind}:${shotId}`) ?? false
 }
 
-/// 生成分镜图/分镜视频(kind=frame|video):共享 busy + 成功后更新缓存记录
+/// 生成分镜图/分镜视频(kind=frame|video):共享 busy + 成功后更新缓存记录。
+/// params 透传生成参数(模型/画幅/分辨率/时长/音频)。
 export async function generateShotMedia(
   scriptNodeId: string,
   kind: "frame" | "video",
   shotId: string,
+  params?: Record<string, unknown>,
 ): Promise<void> {
   const e = entries.get(scriptNodeId)
   if (!e) return
@@ -96,7 +98,7 @@ export async function generateShotMedia(
     const res = await fetch(`/api/projects/${e.projectId}/storyboard/${kind}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nodeId: scriptNodeId, shotId }),
+      body: JSON.stringify({ nodeId: scriptNodeId, shotId, ...(params ?? {}) }),
     })
     const j = (await res.json().catch(() => null)) as { frameUrl?: string; videoUrl?: string; error?: string } | null
     if (!res.ok) throw new Error(j?.error || "生成失败")
@@ -113,6 +115,62 @@ export async function generateShotMedia(
     e.busy.delete(key)
     notify(e)
   }
+}
+
+/// 生成绑定资产的设定图(资产图节点=图片节点绑定 assetId):共享 busy(键 asset:assetId)
+export async function generateAssetMedia(
+  scriptNodeId: string,
+  assetId: string,
+  params?: { prompt?: string; model?: string },
+): Promise<void> {
+  const e = entries.get(scriptNodeId)
+  if (!e) return
+  const key = `asset:${assetId}`
+  if (e.busy.has(key)) return
+  e.busy.add(key)
+  notify(e)
+  try {
+    const asset = e.record?.assets.find((a) => a.id === assetId)
+    const prompt = (params?.prompt || asset?.imagePrompt || asset?.description || asset?.name || "").trim()
+    const res = await fetch(`/api/projects/${e.projectId}/storyboard/asset-image`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nodeId: scriptNodeId, assetId, prompt, model: params?.model }),
+    })
+    const j = (await res.json().catch(() => null)) as { imageUrl?: string; error?: string } | null
+    if (!res.ok) throw new Error(j?.error || "生成失败")
+    if (e.record && j?.imageUrl) {
+      e.record = {
+        ...e.record,
+        assets: e.record.assets.map((a) => (a.id === assetId ? { ...a, imageUrl: j.imageUrl } : a)),
+      }
+    }
+  } finally {
+    e.busy.delete(key)
+    notify(e)
+  }
+}
+
+/// 更新绑定资产的字段(提示词编辑等)
+export async function patchAssetData(
+  scriptNodeId: string,
+  assetId: string,
+  patch: Record<string, unknown>,
+): Promise<void> {
+  const e = entries.get(scriptNodeId)
+  if (!e) return
+  if (e.record) {
+    e.record = {
+      ...e.record,
+      assets: e.record.assets.map((a) => (a.id === assetId ? { ...a, ...patch } : a)),
+    }
+    notify(e)
+  }
+  await fetch(`/api/projects/${e.projectId}/storyboard`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ nodeId: scriptNodeId, assetId, asset: patch }),
+  }).catch(() => {})
 }
 
 /// 更新某分镜的提示词(弹窗编辑,失焦保存)
