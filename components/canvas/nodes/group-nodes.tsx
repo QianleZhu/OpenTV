@@ -414,7 +414,8 @@ function AssetGroupInner({ data, selected }: NodeProps) {
           ))}
         </div>
       </div>
-      <NodePorts output={false} />
+      {/* 资产组是输入方:只出(右侧圆球连去脚本节点),不进 */}
+      <NodePorts input={false} />
     </div>
   )
 }

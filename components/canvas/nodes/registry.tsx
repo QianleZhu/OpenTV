@@ -33,12 +33,12 @@ export type PortType = "text" | "image" | "video" | "audio" | "storyboard"
 /// 画布 isValidConnection 据此拦截:仅当「源的 out」∈「目标的 in」才允许连接。
 export const NODE_PORTS: Record<string, { in?: PortType[]; out?: PortType }> = {
   text: { out: "text" }, // 文本节点是源:只出文本,无输入
-  script: { in: ["text"], out: "storyboard" }, // 接剧本/故事文本 → 出分镜脚本
+  script: { in: ["text", "image"], out: "storyboard" }, // 接剧本文本 + 参考图片 → 出分镜脚本
   image: { in: ["text"], out: "image" },
   video: { in: ["text", "image"], out: "video" },
   audio: { in: ["text"], out: "audio" },
   shotGroup: { in: ["storyboard"] }, // 分镜图/视频组:吃脚本节点输出
-  assetGroup: { in: ["storyboard"] }, // 资产组:吃脚本节点输出
+  assetGroup: { out: "image" }, // 资产组是「输入方」:资产图作为图片输入喂给脚本节点
 }
 
 export type NodeCatalogItem = {

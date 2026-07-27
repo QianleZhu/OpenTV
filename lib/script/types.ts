@@ -76,6 +76,7 @@ export type StoryboardStatus = "running" | "done" | "error"
 export type StoryboardRecord = {
   status: StoryboardStatus
   story: string
+  instruction: string | null // 组合框里的提示词(指令),重新打开时回填输入框
   model: string | null
   stage: number // 1 / 2 / 3
   shots: Shot[]

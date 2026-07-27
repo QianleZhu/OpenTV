@@ -11,6 +11,7 @@ import type { ScriptAsset, Shot, StoryboardRecord, StoryboardStatus } from "./ty
 type Row = {
   status: string
   story: string
+  instruction: string | null
   model: string | null
   stage: number
   shots: Prisma.JsonValue
@@ -22,6 +23,7 @@ function toRecord(row: Row): StoryboardRecord {
   return {
     status: (row.status as StoryboardStatus) ?? "running",
     story: row.story,
+    instruction: row.instruction,
     model: row.model,
     stage: row.stage,
     shots: (row.shots as Shot[] | null) ?? [],

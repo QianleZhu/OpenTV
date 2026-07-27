@@ -99,14 +99,31 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     3: !!sb && sb.shots.length > 0 && sb.shots.every((s) => s.videoPrompt),
   }
 
-  // 入边:接入的文本节点内容(作为剧本来源)
+  // 入边 = 本节点的输入(节点本质是接收输入):
+  //   文本节点 → 剧本;图片节点 → 参考图;资产组 → 资产图批量作为图片输入
   const connections = useNodeConnections({ handleType: "target", id })
   const sources = useNodesData(connections.map((c) => c.source))
   const inputText = sources
+    .filter((s) => s?.type === "text")
     .map((s) => stripHtml(((s?.data as { content?: string } | undefined)?.content) ?? ""))
     .filter(Boolean)
     .join("\n\n")
   const hasInput = inputText.length > 0
+  // 图片输入:直连的图片节点 + (接了资产组时)资产组里的有图资产
+  const inputImages: { url: string; name: string }[] = [
+    ...sources
+      .filter((s) => s?.type === "image")
+      .map((s) => {
+        const dd = (s?.data ?? {}) as { url?: string; title?: string; filename?: string }
+        return dd.url ? { url: dd.url, name: dd.title || dd.filename || "图片" } : null
+      })
+      .filter((x): x is { url: string; name: string } => !!x),
+    ...(sources.some((s) => s?.type === "assetGroup")
+      ? (sb?.assets ?? [])
+          .filter((a) => a.imageUrl)
+          .map((a) => ({ url: a.imageUrl!, name: a.name }))
+      : []),
+  ]
 
   const loadStoryboard = useCallback(async (): Promise<StoryboardRecord | null> => {
     const res = await fetch(`/api/projects/${projectId}/storyboard?nodeId=${id}`, { cache: "no-store" })
@@ -120,7 +137,11 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     loadStoryboard()
       .then((rec) => {
         if (!alive) return
-        if (rec) setSb(rec)
+        if (rec) {
+          setSb(rec)
+          // 回填上次的提示词(指令)到输入框(用户还没改过默认文案时)
+          if (rec.instruction) setText((t) => (t === DEFAULT_PROMPT ? rec.instruction! : t))
+        }
         setLoading(false)
       })
       .catch(() => alive && setLoading(false))
@@ -155,10 +176,12 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     if (running) return
     const script = (inputText || text).trim()
     if (!script) return
+    // 已有分镜时再发送 = 重新生成脚本(覆盖现有分镜/资产),先确认
+    if (hasResult && !window.confirm("重新生成会覆盖当前的分镜与资产,继续吗?")) return
     const instruction = hasInput ? text.trim() : ""
     setErr(null)
     justSubmitted.current = true
-    setSb({ status: "running", story: script, model: model ?? null, stage: 1, shots: [], assets: [], error: null })
+    setSb({ status: "running", story: script, instruction: instruction || null, model: model ?? null, stage: 1, shots: [], assets: [], error: null })
     try {
       const res = await fetch(`/api/projects/${projectId}/storyboard`, {
         method: "POST",
@@ -170,8 +193,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
         throw new Error(j?.error || "生成失败")
       }
       const rec = (await res.json()) as StoryboardRecord
-      setSb(rec)
-      setText("")
+      setSb(rec) // 提示词保留在输入框(composer 常驻,可改后重新生成)
     } catch (e) {
       setErr(e instanceof Error ? e.message : "生成失败")
       justSubmitted.current = false
@@ -334,7 +356,12 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       position: { x: pos.x + offset.x, y: pos.y + offset.y },
       data: { scriptNodeId: id, kind, title },
     })
-    addEdges({ id: `e-${id}-${groupId}`, source: id, target: groupId, type: "flow" })
+    // 方向语义:资产组是「输入方」(组 → 脚本,资产图作为图片输入);分镜图/视频组是「产出」(脚本 → 组)
+    addEdges(
+      type === "assetGroup"
+        ? { id: `e-${groupId}-${id}`, source: groupId, target: id, type: "flow" }
+        : { id: `e-${id}-${groupId}`, source: id, target: groupId, type: "flow" },
+    )
   }
 
   // 「剧本生成分镜脚本」:在本节点前面(左侧)自动建一个文本节点并连到输入端口
@@ -429,41 +456,36 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
             </div>
           ) : hasResult ? (
             <div className="flex flex-col items-center gap-5 pb-2">
-              {/* 参考条:剧本文本 chip + 资产图缩略图(编号),点击进工作台看提示词/参考图 */}
+              {/* 输入条:本节点通过连线接收的输入——剧本文本 chip + 图片输入缩略图(编号)。
+                  图片来自直连的图片节点/资产组(输入即所见);点击进工作台 */}
               <div className="nodrag flex w-full flex-wrap items-center gap-1.5 px-1">
-                <button
-                  onClick={() => setOpen(true)}
-                  title={sb?.story ? sb.story.slice(0, 120) : "剧本"}
-                  className="relative flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:border-foreground/30"
-                >
-                  <FileText className="h-4 w-4" />
-                  <span className="absolute -left-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-ink text-[9px] font-medium text-paper">
-                    1
-                  </span>
-                </button>
-                {(sb?.assets ?? [])
-                  .filter((a) => a.imageUrl)
-                  .map((a, i) => (
-                    <button
-                      key={a.id}
-                      onClick={() => setOpen(true)}
-                      title={a.name}
-                      className="relative h-11 w-11 overflow-hidden rounded-lg border border-border transition-colors hover:border-foreground/30"
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={a.imageUrl} alt={a.name} className="h-full w-full object-cover" />
-                      <span className="absolute -left-0 top-0 flex h-4 w-4 items-center justify-center rounded-br-lg bg-foreground/60 text-[9px] font-medium text-paper backdrop-blur-sm">
-                        {i + 1}
-                      </span>
-                    </button>
-                  ))}
+                {(hasInput || sb?.story) && (
+                  <button
+                    onClick={() => setOpen(true)}
+                    title={inputText || sb?.story || "剧本"}
+                    className="relative flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:border-foreground/30"
+                  >
+                    <FileText className="h-4 w-4" />
+                    <span className="absolute -left-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-ink text-[9px] font-medium text-paper">
+                      1
+                    </span>
+                  </button>
+                )}
+                {inputImages.map((img, i) => (
+                  <button
+                    key={`${img.url}-${i}`}
+                    onClick={() => setOpen(true)}
+                    title={img.name}
+                    className="relative h-11 w-11 overflow-hidden rounded-lg border border-border transition-colors hover:border-foreground/30"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={img.url} alt={img.name} className="h-full w-full object-cover" />
+                    <span className="absolute -left-0 top-0 flex h-4 w-4 items-center justify-center rounded-br-lg bg-foreground/60 text-[9px] font-medium text-paper backdrop-blur-sm">
+                      {i + 1}
+                    </span>
+                  </button>
+                ))}
               </div>
-              {/* 提示词(剧本指令)一行 */}
-              {sb?.story && (
-                <p className="w-full truncate px-1 text-left text-xs text-muted-foreground" title={sb.story}>
-                  {sb.story}
-                </p>
-              )}
               {/* 三段状态线(✓ 按各阶段真实完成态判定,而非仅 stage 进度) */}
               <div className="flex items-start justify-center">
                 {WB_STAGES.map((st, i) => {
@@ -530,8 +552,8 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
           )}
         </div>
 
-        {/* 组合框:空态 / 失败态显示(生成中、已生成时收起) */}
-        {!loading && !running && !hasResult && (
+        {/* 组合框:常驻(生成中除外)——已生成时也能看提示词/换模型/重新生成脚本 */}
+        {!loading && !running && (
           <div className="nodrag nowheel border-t border-border p-2.5">
             {err && <p className="mb-1.5 px-1.5 text-xs text-destructive">{err}</p>}
             <textarea
@@ -637,7 +659,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
                   onClick={() => void submit()}
                   disabled={!text.trim() && !hasInput}
                   className="nodrag flex h-8 w-8 items-center justify-center rounded-full bg-ink text-paper transition-opacity hover:opacity-90 disabled:opacity-30"
-                  title="生成分镜脚本"
+                  title={hasResult ? "重新生成脚本(覆盖当前分镜/资产)" : "生成分镜脚本"}
                 >
                   <ArrowUp className="h-4 w-4" />
                 </button>
