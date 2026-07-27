@@ -38,8 +38,8 @@ export type PortType = "text" | "image" | "video" | "audio" | "storyboard"
 export const NODE_PORTS: Record<string, { in?: PortType[]; out?: PortType }> = {
   text: { out: "text" }, // 文本节点是源:只出文本,无输入
   script: { in: ["text", "image"], out: "storyboard" }, // 接剧本文本 + 参考图片 → 出分镜脚本
-  image: { in: ["text"], out: "image" },
-  video: { in: ["text", "image"], out: "video" },
+  image: { in: ["text", "image"], out: "image" }, // 生图:文本提示词 + 图片参考
+  video: { in: ["text", "image"], out: "video" }, // 生视频:文本提示词 + 参考图/首尾帧
   audio: { in: ["text"], out: "audio" },
   shotGroup: { in: ["storyboard"] }, // 组壳:仅数据脉络(脚本 → 组)
   assetGroup: { out: "image" }, // 组壳(资产)
@@ -79,17 +79,15 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
     type: "image",
     label: "图片",
     icon: ImageIcon,
-    description: "AI 生图",
-    defaultData: { title: "" },
-    comingSoon: true,
+    description: "AI 生图 / 上传",
+    defaultData: { title: "", prompt: "" },
   },
   {
     type: "video",
     label: "视频",
     icon: Video,
-    description: "AI 生视频",
-    defaultData: { title: "" },
-    comingSoon: true,
+    description: "AI 生视频 / 上传",
+    defaultData: { title: "", prompt: "" },
   },
   {
     type: "audio",

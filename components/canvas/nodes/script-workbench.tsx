@@ -8,11 +8,12 @@
 
 import { Fragment, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { ArrowRight, Check, ChevronDown, ChevronLeft, Image as ImageIcon, Loader2, Plus, Sparkles, Trash2, Upload, X, ZoomIn } from "lucide-react"
+import { ArrowRight, Check, ChevronLeft, Image as ImageIcon, Loader2, Plus, Sparkles, Trash2, Upload, X, ZoomIn } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
 import { SHOT_SIZES, type AssetKind, type ScriptAsset, type ScriptData, type Shot } from "@/lib/script/types"
 import { HighlightArea } from "./highlight-area"
+import { Dropdown } from "./dropdown"
 
 // 生图模型选项:当前注册表只启用 gpt-image-2(其余在 model-registry 里注释掉);
 // 取消注释即自动多出选项。
@@ -1463,57 +1464,6 @@ function Lightbox({ src, alt, onClose }: { src: string; alt: string; onClose: ()
   )
 }
 
-/* 轻量下拉组件(替代原生 select) */
-function Dropdown({
-  value,
-  options,
-  onChange,
-  disabled,
-}: {
-  value?: string
-  options: { value: string; label: string }[]
-  onChange: (v: string) => void
-  disabled?: boolean
-}) {
-  const [open, setOpen] = useState(false)
-  const cur = options.find((o) => o.value === value)?.label ?? "选择"
-  return (
-    <div className="relative">
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:text-ink disabled:opacity-40"
-      >
-        {cur}
-        <ChevronDown className="h-3 w-3" />
-      </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-[70]" onClick={() => setOpen(false)} />
-          <div className="absolute left-0 top-full z-[71] mt-1 min-w-[150px] rounded-lg border border-border bg-card p-1 shadow-lg">
-            {options.map((o) => (
-              <button
-                key={o.value}
-                type="button"
-                onClick={() => {
-                  onChange(o.value)
-                  setOpen(false)
-                }}
-                className={cn(
-                  "flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent",
-                  o.value === value ? "text-ink" : "text-muted-foreground",
-                )}
-              >
-                {o.label}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-    </div>
-  )
-}
 /* ── 阶段3:合成提示词(每镜:分镜图提示词 + 视频运动提示词;点卡片打开编辑弹窗) ── */
 function ComposeList({
   shots,

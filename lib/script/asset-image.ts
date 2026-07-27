@@ -8,7 +8,7 @@ import { storageKeys } from "@/lib/storage/keys"
 /// 生成一张资产图,返回可长期访问的 URL(配了 OSS 则转存 public-read,否则回落临时 URL)。
 export async function generateAssetImage(
   projectId: string,
-  input: { prompt: string; model?: string; imageUrls?: string[] },
+  input: { prompt: string; model?: string; imageUrls?: string[]; size?: string },
 ): Promise<string> {
   const gateway = getConfiguredProvider()?.gateway()
   if (!gateway) throw new Error("AI 服务未配置(缺少 EVOLINK_API_KEY)")
@@ -18,7 +18,7 @@ export async function generateAssetImage(
   const taskId = await gateway.createImageTask({
     prompt: input.prompt,
     model,
-    size: "16:9",
+    size: input.size ?? "16:9",
     ...(refs.length > 0 ? { imageUrls: refs } : {}), // 传参考图 → img2img/多参考,锁形象
   })
   const [url] = await gateway.pollTask(taskId, { timeoutMs: 180_000 })

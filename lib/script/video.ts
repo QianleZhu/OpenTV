@@ -7,31 +7,51 @@ import { storageKeys } from "@/lib/storage/keys"
 import { anchorPrompt, collectAssetRefs, refUrls } from "./refs"
 import type { ScriptAsset, Shot } from "./types"
 
+/// 通用生视频参数(独立视频节点 / 分镜视频共用)
+export type VideoGenParams = {
+  prompt: string
+  model?: string // 规范 ID(seedance-ref / seedance-i2v / kling-o3-ref)
+  imageUrls?: string[]
+  durationSec?: number
+  aspectRatio?: string // 16:9 / 9:16 / 1:1
+  quality?: string // 480p / 720p / 1080p
+  generateAudio?: boolean
+}
+
+/// 通用:调当前供应商生视频 → 转存 OSS,返回可长期访问的 URL。
+export async function generateVideo(projectId: string, params: VideoGenParams): Promise<string> {
+  const gateway = getConfiguredProvider()?.gateway()
+  if (!gateway) throw new Error("AI 服务未配置(缺少 EVOLINK_API_KEY)")
+  const model = resolveModelId("video", params.model ?? "seedance-ref")
+  const taskId = await gateway.createVideoTask({
+    prompt: params.prompt,
+    imageUrls: params.imageUrls ?? [],
+    model,
+    durationSec: Math.min(15, Math.max(4, Math.round(params.durationSec ?? 5))),
+    aspectRatio: params.aspectRatio ?? "16:9",
+    ...(params.quality ? { quality: params.quality } : {}),
+    generateAudio: params.generateAudio ?? true,
+  })
+  const [url] = await gateway.pollTask(taskId, { timeoutMs: 1_200_000 }) // 生视频超时 20 分钟
+  if (!url) throw new Error("生视频未返回结果")
+  return persistVideo(projectId, url)
+}
+
 export async function generateShotVideo(
   projectId: string,
   input: { shot: Shot; assets: ScriptAsset[]; model?: string },
 ): Promise<string> {
-  const gateway = getConfiguredProvider()?.gateway()
-  if (!gateway) throw new Error("AI 服务未配置(缺少 EVOLINK_API_KEY)")
   const prompt = input.shot.videoPrompt?.trim()
   if (!prompt) throw new Error("该分镜还没有视频运动提示词,请先在阶段3 合成")
 
   // @资产名 → @图片N:按提示词出现顺序锚定参考图(Seedance 官方 @ 引用规范)
   const refs = collectAssetRefs(prompt, input.assets)
-  const finalPrompt = anchorPrompt(prompt, refs)
-
-  const model = resolveModelId("video", input.model ?? "seedance-ref")
-  const taskId = await gateway.createVideoTask({
-    prompt: finalPrompt,
+  return generateVideo(projectId, {
+    prompt: anchorPrompt(prompt, refs),
     imageUrls: refUrls(refs),
-    model,
+    model: input.model,
     durationSec: input.shot.duration ?? 5,
-    aspectRatio: "16:9",
-    generateAudio: true,
   })
-  const [url] = await gateway.pollTask(taskId, { timeoutMs: 1_200_000 }) // 生视频超时 20 分钟
-  if (!url) throw new Error("生视频未返回结果")
-  return persistVideo(projectId, url)
 }
 
 async function persistVideo(projectId: string, url: string): Promise<string> {
