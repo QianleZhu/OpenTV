@@ -12,6 +12,7 @@ import { ArrowRight, Check, ChevronDown, ChevronLeft, Image as ImageIcon, Loader
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
 import { SHOT_SIZES, type AssetKind, type ScriptAsset, type ScriptData, type Shot } from "@/lib/script/types"
+import { HighlightArea } from "./highlight-area"
 
 // 生图模型选项:当前注册表只启用 gpt-image-2(其余在 model-registry 里注释掉);
 // 取消注释即自动多出选项。
@@ -356,6 +357,7 @@ export function ScriptWorkbench({
       {promptShot && (
         <ShotPromptModal
           shot={promptShot}
+          names={assetNames}
           busy={composeBusy.has(promptShot.id)}
           err={composeErr}
           onClose={() => setPromptShotId(null)}
@@ -1596,6 +1598,7 @@ function ComposeList({
 /* ── 单镜最终提示词编辑弹窗(对齐 LibTV:分镜提示词 + 视频运动提示词,可编辑 + 重新合成) ── */
 function ShotPromptModal({
   shot,
+  names,
   busy,
   err,
   onClose,
@@ -1603,6 +1606,7 @@ function ShotPromptModal({
   onCompose,
 }: {
   shot: Shot
+  names: string[]
   busy: boolean
   err: string | null
   onClose: () => void
@@ -1656,13 +1660,14 @@ function ShotPromptModal({
               <span className="text-sm font-medium text-ink">分镜图提示词</span>
               {shot.imagePrompt && <span className="text-[11px] text-sage">已生成 · 自动保存</span>}
             </div>
-            <textarea
+            <HighlightArea
               value={img}
-              onChange={(e) => setImg(e.target.value)}
+              names={names}
+              onChange={setImg}
               onBlur={() => img !== (shot.imagePrompt ?? "") && onEdit({ imagePrompt: img })}
               rows={6}
               placeholder="用于生成该镜头首帧画面的提示词(合成后出现,可编辑)"
-              className="w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-xs leading-relaxed text-ink outline-none focus:border-foreground"
+              className="rounded-lg border border-border bg-background focus-within:border-foreground"
             />
           </div>
           <div>
@@ -1670,13 +1675,14 @@ function ShotPromptModal({
               <span className="text-sm font-medium text-ink">视频运动提示词</span>
               {shot.videoPrompt && <span className="text-[11px] text-sage">已生成 · 自动保存</span>}
             </div>
-            <textarea
+            <HighlightArea
               value={vid}
-              onChange={(e) => setVid(e.target.value)}
+              names={names}
+              onChange={setVid}
               onBlur={() => vid !== (shot.videoPrompt ?? "") && onEdit({ videoPrompt: vid })}
               rows={14}
               placeholder="出场角色/背景场景 + 参考图使用规则 + 按时间分段的运动描述(合成后出现,可编辑)"
-              className="w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-xs leading-relaxed text-ink outline-none focus:border-foreground"
+              className="rounded-lg border border-border bg-background focus-within:border-foreground"
             />
           </div>
         </div>

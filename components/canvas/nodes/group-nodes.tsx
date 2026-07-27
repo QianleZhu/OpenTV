@@ -15,6 +15,7 @@ import { collectAssetRefs } from "@/lib/script/refs"
 import type { Shot, StoryboardRecord } from "@/lib/script/types"
 import { useCanvas } from "../canvas-context"
 import { NodePorts } from "./node-ports"
+import { HighlightArea } from "./highlight-area"
 import { generateShotMedia, patchShotPrompt, useStoryboard } from "./storyboard-store"
 
 type ShellData = { scriptNodeId?: string; kind?: "frames" | "videos"; title?: string }
@@ -320,15 +321,16 @@ function ShotMediaModal({
             <p className="mb-1.5 text-xs text-muted-foreground">
               {kind === "frame" ? "分镜图提示词" : "视频运动提示词"} · 自动保存
             </p>
-            <textarea
+            <HighlightArea
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              names={record.assets.map((a) => a.name)}
+              onChange={setText}
               onBlur={() => {
                 if (text !== promptVal) void patchShotPrompt(scriptNodeId, shot.id, { [promptKey]: text } as Partial<Shot>)
               }}
               rows={kind === "frame" ? 6 : 12}
               placeholder="先在脚本工作台阶段3 合成提示词"
-              className="w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-xs leading-relaxed text-ink outline-none focus:border-foreground"
+              className="rounded-lg border border-border bg-background focus-within:border-foreground"
             />
           </div>
         </div>

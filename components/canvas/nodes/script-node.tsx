@@ -15,6 +15,7 @@ import type { AssetKind, ScriptAsset, ScriptData, Shot, StepSkills, StoryboardRe
 import { collectAssetRefs } from "@/lib/script/refs"
 import { useCanvas, uploadMedia } from "../canvas-context"
 import { NodePorts } from "./node-ports"
+import { HighlightArea } from "./highlight-area"
 import { ScriptWorkbench } from "./script-workbench"
 import { SkillPicker } from "./skill-picker"
 
@@ -632,10 +633,11 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
         {!loading && !running && (
           <div className="nodrag nowheel border-t border-border p-2.5">
             {err && <p className="mb-1.5 px-1.5 text-xs text-destructive">{err}</p>}
-            <textarea
-              ref={taRef}
+            <HighlightArea
+              taRef={taRef}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              names={(sb?.assets ?? []).map((a) => a.name)}
+              onChange={setText}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault()
@@ -643,8 +645,10 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
                 }
               }}
               rows={2}
+              resizable={false}
               placeholder="描述剧情片段、故事,为你生成分镜脚本"
-              className="nodrag nowheel w-full resize-none bg-transparent px-1.5 py-1 text-sm text-ink outline-none placeholder:text-muted-foreground/50"
+              className="nodrag nowheel"
+              padClass="px-1.5 py-1 text-sm leading-relaxed"
             />
             <div className="mt-1.5 flex items-center justify-between">
               <div className="flex items-center gap-1.5">
