@@ -7,8 +7,8 @@
 // 空态给三种输入形式(目前仅「剧本生成分镜脚本」)。
 
 import { memo, useCallback, useEffect, useRef, useState } from "react"
-import { useNodeConnections, useNodesData, useReactFlow, type NodeProps } from "@xyflow/react"
-import { ArrowRight, ArrowUp, Check, ChevronDown, FileText, Languages, List, Loader2, Palette, ScrollText, Sparkles, User, Wand2, Zap } from "lucide-react"
+import { NodeToolbar, Position, useNodeConnections, useNodesData, useReactFlow, type NodeProps } from "@xyflow/react"
+import { ArrowRight, ArrowUp, Check, ChevronDown, Clapperboard, FileText, Image as ImageIcon, Images, Languages, List, Loader2, Palette, ScrollText, Sparkles, User, Wand2, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
 import type { AssetKind, ScriptAsset, ScriptData, Shot, StepSkills, StoryboardRecord } from "@/lib/script/types"
@@ -53,7 +53,7 @@ function stripHtml(html: string) {
 }
 
 function ScriptNodeInner({ id, data, selected }: NodeProps) {
-  const { updateNodeData, addNodes, addEdges, getNode } = useReactFlow()
+  const { updateNodeData, addNodes, addEdges, getNode, getNodes } = useReactFlow()
   const { projectId } = useCanvas()
   const d = (data ?? {}) as ScriptData
   const [text, setText] = useState(DEFAULT_PROMPT)
@@ -92,6 +92,12 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const running = sb?.status === "running"
   const hasResult = sb?.status === "done" && (sb.shots?.length ?? 0) > 0
   const stage = sb?.stage ?? 1
+  // 阶段完成态:①镜头就绪 ②资产图齐 ③提示词全合成(状态线的 ✓ 按此判定,而非仅 stage 大小)
+  const stageDone: Record<number, boolean> = {
+    1: hasResult,
+    2: !!sb && sb.assets.length > 0 && sb.assets.every((a) => a.imageUrl),
+    3: !!sb && sb.shots.length > 0 && sb.shots.every((s) => s.videoPrompt),
+  }
 
   // 入边:接入的文本节点内容(作为剧本来源)
   const connections = useNodeConnections({ handleType: "target", id })
@@ -300,6 +306,35 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     }
   }
 
+  // 从脚本节点「拉出」组节点(资产组 / 分镜图组 / 分镜视频组),并连线(脚本 → 组)。
+  // 已存在同类组则不重复创建。
+  const spawnGroup = (type: "assetGroup" | "shotGroup", kind?: "frames" | "videos") => {
+    const exists = getNodes().some(
+      (n) =>
+        n.type === type &&
+        (n.data as { scriptNodeId?: string; kind?: string }).scriptNodeId === id &&
+        (type === "assetGroup" || (n.data as { kind?: string }).kind === kind),
+    )
+    if (exists) return
+    const pos = getNode(id)?.position ?? { x: 0, y: 0 }
+    const groupId = crypto.randomUUID()
+    const title =
+      type === "assetGroup" ? "资产组" : kind === "frames" ? "分镜图组" : "分镜视频组"
+    const offset =
+      type === "assetGroup"
+        ? { x: -560, y: 0 } // 资产组放左侧
+        : kind === "frames"
+          ? { x: 560, y: -120 } // 分镜图组右上
+          : { x: 560, y: 420 } // 分镜视频组右下
+    addNodes({
+      id: groupId,
+      type,
+      position: { x: pos.x + offset.x, y: pos.y + offset.y },
+      data: { scriptNodeId: id, kind, title },
+    })
+    addEdges({ id: `e-${id}-${groupId}`, source: id, target: groupId, type: "flow" })
+  }
+
   // 「剧本生成分镜脚本」:在本节点前面(左侧)自动建一个文本节点并连到输入端口
   const attachScriptInput = () => {
     if (connections.length > 0) {
@@ -329,6 +364,38 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
 
   return (
     <div className="relative w-[440px]">
+      {/* 顶部工具栏:从脚本节点拉出组(资产组 / 分镜图组 / 分镜视频组) */}
+      {hasResult && (
+        <NodeToolbar isVisible={selected} position={Position.Top} offset={10}>
+          <div className="flex items-center gap-0.5 rounded-xl border border-border bg-card p-1 shadow-lg">
+            <button
+              onClick={() => spawnGroup("assetGroup")}
+              className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-ink transition-colors hover:bg-accent"
+              title="展示资产设定图,连到本节点"
+            >
+              <Images className="h-3.5 w-3.5" />
+              资产组
+            </button>
+            <span className="mx-0.5 h-5 w-px bg-border" />
+            <button
+              onClick={() => spawnGroup("shotGroup", "frames")}
+              className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-ink transition-colors hover:bg-accent"
+              title="拉出分镜图组:骨架格子,单格/整组生成分镜图"
+            >
+              <ImageIcon className="h-3.5 w-3.5" />
+              批量生成分镜
+            </button>
+            <button
+              onClick={() => spawnGroup("shotGroup", "videos")}
+              className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-ink transition-colors hover:bg-accent"
+              title="拉出分镜视频组:骨架格子,单格/整组调 Seedance 生成"
+            >
+              <Clapperboard className="h-3.5 w-3.5" />
+              批量生视频
+            </button>
+          </div>
+        </NodeToolbar>
+      )}
       <div
         className={cn(
           "flex w-full cursor-grab flex-col overflow-hidden rounded-2xl border bg-card shadow-sm transition-shadow active:cursor-grabbing",
@@ -366,11 +433,11 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
                 <span className="h-1.5 w-full rounded-full bg-muted-foreground/40" />
                 <span className="h-1.5 w-2/3 self-start rounded-full bg-muted-foreground/40" />
               </div>
-              {/* 三段状态线 */}
+              {/* 三段状态线(✓ 按各阶段真实完成态判定,而非仅 stage 进度) */}
               <div className="flex items-start justify-center">
                 {WB_STAGES.map((st, i) => {
-                  const done = st.n < stage
-                  const current = st.n === stage
+                  const done = st.n < stage || !!stageDone[st.n]
+                  const current = st.n === stage && !done
                   return (
                     <div key={st.n} className="flex items-center">
                       <div className="flex flex-col items-center gap-1.5">

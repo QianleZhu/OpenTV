@@ -11,7 +11,7 @@ import { findAccessibleProject } from "@/lib/workflow/project-access"
 import { resolveActiveOrganization } from "@/lib/active-org"
 import { getPromptSkill } from "@/lib/skills/store"
 import { ensureOrgPresets, getDefaultStyleSkillIds } from "@/lib/script/styles/store"
-import { addAsset, deleteAsset, getStoryboard, patchAsset, patchStoryboard, startStoryboard } from "@/lib/script/store"
+import { addAsset, deleteAsset, getStoryboard, patchAsset, patchShot, patchStoryboard, startStoryboard } from "@/lib/script/store"
 import type { ScriptAsset, Shot, StepSkills } from "@/lib/script/types"
 
 export const maxDuration = 300
@@ -100,10 +100,17 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         asset?: Partial<ScriptAsset>
         addAsset?: ScriptAsset
         removeAssetId?: string
+        shotId?: string
+        shot?: Partial<Shot>
       }
     | null
   const nodeId = body?.nodeId?.trim()
   if (!nodeId) return NextResponse.json({ error: "缺少 nodeId" }, { status: 400 })
+  // 单个分镜精准更新(组节点里改提示词等),避免与整块 shots 写抢覆盖
+  if (body?.shotId && body.shot) {
+    await patchShot(projectId, nodeId, body.shotId, body.shot)
+    return NextResponse.json({ ok: true })
+  }
   // 新增资产
   if (body?.addAsset) {
     await addAsset(projectId, nodeId, body.addAsset)

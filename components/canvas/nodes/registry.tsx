@@ -9,6 +9,7 @@ import { FileText, Image as ImageIcon, Music, ScrollText, Video, type LucideIcon
 import { TextNode } from "./text-node"
 import { ScriptNode } from "./script-node"
 import { ImageNode, VideoNode, AudioNode } from "./media-node"
+import { ShotGroupNode, AssetGroupNode } from "./group-nodes"
 import { FlowEdge } from "../edges/flow-edge"
 
 export const nodeTypes: NodeTypes = {
@@ -17,6 +18,8 @@ export const nodeTypes: NodeTypes = {
   image: ImageNode,
   video: VideoNode,
   audio: AudioNode,
+  shotGroup: ShotGroupNode, // 分镜图组 / 分镜视频组(data.kind 区分),从脚本节点拉出
+  assetGroup: AssetGroupNode, // 资产组,从脚本节点拉出
 }
 
 export const edgeTypes: EdgeTypes = {
@@ -34,6 +37,8 @@ export const NODE_PORTS: Record<string, { in?: PortType[]; out?: PortType }> = {
   image: { in: ["text"], out: "image" },
   video: { in: ["text", "image"], out: "video" },
   audio: { in: ["text"], out: "audio" },
+  shotGroup: { in: ["storyboard"] }, // 分镜图/视频组:吃脚本节点输出
+  assetGroup: { in: ["storyboard"] }, // 资产组:吃脚本节点输出
 }
 
 export type NodeCatalogItem = {

@@ -44,6 +44,8 @@ export type Shot = {
   prompt?: string
   imagePrompt?: string // 分镜图提示词(首帧生图,@资产引用 + 视觉风格块)
   videoPrompt?: string // 视频运动提示词(出场/背景 + 参考图规则 + 时间分段描述)
+  frameUrl?: string // 生成的分镜图(阶段3 后,分镜图组)
+  videoUrl?: string // 生成的分镜视频(Seedance,分镜视频组)
 }
 
 /// 脚本节点的内部状态(存进 node.data)。
