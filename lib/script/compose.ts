@@ -10,15 +10,17 @@ import type { ScriptAsset, Shot } from "./types"
 const COMPOSE_SCHEMA: JSONSchema7 = {
   type: "object",
   additionalProperties: false,
-  required: ["imagePrompt", "cast", "segments"],
+  required: ["imagePrompt", "cast", "prevDesc", "segments", "constraints"],
   properties: {
     imagePrompt: { type: "string", description: "分镜图提示词(首帧生图):一段话 + 结尾 [视觉风格: …] 块" },
     cast: { type: "string", description: "出场角色 / 背景场景 小节(固定格式,资产 @规范名)" },
-    segments: { type: "string", description: "分段描述:N-M秒 + 画面/禁止/约束/站位与朝向/运镜/音效" },
+    prevDesc: { type: "string", description: "前一个分镜的一两句描述(画面+运镜);第 1 镜输出空字符串" },
+    segments: { type: "string", description: "分段描述:N-M秒(首尾相接覆盖整镜)+ 画面/禁止/约束/站位与朝向/运镜/音效" },
+    constraints: { type: "string", description: "输出约束:3–6 条编号硬约束(体量/外观锚点/光线/禁动作)" },
   },
 }
 
-type RawCompose = { imagePrompt: string; cast: string; segments: string }
+type RawCompose = { imagePrompt: string; cast: string; prevDesc: string; segments: string; constraints: string }
 
 /// 镜头喂给模型的投影(剔除与创作无关的字段:旧提示词、图 URL)
 function shotView(s: Shot) {
@@ -76,12 +78,18 @@ export async function composeShotPrompts(input: {
   })
 
   const o = result.output
+  // 末尾风格块:优先取本镜 imagePrompt 里的 [视觉风格](= 全片风格锁),拼到视频提示词结尾
+  const styleBlock = extractStyleLock(o.imagePrompt) ?? styleLock
   const videoPrompt = [
     o.cast.trim(),
     "---",
     `参考图使用规则:\n${REF_RULES}`,
     "---",
+    ...(o.prevDesc.trim() ? [`前一个分镜描述:\n${o.prevDesc.trim()}`, "---"] : []),
     `当前分镜的分段描述:\n${o.segments.trim()}`,
+    "---",
+    `输出约束:\n${o.constraints.trim()}`,
+    ...(styleBlock ? [styleBlock] : []),
   ].join("\n\n")
   return { imagePrompt: o.imagePrompt.trim(), videoPrompt }
 }

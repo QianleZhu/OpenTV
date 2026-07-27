@@ -7,7 +7,7 @@ import { findAccessibleProject } from "@/lib/workflow/project-access"
 import { generateShotVideo } from "@/lib/script/video"
 import { getStoryboard, patchShot } from "@/lib/script/store"
 
-export const maxDuration = 900
+export const maxDuration = 1200 // 生视频超时 20 分钟
 
 export async function POST(
   request: NextRequest,

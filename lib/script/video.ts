@@ -29,7 +29,7 @@ export async function generateShotVideo(
     aspectRatio: "16:9",
     generateAudio: true,
   })
-  const [url] = await gateway.pollTask(taskId, { timeoutMs: 900_000 })
+  const [url] = await gateway.pollTask(taskId, { timeoutMs: 1_200_000 }) // 生视频超时 20 分钟
   if (!url) throw new Error("生视频未返回结果")
   return persistVideo(projectId, url)
 }
