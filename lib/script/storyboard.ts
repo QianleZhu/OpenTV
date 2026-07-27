@@ -12,6 +12,7 @@ import { Annotation, END, START, StateGraph } from "@langchain/langgraph"
 import { getAgentModel } from "@/lib/ai/agent-model"
 import { SHOT_SIZES, type ScriptAsset, type Shot } from "./types"
 import {
+  appendSkills,
   assembleSystem,
   ASSET_IMAGE_SYSTEM,
   assetImageUser,
@@ -131,6 +132,11 @@ const State = Annotation.Root({
   instruction: Annotation<string>(),
   model: Annotation<string | undefined>(),
   style: Annotation<string | undefined>(),
+  // 每步选中的技巧正文(DB 技巧库 body,已由路由把 id 换成 body)
+  skills: Annotation<{ script?: string[]; shots?: string[]; image?: string[] }>({
+    reducer: (_, n) => n,
+    default: () => ({}),
+  }),
   assets: Annotation<RawAsset[]>({ reducer: (_, n) => n, default: () => [] }),
   shots: Annotation<RawShot[]>({ reducer: (_, n) => n, default: () => [] }),
   critique: Annotation<Critique | null>({ reducer: (_, n) => n, default: () => null }),
@@ -142,7 +148,7 @@ async function extractAssets(state: StoryboardState): Promise<Partial<Storyboard
   const pack = getStylePack(state.style)
   const out = await llmObject<{ assets: RawAsset[] }>(
     state.model,
-    assembleSystem(ASSET_SYSTEM, pack.tone, pack.examples?.assets),
+    appendSkills(assembleSystem(ASSET_SYSTEM, pack.tone, pack.examples?.assets), state.skills?.script),
     assetUser({ script: state.script, instruction: state.instruction }),
     ASSETS_SCHEMA,
   )
@@ -153,7 +159,7 @@ async function generateShots(state: StoryboardState): Promise<Partial<Storyboard
   const pack = getStylePack(state.style)
   const out = await llmObject<{ shots: RawShot[] }>(
     state.model,
-    assembleSystem(SHOT_SYSTEM, styleCraft(pack.tone, pack.shotCraft), pack.examples?.shots),
+    appendSkills(assembleSystem(SHOT_SYSTEM, styleCraft(pack.tone, pack.shotCraft), pack.examples?.shots), state.skills?.shots),
     shotUser({ script: state.script, assets: assetsJson(state.assets), instruction: state.instruction }),
     SHOTS_SCHEMA,
   )
@@ -176,7 +182,7 @@ async function revise(state: StoryboardState): Promise<Partial<StoryboardState>>
   const critique = c ? `${c.suggestions}\n${(c.issues ?? []).map((x) => `- ${x}`).join("\n")}` : ""
   const out = await llmObject<{ shots: RawShot[] }>(
     state.model,
-    assembleSystem(REVISE_SYSTEM, styleCraft(pack.tone, pack.shotCraft)),
+    appendSkills(assembleSystem(REVISE_SYSTEM, styleCraft(pack.tone, pack.shotCraft)), state.skills?.shots),
     reviseUser({ script: state.script, assets: assetsJson(state.assets), shots: shotsJson(state.shots), critique }),
     SHOTS_SCHEMA,
   )
@@ -189,7 +195,7 @@ async function craftAssetPrompts(state: StoryboardState): Promise<Partial<Storyb
   const pack = getStylePack(state.style)
   const out = await llmObject<{ prompts: { name: string; imagePrompt: string }[] }>(
     state.model,
-    assembleSystem(ASSET_IMAGE_SYSTEM, pack.assetImageCraft, pack.examples?.assetImage),
+    appendSkills(assembleSystem(ASSET_IMAGE_SYSTEM, pack.assetImageCraft, pack.examples?.assetImage), state.skills?.image),
     assetImageUser({ assets: assetsJson(state.assets) }),
     ASSET_IMAGE_SCHEMA,
   )
@@ -227,12 +233,14 @@ export async function generateStoryboard(input: {
   instruction?: string
   model?: string
   style?: string
+  skills?: { script?: string[]; shots?: string[]; image?: string[] } // 已解析成 body
 }): Promise<{ assets: ScriptAsset[]; shots: Shot[] }> {
   const final = await graph.invoke({
     script: input.script,
     instruction: input.instruction ?? "",
     model: input.model,
     style: input.style ?? DEFAULT_STYLE,
+    skills: input.skills ?? {},
   })
 
   const assets: ScriptAsset[] = (final.assets ?? []).map((a, i) => ({

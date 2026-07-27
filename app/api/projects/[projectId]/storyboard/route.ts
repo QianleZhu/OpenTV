@@ -6,9 +6,12 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
+import { prisma } from "@/lib/db"
 import { findAccessibleProject } from "@/lib/workflow/project-access"
+import { resolveActiveOrganization } from "@/lib/active-org"
+import { getPromptSkill } from "@/lib/skills/store"
 import { addAsset, deleteAsset, getStoryboard, patchAsset, patchStoryboard, startStoryboard } from "@/lib/script/store"
-import type { ScriptAsset, Shot } from "@/lib/script/types"
+import type { ScriptAsset, Shot, StepSkills } from "@/lib/script/types"
 
 export const maxDuration = 300
 
@@ -18,6 +21,29 @@ async function guard(request: NextRequest, projectId: string) {
   const project = await findAccessibleProject(projectId, session.user.id)
   if (!project) return { error: NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 }) }
   return { ok: true as const }
+}
+
+/// 把「每步选中的技巧 id」换成技巧正文(组织级技巧库);无组织/取不到的忽略。
+async function resolveSkillBodies(request: NextRequest, ids?: StepSkills): Promise<StepSkills | undefined> {
+  if (!ids || (!ids.script?.length && !ids.shots?.length && !ids.image?.length)) return undefined
+  const session = await auth.api.getSession({ headers: request.headers })
+  if (!session) return undefined
+  const organizationId = await resolveActiveOrganization(
+    { userId: session.user.id, activeOrganizationId: session.session.activeOrganizationId },
+    prisma,
+  )
+  if (!organizationId) return undefined
+  const toBodies = async (list?: string[]) => {
+    if (!list?.length) return undefined
+    const rows = await Promise.all(list.map((id) => getPromptSkill(organizationId, id, prisma)))
+    const bodies = rows.map((r) => r?.body).filter((b): b is string => !!b && b.trim().length > 0)
+    return bodies.length ? bodies : undefined
+  }
+  return {
+    script: await toBodies(ids.script),
+    shots: await toBodies(ids.shots),
+    image: await toBodies(ids.image),
+  }
 }
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ projectId: string }> }) {
@@ -35,18 +61,22 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const g = await guard(request, projectId)
   if (g.error) return g.error
   const body = (await request.json().catch(() => null)) as
-    | { nodeId?: string; script?: string; instruction?: string; model?: string; style?: string }
+    | { nodeId?: string; script?: string; instruction?: string; model?: string; style?: string; skills?: StepSkills }
     | null
   const nodeId = body?.nodeId?.trim()
   const script = body?.script?.trim()
   if (!nodeId) return NextResponse.json({ error: "缺少 nodeId" }, { status: 400 })
   if (!script) return NextResponse.json({ error: "剧本不能为空" }, { status: 400 })
 
+  // 每步选中的技巧:id → body(组织级技巧库)。失败/不存在的忽略。
+  const skills = await resolveSkillBodies(request, body?.skills)
+
   const record = await startStoryboard(projectId, nodeId, {
     script,
     instruction: body?.instruction,
     model: body?.model,
     style: body?.style,
+    skills,
   })
   return NextResponse.json(record, { headers: { "Cache-Control": "no-store" } })
 }

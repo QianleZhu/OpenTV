@@ -94,7 +94,13 @@ export async function patchStoryboard(
 export async function startStoryboard(
   projectId: string,
   nodeId: string,
-  input: { script: string; instruction?: string; model?: string; style?: string },
+  input: {
+    script: string
+    instruction?: string
+    model?: string
+    style?: string
+    skills?: { script?: string[]; shots?: string[]; image?: string[] }
+  },
 ): Promise<StoryboardRecord> {
   const row = await prisma.storyboard.upsert({
     where: { projectId_nodeId: { projectId, nodeId } },
@@ -124,7 +130,13 @@ export async function startStoryboard(
 async function runJob(
   projectId: string,
   nodeId: string,
-  input: { script: string; instruction?: string; model?: string; style?: string },
+  input: {
+    script: string
+    instruction?: string
+    model?: string
+    style?: string
+    skills?: { script?: string[]; shots?: string[]; image?: string[] }
+  },
 ): Promise<void> {
   try {
     const { assets, shots } = await generateStoryboard(input)

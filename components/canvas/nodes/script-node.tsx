@@ -8,7 +8,7 @@
 
 import { memo, useCallback, useEffect, useRef, useState } from "react"
 import { useNodeConnections, useNodesData, useReactFlow, type NodeProps } from "@xyflow/react"
-import { ArrowRight, ArrowUp, Check, ChevronDown, FileText, Languages, List, Loader2, Palette, ScrollText, Sparkles, User, Zap } from "lucide-react"
+import { ArrowRight, ArrowUp, Check, ChevronDown, FileText, Languages, List, Loader2, Palette, ScrollText, Sparkles, User, Wand2, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
 import type { AssetKind, ScriptAsset, ScriptData, Shot, StoryboardRecord } from "@/lib/script/types"
@@ -16,6 +16,7 @@ import { styleOptions } from "@/lib/script/styles/registry"
 import { useCanvas, uploadMedia } from "../canvas-context"
 import { NodePorts } from "./node-ports"
 import { ScriptWorkbench } from "./script-workbench"
+import { SkillPicker } from "./skill-picker"
 
 export type { AssetKind, ScriptAsset, ScriptData, Shot } from "@/lib/script/types"
 
@@ -54,6 +55,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const [text, setText] = useState("")
   const [modelOpen, setModelOpen] = useState(false)
   const [styleOpen, setStyleOpen] = useState(false)
+  const [skillOpen, setSkillOpen] = useState(false)
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(true) // 初次 GET 记录
   const [sb, setSb] = useState<StoryboardRecord | null>(null)
@@ -65,6 +67,8 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const modelLabel = CHAT_MODELS.find((m) => m.value === model)?.label ?? "模型"
   const style = d.style ?? STYLE_OPTIONS[0]?.value
   const styleLabel = STYLE_OPTIONS.find((s) => s.value === style)?.label ?? "风格"
+  const skillCount =
+    (d.skills?.script?.length ?? 0) + (d.skills?.shots?.length ?? 0) + (d.skills?.image?.length ?? 0)
 
   const running = sb?.status === "running"
   const hasResult = sb?.status === "done" && (sb.shots?.length ?? 0) > 0
@@ -134,7 +138,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       const res = await fetch(`/api/projects/${projectId}/storyboard`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nodeId: id, script, instruction, model, style }),
+        body: JSON.stringify({ nodeId: id, script, instruction, model, style, skills: d.skills }),
       })
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null
@@ -470,6 +474,19 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
                     </div>
                   )}
                 </div>
+                {/* 参考技巧(每步可选) */}
+                <button
+                  onClick={() => setSkillOpen(true)}
+                  className="nodrag flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-ink"
+                >
+                  <Wand2 className="h-3.5 w-3.5" />
+                  技巧
+                  {skillCount > 0 && (
+                    <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-vermilion px-1 text-[10px] font-medium text-paper">
+                      {skillCount}
+                    </span>
+                  )}
+                </button>
               </div>
               <div className="flex items-center gap-2.5">
                 <Languages className="h-4 w-4 text-muted-foreground/50" />
@@ -491,6 +508,14 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       </div>
 
       <NodePorts />
+
+      {skillOpen && (
+        <SkillPicker
+          value={d.skills ?? {}}
+          onChange={(v) => updateNodeData(id, { skills: v })}
+          onClose={() => setSkillOpen(false)}
+        />
+      )}
 
       {open && (
         <ScriptWorkbench

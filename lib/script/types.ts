@@ -45,10 +45,19 @@ export type Shot = {
 /// 脚本节点的内部状态(存进 node.data)。
 /// 注:分镜生成结果(story/shots/assets/stage/status)已改为存 Storyboard 表(见 StoryboardRecord),
 /// 不再放 node.data;node.data 现只留 model 等节点级配置 + 工作台按 record 渲染。
+/// 每步引用的技巧(来自 DB 技巧库 PromptSkill):在 ScriptData 里存「id 数组」,
+/// 生成时路由把 id 换成 body 再注入。三步 = 脚本(资产)/ 分镜 / 生图。
+export type StepSkills = {
+  script?: string[]
+  shots?: string[]
+  image?: string[]
+}
+
 export type ScriptData = {
   story?: string
   model?: string // 规范模型 ID
   style?: string // 风格包 id(StylePack),默认 cinematic
+  skills?: StepSkills // 每步选中的技巧 id(用户可调,DB 技巧库)
   stage?: 1 | 2 | 3
   shots?: Shot[]
   assets?: ScriptAsset[]

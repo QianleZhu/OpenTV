@@ -22,6 +22,13 @@ export function assembleSystem(base: string, craft?: string, examples?: FewShot[
   return [base, craft, renderFewShots(examples)].filter(Boolean).join("\n\n")
 }
 
+/// 追加用户在该步选中的技巧(DB 技巧库正文),叠加在内置手艺之后。
+export function appendSkills(system: string, skillBodies?: string[]): string {
+  const bodies = (skillBodies ?? []).map((b) => b.trim()).filter(Boolean)
+  if (bodies.length === 0) return system
+  return `${system}\n\n【补充技巧(用户选定,优先遵循)】\n${bodies.join("\n\n---\n\n")}`
+}
+
 function renderFewShots(examples?: FewShot[]): string {
   if (!examples?.length) return ""
   const body = examples
