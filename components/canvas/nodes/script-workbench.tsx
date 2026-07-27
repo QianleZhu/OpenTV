@@ -8,7 +8,7 @@
 
 import { Fragment, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { ArrowRight, Check, ChevronDown, ChevronLeft, Image as ImageIcon, Loader2, Plus, Sparkles, Trash2, Upload, X } from "lucide-react"
+import { ArrowRight, Check, ChevronDown, ChevronLeft, Image as ImageIcon, Loader2, Plus, Sparkles, Trash2, Upload, X, ZoomIn } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
 import { SHOT_SIZES, type AssetKind, type ScriptAsset, type ScriptData, type Shot } from "@/lib/script/types"
@@ -692,6 +692,7 @@ function AssetGrid({
   const [sync, setSync] = useState<{ oldName: string; newName: string; shots: Shot[] } | null>(null)
   const [menu, setMenu] = useState<{ asset: ScriptAsset; x: number; y: number } | null>(null)
   const [del, setDel] = useState<{ asset: ScriptAsset; refShots: Shot[] } | null>(null)
+  const [zoom, setZoom] = useState<{ src: string; alt: string } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const pendingUpload = useRef<string | null>(null)
 
@@ -740,6 +741,7 @@ function AssetGrid({
                   busy={busy.has(a.id)}
                   active={editing === a.id}
                   onClick={() => setEditing(a.id)}
+                  onZoom={() => a.imageUrl && setZoom({ src: a.imageUrl, alt: a.name })}
                   onContextMenu={(e) => {
                     e.preventDefault()
                     setMenu({ asset: a, x: e.clientX, y: e.clientY })
@@ -836,6 +838,8 @@ function AssetGrid({
           }}
         />
       )}
+
+      {zoom && <Lightbox src={zoom.src} alt={zoom.alt} onClose={() => setZoom(null)} />}
     </div>
   )
 }
@@ -1097,19 +1101,24 @@ function AssetCard({
   active,
   onClick,
   onContextMenu,
+  onZoom,
 }: {
   asset: ScriptAsset
   busy: boolean
   active: boolean
   onClick: () => void
   onContextMenu: (e: React.MouseEvent) => void
+  onZoom: () => void
 }) {
   return (
-    <button
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onClick}
+      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onClick()}
       onContextMenu={onContextMenu}
       className={cn(
-        "group block overflow-hidden rounded-xl border bg-card text-left shadow-sm transition-all",
+        "group block cursor-pointer overflow-hidden rounded-xl border bg-card text-left shadow-sm transition-all",
         active
           ? "border-foreground ring-2 ring-foreground/15"
           : "border-border hover:border-foreground/30 hover:shadow-md hover:ring-1 hover:ring-foreground/10",
@@ -1122,12 +1131,25 @@ function AssetCard({
             <span className="text-xs">生成中…</span>
           </div>
         ) : asset.imageUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={asset.imageUrl}
-            alt={asset.name}
-            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
-          />
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={asset.imageUrl}
+              alt={asset.name}
+              className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+            />
+            {/* 悬停放大镜:直接看大图,不进抽屉 */}
+            <button
+              onClick={(e) => {
+                e.stopPropagation()
+                onZoom()
+              }}
+              title="查看大图"
+              className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-lg bg-foreground/40 text-paper opacity-0 backdrop-blur-sm transition-opacity hover:bg-foreground/60 group-hover:opacity-100"
+            >
+              <ZoomIn className="h-4 w-4" />
+            </button>
+          </>
         ) : (
           // 骨架态
           <div className="flex w-full flex-col items-center gap-3 px-6">
@@ -1144,7 +1166,7 @@ function AssetCard({
         <p className="truncate text-sm font-medium text-ink">{asset.name}</p>
         {asset.description && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{asset.description}</p>}
       </div>
-    </button>
+    </div>
   )
 }
 
