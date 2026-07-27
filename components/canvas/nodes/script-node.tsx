@@ -238,11 +238,13 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     setSb((prev) =>
       prev ? { ...prev, assets: prev.assets.map((a) => (a.id === assetId ? { ...a, imageUrl } : a)) } : prev,
     )
+    spawnGroup("assetGroup") // 生成出第一张资产图就自动拉出资产组(已存在则跳过)
   }
 
   const uploadAsset = async (assetId: string, file: File) => {
     const r = await uploadMedia(projectId, file)
     await patchAssetLocal(assetId, { imageUrl: r.url })
+    spawnGroup("assetGroup")
   }
 
   // 上传参考图(img2img):只回 URL,不改 imageUrl
@@ -322,7 +324,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       type === "assetGroup" ? "资产组" : kind === "frames" ? "分镜图组" : "分镜视频组"
     const offset =
       type === "assetGroup"
-        ? { x: -560, y: 0 } // 资产组放左侧
+        ? { x: -560, y: 360 } // 资产组放左下(左侧留给剧本文本节点)
         : kind === "frames"
           ? { x: 560, y: -120 } // 分镜图组右上
           : { x: 560, y: 420 } // 分镜视频组右下
@@ -426,13 +428,42 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
               <span className="text-xs text-muted-foreground/60">提炼资产 · 拆分镜 · 校对,多步生成中</span>
             </div>
           ) : hasResult ? (
-            <div className="flex flex-col items-center gap-6 pb-2">
-              {/* 插画 */}
-              <div className="flex w-24 flex-col items-center gap-1.5 pt-1 opacity-40">
-                <span className="h-1.5 w-full rounded-full bg-muted-foreground/40" />
-                <span className="h-1.5 w-full rounded-full bg-muted-foreground/40" />
-                <span className="h-1.5 w-2/3 self-start rounded-full bg-muted-foreground/40" />
+            <div className="flex flex-col items-center gap-5 pb-2">
+              {/* 参考条:剧本文本 chip + 资产图缩略图(编号),点击进工作台看提示词/参考图 */}
+              <div className="nodrag flex w-full flex-wrap items-center gap-1.5 px-1">
+                <button
+                  onClick={() => setOpen(true)}
+                  title={sb?.story ? sb.story.slice(0, 120) : "剧本"}
+                  className="relative flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:border-foreground/30"
+                >
+                  <FileText className="h-4 w-4" />
+                  <span className="absolute -left-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-ink text-[9px] font-medium text-paper">
+                    1
+                  </span>
+                </button>
+                {(sb?.assets ?? [])
+                  .filter((a) => a.imageUrl)
+                  .map((a, i) => (
+                    <button
+                      key={a.id}
+                      onClick={() => setOpen(true)}
+                      title={a.name}
+                      className="relative h-11 w-11 overflow-hidden rounded-lg border border-border transition-colors hover:border-foreground/30"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={a.imageUrl} alt={a.name} className="h-full w-full object-cover" />
+                      <span className="absolute -left-0 top-0 flex h-4 w-4 items-center justify-center rounded-br-lg bg-foreground/60 text-[9px] font-medium text-paper backdrop-blur-sm">
+                        {i + 1}
+                      </span>
+                    </button>
+                  ))}
               </div>
+              {/* 提示词(剧本指令)一行 */}
+              {sb?.story && (
+                <p className="w-full truncate px-1 text-left text-xs text-muted-foreground" title={sb.story}>
+                  {sb.story}
+                </p>
+              )}
               {/* 三段状态线(✓ 按各阶段真实完成态判定,而非仅 stage 进度) */}
               <div className="flex items-start justify-center">
                 {WB_STAGES.map((st, i) => {
