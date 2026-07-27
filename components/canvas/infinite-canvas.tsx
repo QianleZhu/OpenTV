@@ -131,7 +131,7 @@ function CanvasInner({
   }, [nodes, edges, projectId, rf, saveConflict])
 
   const onConnect = useCallback(
-    (c: Connection) => setEdges((eds) => addEdge({ ...c, type: "flow", zIndex: 0 }, eds)),
+    (c: Connection) => setEdges((eds) => addEdge({ ...c, type: "flow", zIndex: -1 }, eds)),
     [setEdges],
   )
 
@@ -270,7 +270,7 @@ function CanvasInner({
           edges={edges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
-          defaultEdgeOptions={{ type: "flow", zIndex: 0 }}
+          defaultEdgeOptions={{ type: "flow", zIndex: -1 }}
           connectionRadius={34}
           connectionLineStyle={{ stroke: "var(--foreground)", strokeWidth: 1.5 }}
           isValidConnection={isValidConnection}

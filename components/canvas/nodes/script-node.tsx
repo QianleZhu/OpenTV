@@ -378,7 +378,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
         position: { x: GAP + (i % cols) * (CELL_W + GAP), y: HEAD + Math.floor(i / cols) * (CELL_H + GAP) },
         data: { scriptNodeId: id, assetId: a.id },
       })
-      edges.push({ id: `e-${nid}-${id}`, source: nid, target: id, type: "flow", zIndex: 0 })
+      edges.push({ id: `e-${nid}-${id}`, source: nid, target: id, type: "flow", zIndex: -1 })
     })
     addNodes(nodes)
     addEdges(edges)
@@ -413,7 +413,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
         height: shellH,
       },
     ]
-    const edges: Edge[] = [{ id: `e-${id}-${shellId}`, source: id, target: shellId, type: "flow", zIndex: 0 }]
+    const edges: Edge[] = [{ id: `e-${id}-${shellId}`, source: id, target: shellId, type: "flow", zIndex: -1 }]
     shots.forEach((s, i) => {
       const nid = crypto.randomUUID()
       nodes.push({
@@ -428,7 +428,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       const prompt = (kind === "frames" ? s.imagePrompt : s.videoPrompt) ?? ""
       for (const ref of collectAssetRefs(prompt, sb?.assets ?? [])) {
         const src = assetMap[ref.asset.id]
-        if (src) edges.push({ id: `e-${src}-${nid}`, source: src, target: nid, type: "flow", zIndex: 0 })
+        if (src) edges.push({ id: `e-${src}-${nid}`, source: src, target: nid, type: "flow", zIndex: -1 })
       }
     })
     addNodes(nodes)
@@ -456,7 +456,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       height: 260,
       data: { title: "剧本", content: "" },
     })
-    addEdges({ id: `e-${textId}-${id}`, source: textId, target: id, type: "flow", zIndex: 0 })
+    addEdges({ id: `e-${textId}-${id}`, source: textId, target: id, type: "flow", zIndex: -1 })
     setTimeout(() => taRef.current?.focus(), 0)
   }
 
