@@ -44,6 +44,10 @@ export type ModelEntry = {
   reasoning?: ChatReasoning
   /// 聊天模型族:决定用哪个原生 SDK(缺省 openai 兼容)
   family?: ChatFamily
+  /// 一句话卖点(模型下拉的富展示,可选)
+  description?: string
+  /// 预估生成耗时(如 "2min",模型下拉右侧徽标,可选)
+  eta?: string
   /// 供应商 → 该供应商的真实模型 ID
   providers: Partial<Record<ProviderName, string>>
 }
@@ -74,9 +78,9 @@ export const MODEL_REGISTRY: ModelEntry[] = [
   //   写在内容 refTag 里、编译进提示词原样下发,节点不做拼接,故无需模型级语法元数据。
   //   注:Kling O3 用 image-to-video 端点,其 image_urls 是「参考图(非首/尾帧,风格/场景/元素参考)」,
   //   语义上就是参考图生视频,故归为 videoKind=ref。
-  { id: "seedance-i2v", label: "Seedance 2.0 图生视频(首帧/首尾帧)", capability: "video", videoKind: "i2v", durationRange: [4, 15], providers: { evolink: "seedance-2.0-image-to-video" } },
-  { id: "seedance-ref", label: "Seedance 2.0 参考图生视频", capability: "video", videoKind: "ref", durationRange: [4, 15], providers: { evolink: "seedance-2.0-reference-to-video" } },
-  { id: "kling-o3-ref", label: "Kling O3 参考图生视频", capability: "video", videoKind: "ref", durationRange: [3, 15], providers: { evolink: "kling-o3-image-to-video" } },
+  { id: "seedance-i2v", label: "Seedance 2.0", capability: "video", videoKind: "i2v", durationRange: [4, 15], description: "首帧 / 首尾帧生视频,音画同步", eta: "2min", providers: { evolink: "seedance-2.0-image-to-video" } },
+  { id: "seedance-ref", label: "Seedance 2.0", capability: "video", videoKind: "ref", durationRange: [4, 15], description: "参考图锁形象,最强通用视频模型", eta: "2min", providers: { evolink: "seedance-2.0-reference-to-video" } },
+  { id: "kling-o3-ref", label: "Kling O3", capability: "video", videoKind: "ref", durationRange: [3, 15], description: "参考图生视频,风格化表现强", eta: "3min", providers: { evolink: "kling-o3-image-to-video" } },
 ]
 
 /// 当前供应商:由 AI_PROVIDER env 决定(未设/未知回落默认)。返回的是「名字」——
@@ -137,7 +141,7 @@ export function resolveChatModel(canonicalId: unknown): {
 export function videoModelOptions(kind: VideoKind) {
   return MODEL_REGISTRY.filter(
     (m) => m.capability === "video" && m.videoKind === kind,
-  ).map((m) => ({ value: m.id, label: m.label }))
+  ).map((m) => ({ value: m.id, label: m.label, description: m.description, eta: m.eta }))
 }
 
 /// 某生视频模型的时长约束 [min,max](秒);未知/非 video 回落 [4,15]。节点据此钳制。

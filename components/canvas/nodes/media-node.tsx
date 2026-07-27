@@ -19,21 +19,27 @@ import {
   Eraser,
   Expand,
   FileText,
+  Film,
   Gauge,
   Grid3x3,
   Image as ImageIcon,
+  ImagePlay,
+  Languages,
   LayoutGrid,
   Loader2,
   MapPin,
   Maximize2,
   Music,
+  PencilLine,
   Plus,
   Rotate3d,
   ScanLine,
   Scissors,
+  Settings2,
   Shield,
   Sparkles,
   Sun,
+  Type,
   Upload,
   UserRound,
   Video,
@@ -46,7 +52,7 @@ import { modelOptions, videoModelOptions, videoDurationRange } from "@/lib/ai/mo
 import { anchorPrompt, collectAssetRefs, refUrls } from "@/lib/script/refs"
 import { useCanvas, uploadMedia } from "../canvas-context"
 import { NodePorts } from "./node-ports"
-import { Dropdown } from "./dropdown"
+import { Dropdown, RichDropdown } from "./dropdown"
 import { HighlightArea } from "./highlight-area"
 import {
   generateAssetMedia,
@@ -65,7 +71,7 @@ type MediaData = {
   // 生成配置(节点级,随画布持久化)
   prompt?: string
   model?: string
-  mode?: "ref" | "i2v"
+  mode?: "t2v" | "ref" | "i2v" // 视频生成模式:文生视频 / 全能参考 / 首尾帧
   aspectRatio?: string
   quality?: string
   duration?: number
@@ -80,9 +86,13 @@ type Icon = ComponentType<{ className?: string }>
 const IMAGE_MODELS = modelOptions("image")
 const ASPECTS = ["16:9", "9:16", "1:1"].map((v) => ({ value: v, label: v }))
 const QUALITIES = ["480p", "720p", "1080p"].map((v) => ({ value: v, label: v }))
+/// 视频生成模式(对齐 LibTV;灰显的是占位,后续接)
 const MODES = [
-  { value: "ref", label: "全能参考" },
-  { value: "i2v", label: "首尾帧" },
+  { value: "t2v", label: "文生视频", description: "仅提示词,不用参考图", icon: Type },
+  { value: "ref", label: "全能参考", description: "参考图锁形象 / 场景", icon: ImagePlay },
+  { value: "g2v", label: "图生视频", description: "单图作画面基底", icon: Film, disabled: true },
+  { value: "i2v", label: "首尾帧", description: "参考图作首帧 / 尾帧", icon: Maximize2 },
+  { value: "pic", label: "图片参考", description: "多图弱参考", icon: ImageIcon, disabled: true },
 ]
 /// composer 顶部 chips(对齐 LibTV;均为独立能力,先占位)
 const COMPOSER_CHIPS: { icon: Icon; label: string }[] = [
@@ -270,13 +280,17 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
       const rawPrompt = (promptVal || inputText).trim()
       if (!rawPrompt) return
       setLocalGen(true)
+      // 文生视频模式:不带参考图、提示词原样;其余模式按 @名字 锚定
+      const useRefs = !(kind === "video" && mode === "t2v")
       const pseudo = edgeRefs.map((r, i) => ({ id: `e${i}`, kind: "prop" as const, name: r.name, imageUrl: r.url }))
-      const refs = collectAssetRefs(rawPrompt, pseudo)
+      const refs = useRefs ? collectAssetRefs(rawPrompt, pseudo) : []
       const model = kind === "image" ? imageModel : videoModel
-      const prompt = anchorPrompt(rawPrompt, refs, kind === "video" ? model : undefined)
+      const prompt = useRefs ? anchorPrompt(rawPrompt, refs, kind === "video" ? model : undefined) : rawPrompt
       // 被引用的按出现顺序排前(与 token 序号一致),未被点名的参考图追加在后
       const mentioned = new Set(refUrls(refs))
-      const imageUrls = [...refUrls(refs), ...edgeRefs.map((r) => r.url).filter((u) => !mentioned.has(u))]
+      const imageUrls = useRefs
+        ? [...refUrls(refs), ...edgeRefs.map((r) => r.url).filter((u) => !mentioned.has(u))]
+        : []
       const res = await fetch(`/api/projects/${projectId}/generate/${kind === "image" ? "image" : "video"}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -474,10 +488,19 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               {kind === "video" ? (
                 <>
+                  <RichDropdown
+                    value={videoModel}
+                    options={videoModels.map((m) => ({ ...m, icon: Video }))}
+                    onChange={(v) => updateNodeData(id, { model: v })}
+                  />
                   {!bound && (
-                    <Dropdown size="xs" value={mode} options={MODES} onChange={(v) => updateNodeData(id, { mode: v, model: undefined })} />
+                    <RichDropdown
+                      value={mode}
+                      options={MODES}
+                      header="视频生成模式"
+                      onChange={(v) => updateNodeData(id, { mode: v, model: undefined })}
+                    />
                   )}
-                  <Dropdown size="xs" value={videoModel} options={videoModels} onChange={(v) => updateNodeData(id, { model: v })} />
                   <Dropdown size="xs" value={d.aspectRatio ?? "16:9"} options={ASPECTS} onChange={(v) => updateNodeData(id, { aspectRatio: v })} />
                   <Dropdown size="xs" value={d.quality ?? "720p"} options={QUALITIES} onChange={(v) => updateNodeData(id, { quality: v })} />
                   <span className="flex items-center gap-0.5 rounded-lg border border-border bg-background px-1.5 py-1 text-[11px] text-muted-foreground">
@@ -521,14 +544,33 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                   <Upload className="h-3 w-3" />
                 </button>
               )}
-              <button
-                onClick={() => void generate()}
-                disabled={genBusy || !canSend}
-                title={url ? `重新生成${cfg.label}` : `生成${cfg.label}`}
-                className="ml-auto flex h-8 w-8 items-center justify-center rounded-full bg-ink text-paper transition-opacity hover:opacity-90 disabled:opacity-30"
-              >
-                {genBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
-              </button>
+              {/* 右侧:扩写 / 翻译 / 设置(占位,后续接)+ 发送 */}
+              <span className="ml-auto flex items-center gap-1">
+                {(
+                  [
+                    { icon: PencilLine, label: "提示词扩写" },
+                    { icon: Languages, label: "翻译" },
+                    { icon: Settings2, label: "设置" },
+                  ] as const
+                ).map((b) => (
+                  <button
+                    key={b.label}
+                    disabled
+                    title={`${b.label}(即将开放)`}
+                    className="flex h-6 w-6 cursor-not-allowed items-center justify-center rounded-lg text-muted-foreground/40"
+                  >
+                    <b.icon className="h-3.5 w-3.5" />
+                  </button>
+                ))}
+                <button
+                  onClick={() => void generate()}
+                  disabled={genBusy || !canSend}
+                  title={url ? `重新生成${cfg.label}` : `生成${cfg.label}`}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-ink text-paper transition-opacity hover:opacity-90 disabled:opacity-30"
+                >
+                  {genBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+                </button>
+              </span>
             </div>
           </div>
         </NodeToolbar>
