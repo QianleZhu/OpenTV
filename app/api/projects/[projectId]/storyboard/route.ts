@@ -10,6 +10,7 @@ import { prisma } from "@/lib/db"
 import { findAccessibleProject } from "@/lib/workflow/project-access"
 import { resolveActiveOrganization } from "@/lib/active-org"
 import { getPromptSkill } from "@/lib/skills/store"
+import { ensureOrgPresets, getDefaultStyleSkillIds } from "@/lib/script/styles/store"
 import { addAsset, deleteAsset, getStoryboard, patchAsset, patchStoryboard, startStoryboard } from "@/lib/script/store"
 import type { ScriptAsset, Shot, StepSkills } from "@/lib/script/types"
 
@@ -23,9 +24,8 @@ async function guard(request: NextRequest, projectId: string) {
   return { ok: true as const }
 }
 
-/// 把「每步选中的技巧 id」换成技巧正文(组织级技巧库);无组织/取不到的忽略。
+/// 每步技巧 id → 技巧正文;节点没选技巧则回落到工作区「默认风格(预置优先)」的技巧。
 async function resolveSkillBodies(request: NextRequest, ids?: StepSkills): Promise<StepSkills | undefined> {
-  if (!ids || (!ids.script?.length && !ids.shots?.length && !ids.image?.length)) return undefined
   const session = await auth.api.getSession({ headers: request.headers })
   if (!session) return undefined
   const organizationId = await resolveActiveOrganization(
@@ -33,6 +33,12 @@ async function resolveSkillBodies(request: NextRequest, ids?: StepSkills): Promi
     prisma,
   )
   if (!organizationId) return undefined
+  await ensureOrgPresets(organizationId, session.user.id) // 保证有预置风格
+
+  const empty = !ids || (!ids.script?.length && !ids.shots?.length && !ids.image?.length)
+  const effective = empty ? ((await getDefaultStyleSkillIds(organizationId)) ?? undefined) : ids
+  if (!effective) return undefined
+
   const toBodies = async (list?: string[]) => {
     if (!list?.length) return undefined
     const rows = await Promise.all(list.map((id) => getPromptSkill(organizationId, id, prisma)))
@@ -40,9 +46,9 @@ async function resolveSkillBodies(request: NextRequest, ids?: StepSkills): Promi
     return bodies.length ? bodies : undefined
   }
   return {
-    script: await toBodies(ids.script),
-    shots: await toBodies(ids.shots),
-    image: await toBodies(ids.image),
+    script: await toBodies(effective.script),
+    shots: await toBodies(effective.shots),
+    image: await toBodies(effective.image),
   }
 }
 
@@ -75,7 +81,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     script,
     instruction: body?.instruction,
     model: body?.model,
-    style: body?.style,
     skills,
   })
   return NextResponse.json(record, { headers: { "Cache-Control": "no-store" } })

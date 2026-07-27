@@ -13,7 +13,6 @@ import { getAgentModel } from "@/lib/ai/agent-model"
 import { SHOT_SIZES, type ScriptAsset, type Shot } from "./types"
 import {
   appendSkills,
-  assembleSystem,
   ASSET_IMAGE_SYSTEM,
   assetImageUser,
   ASSET_SYSTEM,
@@ -25,9 +24,9 @@ import {
   SHOT_SYSTEM,
   shotUser,
 } from "./prompts"
-import { DEFAULT_STYLE, getStylePack } from "./styles/registry"
 
-const styleCraft = (...parts: (string | undefined)[]) => parts.filter(Boolean).join("\n\n")
+// 手艺 / few-shots 现在全来自「技巧」(DB,由路由把每步选中/默认的技巧换成正文传入 state.skills);
+// 代码里只留各步「基础提示词」(角色 + 结构 + 通用规则)。风格 = 一组技巧的捆绑,在路由层解析。
 
 const MAX_REVISIONS = 1
 
@@ -131,8 +130,7 @@ const State = Annotation.Root({
   script: Annotation<string>(),
   instruction: Annotation<string>(),
   model: Annotation<string | undefined>(),
-  style: Annotation<string | undefined>(),
-  // 每步选中的技巧正文(DB 技巧库 body,已由路由把 id 换成 body)
+  // 每步选中的技巧正文(DB 技巧库 body,已由路由把 id 换成 body;含手艺 + few-shots)
   skills: Annotation<{ script?: string[]; shots?: string[]; image?: string[] }>({
     reducer: (_, n) => n,
     default: () => ({}),
@@ -145,10 +143,9 @@ const State = Annotation.Root({
 type StoryboardState = typeof State.State
 
 async function extractAssets(state: StoryboardState): Promise<Partial<StoryboardState>> {
-  const pack = getStylePack(state.style)
   const out = await llmObject<{ assets: RawAsset[] }>(
     state.model,
-    appendSkills(assembleSystem(ASSET_SYSTEM, pack.tone, pack.examples?.assets), state.skills?.script),
+    appendSkills(ASSET_SYSTEM, state.skills?.script),
     assetUser({ script: state.script, instruction: state.instruction }),
     ASSETS_SCHEMA,
   )
@@ -156,10 +153,9 @@ async function extractAssets(state: StoryboardState): Promise<Partial<Storyboard
 }
 
 async function generateShots(state: StoryboardState): Promise<Partial<StoryboardState>> {
-  const pack = getStylePack(state.style)
   const out = await llmObject<{ shots: RawShot[] }>(
     state.model,
-    appendSkills(assembleSystem(SHOT_SYSTEM, styleCraft(pack.tone, pack.shotCraft), pack.examples?.shots), state.skills?.shots),
+    appendSkills(SHOT_SYSTEM, state.skills?.shots),
     shotUser({ script: state.script, assets: assetsJson(state.assets), instruction: state.instruction }),
     SHOTS_SCHEMA,
   )
@@ -177,12 +173,11 @@ async function review(state: StoryboardState): Promise<Partial<StoryboardState>>
 }
 
 async function revise(state: StoryboardState): Promise<Partial<StoryboardState>> {
-  const pack = getStylePack(state.style)
   const c = state.critique
   const critique = c ? `${c.suggestions}\n${(c.issues ?? []).map((x) => `- ${x}`).join("\n")}` : ""
   const out = await llmObject<{ shots: RawShot[] }>(
     state.model,
-    appendSkills(assembleSystem(REVISE_SYSTEM, styleCraft(pack.tone, pack.shotCraft)), state.skills?.shots),
+    appendSkills(REVISE_SYSTEM, state.skills?.shots),
     reviseUser({ script: state.script, assets: assetsJson(state.assets), shots: shotsJson(state.shots), critique }),
     SHOTS_SCHEMA,
   )
@@ -192,10 +187,9 @@ async function revise(state: StoryboardState): Promise<Partial<StoryboardState>>
 // 为每个资产写生图提示词(阶段2 AI 生图用)。只需 assets,放在分镜流程之后。
 async function craftAssetPrompts(state: StoryboardState): Promise<Partial<StoryboardState>> {
   if (state.assets.length === 0) return {}
-  const pack = getStylePack(state.style)
   const out = await llmObject<{ prompts: { name: string; imagePrompt: string }[] }>(
     state.model,
-    appendSkills(assembleSystem(ASSET_IMAGE_SYSTEM, pack.assetImageCraft, pack.examples?.assetImage), state.skills?.image),
+    appendSkills(ASSET_IMAGE_SYSTEM, state.skills?.image),
     assetImageUser({ assets: assetsJson(state.assets) }),
     ASSET_IMAGE_SCHEMA,
   )
@@ -232,14 +226,12 @@ export async function generateStoryboard(input: {
   script: string
   instruction?: string
   model?: string
-  style?: string
-  skills?: { script?: string[]; shots?: string[]; image?: string[] } // 已解析成 body
+  skills?: { script?: string[]; shots?: string[]; image?: string[] } // 已解析成 body(手艺+few-shots)
 }): Promise<{ assets: ScriptAsset[]; shots: Shot[] }> {
   const final = await graph.invoke({
     script: input.script,
     instruction: input.instruction ?? "",
     model: input.model,
-    style: input.style ?? DEFAULT_STYLE,
     skills: input.skills ?? {},
   })
 

@@ -98,7 +98,6 @@ export async function startStoryboard(
     script: string
     instruction?: string
     model?: string
-    style?: string
     skills?: { script?: string[]; shots?: string[]; image?: string[] }
   },
 ): Promise<StoryboardRecord> {
@@ -134,7 +133,6 @@ async function runJob(
     script: string
     instruction?: string
     model?: string
-    style?: string
     skills?: { script?: string[]; shots?: string[]; image?: string[] }
   },
 ): Promise<void> {

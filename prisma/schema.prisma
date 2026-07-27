@@ -219,6 +219,7 @@ model Organization {
   projects    Project[]
   auditLogs   AuditLog[]
   promptSkills PromptSkill[]
+  styles      Style[]
 
   @@map("organization")
 }
@@ -388,6 +389,40 @@ model Canvas {
   updatedAt DateTime @updatedAt
 
   @@map("canvas")
+}
+
+/// 风格 = 一组技巧的「命名捆绑 + 每步默认选择」(组织级)。
+/// 技巧(PromptSkill)是原子;风格把它们按步(脚本/分镜/生图)打包,选风格 = 填三步的技巧选择。
+/// 内置「电影感写实」以 source=preset 种入,用户可改可增(见 lib/script/styles/store.ts)。
+model Style {
+  id String @id @default(cuid())
+
+  organizationId String
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  /// 风格名(如「电影感写实」)
+  name String
+
+  /// 一行描述
+  description String @default("")
+
+  /// 每步默认技巧 id(指向 PromptSkill)
+  scriptSkillIds String[]
+  shotsSkillIds  String[]
+  imageSkillIds  String[]
+
+  /// 来源:preset(内置种入,可改)| user(用户自建)
+  source String @default("user")
+
+  createdById String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  @@index([organizationId, deletedAt])
+  @@map("style")
 }
 
 /// 脚本节点(创作画布)的分镜生成——独立于画布图 blob 持久化,按 项目+节点 唯一。

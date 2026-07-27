@@ -11,8 +11,7 @@ import { useNodeConnections, useNodesData, useReactFlow, type NodeProps } from "
 import { ArrowRight, ArrowUp, Check, ChevronDown, FileText, Languages, List, Loader2, Palette, ScrollText, Sparkles, User, Wand2, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
-import type { AssetKind, ScriptAsset, ScriptData, Shot, StoryboardRecord } from "@/lib/script/types"
-import { styleOptions } from "@/lib/script/styles/registry"
+import type { AssetKind, ScriptAsset, ScriptData, Shot, StepSkills, StoryboardRecord } from "@/lib/script/types"
 import { useCanvas, uploadMedia } from "../canvas-context"
 import { NodePorts } from "./node-ports"
 import { ScriptWorkbench } from "./script-workbench"
@@ -21,7 +20,9 @@ import { SkillPicker } from "./skill-picker"
 export type { AssetKind, ScriptAsset, ScriptData, Shot } from "@/lib/script/types"
 
 const CHAT_MODELS = modelOptions("chat")
-const STYLE_OPTIONS = styleOptions()
+
+/// 风格 = 一组技巧的命名捆绑(来自 /api/styles);选一个风格 = 把它的每步技巧填进选择
+type StyleOption = { id: string; name: string; skills: StepSkills }
 
 // 三种输入形式(目前仅「剧本生成分镜脚本」可用):
 //   script    — 在前面自动接一个「文本」节点作剧本输入 + 组合框补提示词
@@ -56,6 +57,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const [modelOpen, setModelOpen] = useState(false)
   const [styleOpen, setStyleOpen] = useState(false)
   const [skillOpen, setSkillOpen] = useState(false)
+  const [styles, setStyles] = useState<StyleOption[]>([])
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(true) // 初次 GET 记录
   const [sb, setSb] = useState<StoryboardRecord | null>(null)
@@ -65,10 +67,21 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
 
   const model = d.model ?? CHAT_MODELS[0]?.value
   const modelLabel = CHAT_MODELS.find((m) => m.value === model)?.label ?? "模型"
-  const style = d.style ?? STYLE_OPTIONS[0]?.value
-  const styleLabel = STYLE_OPTIONS.find((s) => s.value === style)?.label ?? "风格"
+  const styleLabel = styles.find((s) => s.id === d.style)?.name ?? "风格"
   const skillCount =
     (d.skills?.script?.length ?? 0) + (d.skills?.shots?.length ?? 0) + (d.skills?.image?.length ?? 0)
+
+  // 拉工作区风格(含内置预置);选风格 = 把它的每步技巧填进本节点
+  useEffect(() => {
+    let alive = true
+    fetch("/api/styles", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : { styles: [] }))
+      .then((data: { styles?: StyleOption[] }) => alive && setStyles(data.styles ?? []))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
 
   const running = sb?.status === "running"
   const hasResult = sb?.status === "done" && (sb.shots?.length ?? 0) > 0
@@ -138,7 +151,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       const res = await fetch(`/api/projects/${projectId}/storyboard`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nodeId: id, script, instruction, model, style, skills: d.skills }),
+        body: JSON.stringify({ nodeId: id, script, instruction, model, skills: d.skills }),
       })
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null
@@ -455,20 +468,24 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
                     <ChevronDown className="h-3 w-3" />
                   </button>
                   {styleOpen && (
-                    <div className="absolute bottom-full left-0 z-10 mb-1.5 max-h-64 w-48 overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-lg">
-                      {STYLE_OPTIONS.map((s) => (
+                    <div className="absolute bottom-full left-0 z-10 mb-1.5 max-h-64 w-56 overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-lg">
+                      {styles.length === 0 && (
+                        <p className="px-3 py-2 text-xs text-muted-foreground/60">加载中…</p>
+                      )}
+                      {styles.map((s) => (
                         <button
-                          key={s.value}
+                          key={s.id}
                           onClick={() => {
-                            updateNodeData(id, { style: s.value })
+                            // 选风格 = 把它的每步技巧填进本节点(用户之后仍可用「技巧」微调)
+                            updateNodeData(id, { style: s.id, skills: s.skills })
                             setStyleOpen(false)
                           }}
                           className={cn(
                             "flex w-full items-center rounded-lg px-3 py-1.5 text-left text-xs transition-colors hover:bg-accent",
-                            s.value === style ? "text-ink" : "text-muted-foreground",
+                            s.id === d.style ? "text-ink" : "text-muted-foreground",
                           )}
                         >
-                          {s.label}
+                          {s.name}
                         </button>
                       ))}
                     </div>
