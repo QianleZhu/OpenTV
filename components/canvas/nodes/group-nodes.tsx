@@ -90,6 +90,8 @@ function GroupShellInner({ data, selected }: NodeProps) {
           {done}/{total}
         </span>
       </div>
+      {/* 分镜图/视频组壳:左侧入端点,承接「脚本 → 壳」的数据脉络线(资产组壳无边,不需要) */}
+      {kind && <NodePorts output={false} />}
     </div>
   )
 }
