@@ -384,9 +384,19 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                     ? anchorRefs.map((r) => ({ url: r.asset.imageUrl!, name: r.asset.name }))
                     : edgeRefs
                   ).map((r, i) => (
-                    <span key={`${r.url}-${i}`} title={r.name} className="relative h-10 w-10 overflow-hidden rounded-lg border border-border">
+                    <span
+                      key={`${r.url}-${i}`}
+                      title={`${r.name} —— 拖进提示词插入 @图片${i + 1}`}
+                      draggable
+                      onDragStart={(e) => {
+                        // 拖进下方输入区 → 浏览器原生在落点插入该文本 → 高亮为引用
+                        e.dataTransfer.setData("text/plain", `@图片${i + 1}`)
+                        e.dataTransfer.effectAllowed = "copy"
+                      }}
+                      className="nodrag relative h-10 w-10 cursor-grab overflow-hidden rounded-lg border border-border transition-transform hover:scale-105 active:cursor-grabbing"
+                    >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={r.url} alt={r.name} className="h-full w-full object-cover" />
+                      <img src={r.url} alt={r.name} draggable={false} className="h-full w-full object-cover" />
                       <span className="absolute left-0 top-0 flex h-3.5 w-3.5 items-center justify-center rounded-br-md bg-foreground/60 text-[8px] font-medium text-paper">
                         {i + 1}
                       </span>

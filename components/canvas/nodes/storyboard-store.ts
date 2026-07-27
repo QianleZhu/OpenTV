@@ -151,12 +151,8 @@ export async function generateAssetMedia(
   }
 }
 
-/// 更新绑定资产的字段(提示词编辑等)
-export async function patchAssetData(
-  scriptNodeId: string,
-  assetId: string,
-  patch: Record<string, unknown>,
-): Promise<void> {
+/// 更新绑定资产的字段(提示词编辑等,防抖落库)
+export function patchAssetData(scriptNodeId: string, assetId: string, patch: Record<string, unknown>): void {
   const e = entries.get(scriptNodeId)
   if (!e) return
   if (e.record) {
@@ -166,24 +162,44 @@ export async function patchAssetData(
     }
     notify(e)
   }
-  await fetch(`/api/projects/${e.projectId}/storyboard`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ nodeId: scriptNodeId, assetId, asset: patch }),
-  }).catch(() => {})
+  debouncedWrite(`asset:${scriptNodeId}:${assetId}`, patch, (merged) => {
+    void fetch(`/api/projects/${e.projectId}/storyboard`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nodeId: scriptNodeId, assetId, asset: merged }),
+    }).catch(() => {})
+  })
 }
 
-/// 更新某分镜的提示词(弹窗编辑,失焦保存)
-export async function patchShotPrompt(scriptNodeId: string, shotId: string, patch: Partial<Shot>): Promise<void> {
+// 编辑写回防抖:本地缓存立即更新(输入不卡),PATCH 合并 600ms 后发一次
+const pendingWrites = new Map<string, { timer: ReturnType<typeof setTimeout>; patch: Record<string, unknown> }>()
+
+function debouncedWrite(key: string, patch: Record<string, unknown>, send: (merged: Record<string, unknown>) => void) {
+  const prev = pendingWrites.get(key)
+  const merged = { ...(prev?.patch ?? {}), ...patch }
+  if (prev) clearTimeout(prev.timer)
+  pendingWrites.set(key, {
+    patch: merged,
+    timer: setTimeout(() => {
+      pendingWrites.delete(key)
+      send(merged)
+    }, 600),
+  })
+}
+
+/// 更新某分镜的字段(composer 编辑,防抖落库)
+export function patchShotPrompt(scriptNodeId: string, shotId: string, patch: Partial<Shot>): void {
   const e = entries.get(scriptNodeId)
   if (!e) return
   if (e.record) {
     e.record = { ...e.record, shots: e.record.shots.map((s) => (s.id === shotId ? { ...s, ...patch } : s)) }
     notify(e)
   }
-  await fetch(`/api/projects/${e.projectId}/storyboard`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ nodeId: scriptNodeId, shotId, shot: patch }),
-  }).catch(() => {})
+  debouncedWrite(`shot:${scriptNodeId}:${shotId}`, patch as Record<string, unknown>, (merged) => {
+    void fetch(`/api/projects/${e.projectId}/storyboard`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nodeId: scriptNodeId, shotId, shot: merged }),
+    }).catch(() => {})
+  })
 }

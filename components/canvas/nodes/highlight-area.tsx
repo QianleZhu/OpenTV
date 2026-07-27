@@ -11,17 +11,18 @@ function esc(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-/// 把文本中的 @资产名 / 资产名 渲染成高亮 span(按名长优先,避免子串抢占)
+/// 把文本中的 @资产名 / 资产名 / @图片N 渲染成高亮 span(按名长优先,避免子串抢占)
 export function renderHighlighted(text: string, names: string[]) {
   if (!text) return null
   const valid = [...new Set(names.filter(Boolean))].sort((a, b) => b.length - a.length)
-  if (valid.length === 0) return <>{text}</>
-  const re = new RegExp(`(@?(?:${valid.map(esc).join("|")}))`, "g")
+  const parts = ["@图片\\d+", "@视频\\d+", ...(valid.length ? [`@?(?:${valid.map(esc).join("|")})`] : [])]
+  const re = new RegExp(`(${parts.join("|")})`, "g")
   const set = new Set(valid)
+  const isRef = (p: string) => /^@(图片|视频)\d+$/.test(p) || set.has(p.startsWith("@") ? p.slice(1) : p)
   return (
     <>
       {text.split(re).map((p, i) =>
-        set.has(p.startsWith("@") ? p.slice(1) : p) ? (
+        p && isRef(p) ? (
           // 注意:高亮 span 不能有 padding(会改变文字度量,与上层 textarea 错位)
           <span key={i} className="rounded-[3px] bg-vermilion/10 font-medium text-vermilion">
             {p}
