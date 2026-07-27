@@ -135,6 +135,36 @@ function CanvasInner({
     [setEdges],
   )
 
+  // 组壳里的子节点拖出壳边界 → 自动脱离父子关系(转为画布绝对坐标),不再被框在组里
+  const onNodeDragStop = useCallback(
+    (_e: unknown, node: Node) => {
+      if (!node.parentId) return
+      const parent = rf.getNode(node.parentId)
+      if (!parent) return
+      const pw = parent.width ?? parent.measured?.width ?? 0
+      const ph = parent.height ?? parent.measured?.height ?? 0
+      const nw = node.measured?.width ?? 0
+      const nh = node.measured?.height ?? 0
+      // 以节点中心是否仍在壳内判定
+      const cx = node.position.x + nw / 2
+      const cy = node.position.y + nh / 2
+      if (cx >= 0 && cy >= 0 && cx <= pw && cy <= ph) return
+      setNodes((nds) =>
+        nds.map((n) =>
+          n.id === node.id
+            ? {
+                ...n,
+                parentId: undefined,
+                extent: undefined,
+                position: { x: parent.position.x + n.position.x, y: parent.position.y + n.position.y },
+              }
+            : n,
+        ),
+      )
+    },
+    [rf, setNodes],
+  )
+
   // 连线类型校验:仅当「源节点的 out 类型」∈「目标节点的 in 类型集合」才允许连接。
   // 拖线时不匹配的端点会被 React Flow 置灰、无法落线。
   const isValidConnection = useCallback(
@@ -274,6 +304,7 @@ function CanvasInner({
           connectionRadius={34}
           connectionLineStyle={{ stroke: "var(--foreground)", strokeWidth: 1.5 }}
           isValidConnection={isValidConnection}
+          onNodeDragStop={onNodeDragStop}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}

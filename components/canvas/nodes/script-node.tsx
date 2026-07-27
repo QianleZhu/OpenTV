@@ -332,12 +332,15 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     }
   }
 
-  // ── 组 = 批量执行的壳;真正实体是子节点(assetImage / shotFrame / shotVideo),引用 = 连线 ──
-  // 布局常量:子卡 300×200,网格排进壳(React Flow 父节点),子节点 parentId+extent 固定在壳内。
-  const CELL_W = 300
-  const CELL_H = 200
-  const GAP = 12
-  const HEAD = 36
+  // ── 组 = 批量执行的壳;实体是统一的图片/视频节点(绑定 data),引用 = 连线 ──
+  // 布局常量按真实节点尺寸:图片节点 320 宽 ≈220 高;视频节点 380 宽 ≈260 高。
+  // 子节点只挂 parentId(随壳拖动),不设 extent —— 允许拖出壳(拖出即自动脱离,见画布 onNodeDragStop)。
+  const IMG_W = 320
+  const IMG_H = 230
+  const VID_W = 380
+  const VID_H = 270
+  const GAP = 16
+  const HEAD = 40
 
   /// 确保资产图子节点存在(不存在则拉出资产组壳 + 每个资产一个 assetImage 节点,
   /// 各自连线到脚本节点 = 被脚本引用)。返回 assetId → nodeId 映射,供分镜图/视频连引用线。
@@ -357,8 +360,8 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     const pos = getNode(id)?.position ?? { x: 0, y: 0 }
     const cols = 2
     const rows = Math.ceil(assets.length / cols)
-    const shellW = GAP + cols * (CELL_W + GAP)
-    const shellH = HEAD + rows * (CELL_H + GAP) + GAP
+    const shellW = GAP + cols * (IMG_W + GAP)
+    const shellH = HEAD + rows * (IMG_H + GAP) + GAP
     const shellId = crypto.randomUUID()
     const nodes: Node[] = [
       {
@@ -378,9 +381,8 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       nodes.push({
         id: nid,
         type: "image", // 资产图就是图片节点(assetId 绑定 → 读写 Storyboard 记录)
-        parentId: shellId,
-        extent: "parent",
-        position: { x: GAP + (i % cols) * (CELL_W + GAP), y: HEAD + Math.floor(i / cols) * (CELL_H + GAP) },
+        parentId: shellId, // 随壳拖动;不设 extent,允许拖出壳(拖出自动脱离)
+        position: { x: GAP + (i % cols) * (IMG_W + GAP), y: HEAD + Math.floor(i / cols) * (IMG_H + GAP) },
         data: { scriptNodeId: id, assetId: a.id },
       })
       edges.push({ id: `e-${nid}-${id}`, source: nid, target: id, type: "flow", zIndex: -1 })
@@ -405,8 +407,10 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     const pos = getNode(id)?.position ?? { x: 0, y: 0 }
     const cols = 3
     const rows = Math.ceil(shots.length / cols)
-    const shellW = GAP + cols * (CELL_W + GAP)
-    const shellH = HEAD + rows * (CELL_H + GAP) + GAP
+    const cw = kind === "frames" ? IMG_W : VID_W
+    const ch = kind === "frames" ? IMG_H : VID_H
+    const shellW = GAP + cols * (cw + GAP)
+    const shellH = HEAD + rows * (ch + GAP) + GAP
     const shellId = crypto.randomUUID()
     const nodes: Node[] = [
       {
@@ -425,9 +429,8 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
         id: nid,
         // 分镜图=图片节点、分镜视频=视频节点(shotId 绑定 → 读写 Storyboard 记录)
         type: kind === "frames" ? "image" : "video",
-        parentId: shellId,
-        extent: "parent",
-        position: { x: GAP + (i % cols) * (CELL_W + GAP), y: HEAD + Math.floor(i / cols) * (CELL_H + GAP) },
+        parentId: shellId, // 随壳拖动;不设 extent,允许拖出壳(拖出自动脱离)
+        position: { x: GAP + (i % cols) * (cw + GAP), y: HEAD + Math.floor(i / cols) * (ch + GAP) },
         data: { scriptNodeId: id, shotId: s.id },
       })
       // 引用连线:该镜提示词里引用到的资产图节点 → 本子节点
