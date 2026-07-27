@@ -208,9 +208,9 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
     try {
       const r = await uploadMedia(projectId, f)
       if (bound && asset && d.scriptNodeId && d.assetId) {
-        await patchAssetData(d.scriptNodeId, d.assetId, { imageUrl: r.url })
+        patchAssetData(d.scriptNodeId, d.assetId, { imageUrl: r.url })
       } else if (bound && shot && d.scriptNodeId && d.shotId) {
-        await patchShotPrompt(d.scriptNodeId, d.shotId, kind === "image" ? { frameUrl: r.url } : { videoUrl: r.url })
+        patchShotPrompt(d.scriptNodeId, d.shotId, kind === "image" ? { frameUrl: r.url } : { videoUrl: r.url })
       } else {
         updateNodeData(id, { url: r.url, mediaType: r.mediaType, filename: r.filename })
       }
@@ -228,20 +228,6 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
     else updateNodeData(id, { prompt: v })
   }
 
-  /// 点击参考图缩略图 → 在提示词光标处插入 @图片N(拖拽的可靠替代)
-  function insertToken(token: string) {
-    const ta = promptRef.current
-    const cur = promptVal
-    const start = ta?.selectionStart ?? cur.length
-    const end = ta?.selectionEnd ?? start
-    setPrompt(cur.slice(0, start) + token + cur.slice(end))
-    requestAnimationFrame(() => {
-      if (!ta) return
-      ta.focus()
-      const p = start + token.length
-      ta.setSelectionRange(p, p)
-    })
-  }
 
   async function generate() {
     if (genBusy) return
@@ -376,7 +362,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
       {/* composer:选中时浮在卡片下方(LibTV 式) */}
       {isGen && (
         <NodeToolbar isVisible={selected} position={Position.Bottom} offset={12}>
-          <div className="nodrag nowheel w-[460px] rounded-2xl border border-border bg-card p-3 shadow-xl">
+          <div className="nodrag nowheel nopan w-[460px] rounded-2xl border border-border bg-card p-3 shadow-xl">
             {/* chips 行(占位) */}
             <div className="mb-2 flex items-center gap-1">
               {COMPOSER_CHIPS.map((c) => (
@@ -402,15 +388,17 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                   ).map((r, i) => (
                     <span
                       key={`${r.url}-${i}`}
-                      title={`${r.name} —— 点击/拖进提示词插入 @图片${i + 1}`}
+                      title={`${r.name} —— 拖进提示词插入 @图片${i + 1}`}
                       draggable
-                      onClick={() => insertToken(`@图片${i + 1}`)}
+                      // 拦住 pointer/mouse 事件:不给 React Flow 触发画布平移,让 HTML5 拖拽接管
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.stopPropagation()}
                       onDragStart={(e) => {
                         // 拖进下方输入区 → HighlightArea 的 onDrop 在落点插入该文本 → 高亮为引用
                         e.dataTransfer.setData("text/plain", `@图片${i + 1}`)
                         e.dataTransfer.effectAllowed = "copy"
                       }}
-                      className="nodrag relative h-10 w-10 cursor-grab overflow-hidden rounded-lg border border-border transition-transform hover:scale-105 active:cursor-grabbing"
+                      className="nodrag nopan relative h-10 w-10 cursor-grab overflow-hidden rounded-lg border border-border transition-transform hover:scale-105 active:cursor-grabbing"
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={r.url} alt={r.name} draggable={false} className="h-full w-full object-cover" />
