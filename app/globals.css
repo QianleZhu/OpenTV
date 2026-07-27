@@ -140,6 +140,11 @@
     @apply font-sans;
     scroll-behavior: smooth;
   }
+  /* 画布横向平移(双指滑动)不触发 macOS 浏览器的回退/前进导航手势 */
+  html,
+  body {
+    overscroll-behavior-x: none;
+  }
   @media (prefers-reduced-motion: reduce) {
     html {
       scroll-behavior: auto;
