@@ -7,11 +7,12 @@
 // 空态给三种输入形式(目前仅「剧本生成分镜脚本」)。
 
 import { memo, useCallback, useEffect, useRef, useState } from "react"
-import { NodeToolbar, Position, useNodeConnections, useNodesData, useReactFlow, type NodeProps } from "@xyflow/react"
+import { NodeToolbar, Position, useNodeConnections, useNodesData, useReactFlow, type Edge, type Node, type NodeProps } from "@xyflow/react"
 import { ArrowRight, ArrowUp, Check, ChevronDown, Clapperboard, FileText, Image as ImageIcon, Images, Languages, List, Loader2, Palette, ScrollText, Sparkles, User, Wand2, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
 import type { AssetKind, ScriptAsset, ScriptData, Shot, StepSkills, StoryboardRecord } from "@/lib/script/types"
+import { collectAssetRefs } from "@/lib/script/refs"
 import { useCanvas, uploadMedia } from "../canvas-context"
 import { NodePorts } from "./node-ports"
 import { ScriptWorkbench } from "./script-workbench"
@@ -330,38 +331,113 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     }
   }
 
-  // 从脚本节点「拉出」组节点(资产组 / 分镜图组 / 分镜视频组),并连线(脚本 → 组)。
-  // 已存在同类组则不重复创建。
-  const spawnGroup = (type: "assetGroup" | "shotGroup", kind?: "frames" | "videos") => {
+  // ── 组 = 批量执行的壳;真正实体是子节点(assetImage / shotFrame / shotVideo),引用 = 连线 ──
+  // 布局常量:子卡 300×200,网格排进壳(React Flow 父节点),子节点 parentId+extent 固定在壳内。
+  const CELL_W = 300
+  const CELL_H = 200
+  const GAP = 12
+  const HEAD = 36
+
+  /// 确保资产图子节点存在(不存在则拉出资产组壳 + 每个资产一个 assetImage 节点,
+  /// 各自连线到脚本节点 = 被脚本引用)。返回 assetId → nodeId 映射,供分镜图/视频连引用线。
+  const ensureAssetNodes = (): Record<string, string> => {
+    const existing = getNodes().filter(
+      (n) => n.type === "assetImage" && (n.data as { scriptNodeId?: string }).scriptNodeId === id,
+    )
+    if (existing.length > 0) {
+      return Object.fromEntries(existing.map((n) => [(n.data as { assetId?: string }).assetId ?? "", n.id]))
+    }
+    const assets = sb?.assets ?? []
+    if (assets.length === 0) return {}
+    const pos = getNode(id)?.position ?? { x: 0, y: 0 }
+    const cols = 2
+    const rows = Math.ceil(assets.length / cols)
+    const shellW = GAP + cols * (CELL_W + GAP)
+    const shellH = HEAD + rows * (CELL_H + GAP) + GAP
+    const shellId = crypto.randomUUID()
+    const nodes: Node[] = [
+      {
+        id: shellId,
+        type: "assetGroup",
+        position: { x: pos.x - shellW - 220, y: pos.y - 80 },
+        data: { scriptNodeId: id, title: "资产组" },
+        width: shellW,
+        height: shellH,
+      },
+    ]
+    const edges: Edge[] = []
+    const map: Record<string, string> = {}
+    assets.forEach((a, i) => {
+      const nid = crypto.randomUUID()
+      map[a.id] = nid
+      nodes.push({
+        id: nid,
+        type: "assetImage",
+        parentId: shellId,
+        extent: "parent",
+        position: { x: GAP + (i % cols) * (CELL_W + GAP), y: HEAD + Math.floor(i / cols) * (CELL_H + GAP) },
+        data: { scriptNodeId: id, assetId: a.id },
+      })
+      edges.push({ id: `e-${nid}-${id}`, source: nid, target: id, type: "flow" })
+    })
+    addNodes(nodes)
+    addEdges(edges)
+    return map
+  }
+
+  /// 拉出分镜图组 / 分镜视频组:壳 + 每镜一个子节点;每个子节点与它引用的资产图节点连线。
+  const spawnShotGroup = (kind: "frames" | "videos") => {
     const exists = getNodes().some(
       (n) =>
-        n.type === type &&
+        n.type === "shotGroup" &&
         (n.data as { scriptNodeId?: string; kind?: string }).scriptNodeId === id &&
-        (type === "assetGroup" || (n.data as { kind?: string }).kind === kind),
+        (n.data as { kind?: string }).kind === kind,
     )
     if (exists) return
+    const shots = sb?.shots ?? []
+    if (shots.length === 0) return
+    const assetMap = ensureAssetNodes() // 引用线依赖资产图节点,先保证存在
     const pos = getNode(id)?.position ?? { x: 0, y: 0 }
-    const groupId = crypto.randomUUID()
-    const title =
-      type === "assetGroup" ? "资产组" : kind === "frames" ? "分镜图组" : "分镜视频组"
-    const offset =
-      type === "assetGroup"
-        ? { x: -560, y: 360 } // 资产组放左下(左侧留给剧本文本节点)
-        : kind === "frames"
-          ? { x: 560, y: -120 } // 分镜图组右上
-          : { x: 560, y: 420 } // 分镜视频组右下
-    addNodes({
-      id: groupId,
-      type,
-      position: { x: pos.x + offset.x, y: pos.y + offset.y },
-      data: { scriptNodeId: id, kind, title },
+    const cols = 3
+    const rows = Math.ceil(shots.length / cols)
+    const shellW = GAP + cols * (CELL_W + GAP)
+    const shellH = HEAD + rows * (CELL_H + GAP) + GAP
+    const shellId = crypto.randomUUID()
+    const nodes: Node[] = [
+      {
+        id: shellId,
+        type: "shotGroup",
+        position: { x: pos.x + 560, y: kind === "frames" ? pos.y - shellH - 80 : pos.y + 320 },
+        data: { scriptNodeId: id, kind, title: kind === "frames" ? "分镜图组" : "分镜视频组" },
+        width: shellW,
+        height: shellH,
+      },
+    ]
+    const edges: Edge[] = [{ id: `e-${id}-${shellId}`, source: id, target: shellId, type: "flow" }]
+    shots.forEach((s, i) => {
+      const nid = crypto.randomUUID()
+      nodes.push({
+        id: nid,
+        type: kind === "frames" ? "shotFrame" : "shotVideo",
+        parentId: shellId,
+        extent: "parent",
+        position: { x: GAP + (i % cols) * (CELL_W + GAP), y: HEAD + Math.floor(i / cols) * (CELL_H + GAP) },
+        data: { scriptNodeId: id, shotId: s.id },
+      })
+      // 引用连线:该镜提示词里引用到的资产图节点 → 本子节点
+      const prompt = (kind === "frames" ? s.imagePrompt : s.videoPrompt) ?? ""
+      for (const ref of collectAssetRefs(prompt, sb?.assets ?? [])) {
+        const src = assetMap[ref.asset.id]
+        if (src) edges.push({ id: `e-${src}-${nid}`, source: src, target: nid, type: "flow" })
+      }
     })
-    // 方向语义:资产组是「输入方」(组 → 脚本,资产图作为图片输入);分镜图/视频组是「产出」(脚本 → 组)
-    addEdges(
-      type === "assetGroup"
-        ? { id: `e-${groupId}-${id}`, source: groupId, target: id, type: "flow" }
-        : { id: `e-${id}-${groupId}`, source: id, target: groupId, type: "flow" },
-    )
+    addNodes(nodes)
+    addEdges(edges)
+  }
+
+  const spawnGroup = (type: "assetGroup" | "shotGroup", kind?: "frames" | "videos") => {
+    if (type === "assetGroup") ensureAssetNodes()
+    else if (kind) spawnShotGroup(kind)
   }
 
   // 「剧本生成分镜脚本」:在本节点前面(左侧)自动建一个文本节点并连到输入端口

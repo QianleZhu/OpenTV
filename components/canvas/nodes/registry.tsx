@@ -9,7 +9,7 @@ import { FileText, Image as ImageIcon, Music, ScrollText, Video, type LucideIcon
 import { TextNode } from "./text-node"
 import { ScriptNode } from "./script-node"
 import { ImageNode, VideoNode, AudioNode } from "./media-node"
-import { ShotGroupNode, AssetGroupNode } from "./group-nodes"
+import { GroupShellNode, AssetImageNode, ShotFrameNode, ShotVideoNode } from "./group-nodes"
 import { FlowEdge } from "../edges/flow-edge"
 
 export const nodeTypes: NodeTypes = {
@@ -18,8 +18,12 @@ export const nodeTypes: NodeTypes = {
   image: ImageNode,
   video: VideoNode,
   audio: AudioNode,
-  shotGroup: ShotGroupNode, // 分镜图组 / 分镜视频组(data.kind 区分),从脚本节点拉出
-  assetGroup: AssetGroupNode, // 资产组,从脚本节点拉出
+  // 组 = 批量执行的壳(父节点);真正实体是子节点(assetImage/shotFrame/shotVideo)
+  shotGroup: GroupShellNode,
+  assetGroup: GroupShellNode,
+  assetImage: AssetImageNode, // 资产图节点:输出给引用它的节点(连线 = 引用)
+  shotFrame: ShotFrameNode, // 分镜图节点:入 = 引用的资产图
+  shotVideo: ShotVideoNode, // 分镜视频节点:入 = 引用的资产图
 }
 
 export const edgeTypes: EdgeTypes = {
@@ -37,8 +41,11 @@ export const NODE_PORTS: Record<string, { in?: PortType[]; out?: PortType }> = {
   image: { in: ["text"], out: "image" },
   video: { in: ["text", "image"], out: "video" },
   audio: { in: ["text"], out: "audio" },
-  shotGroup: { in: ["storyboard"] }, // 分镜图/视频组:吃脚本节点输出
-  assetGroup: { out: "image" }, // 资产组是「输入方」:资产图作为图片输入喂给脚本节点
+  shotGroup: { in: ["storyboard"] }, // 组壳:仅数据脉络(脚本 → 组)
+  assetGroup: { out: "image" }, // 组壳(资产)
+  assetImage: { out: "image" }, // 资产图节点:连线 = 被引用(→脚本/分镜图/分镜视频)
+  shotFrame: { in: ["image"], out: "image" }, // 分镜图节点:入 = 引用的资产图
+  shotVideo: { in: ["image"], out: "video" }, // 分镜视频节点:入 = 引用的资产图
 }
 
 export type NodeCatalogItem = {
