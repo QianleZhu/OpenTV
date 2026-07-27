@@ -11,7 +11,7 @@ export type StyleSummary = {
   name: string
   description: string
   source: string
-  skills: { script: string[]; shots: string[]; image: string[] }
+  skills: { script: string[]; shots: string[]; image: string[]; compose: string[] }
 }
 
 function fewShotText(examples?: FewShot[]): string {
@@ -36,7 +36,18 @@ function presetSkillDefs() {
 /// 幂等:组织若还没有预置风格,就种入 4 条预置技巧 + 一个「电影感写实」预置风格。
 export async function ensureOrgPresets(organizationId: string, createdById: string): Promise<void> {
   const existing = await prisma.style.findFirst({ where: { organizationId, source: "preset", deletedAt: null } })
-  if (existing) return
+  if (existing) {
+    // 升级兜底:老预置风格没捆 compose 技巧时补上(composeSkillIds 是后加的列)
+    if (existing.composeSkillIds.length === 0) {
+      const compose = await prisma.promptSkill.findFirst({
+        where: { organizationId, source: "preset", category: "compose", deletedAt: null },
+      })
+      if (compose) {
+        await prisma.style.update({ where: { id: existing.id }, data: { composeSkillIds: [compose.id] } })
+      }
+    }
+    return
+  }
   const created: Record<string, string> = {}
   for (const d of presetSkillDefs()) {
     const skill = await prisma.promptSkill.create({
@@ -63,6 +74,7 @@ export async function ensureOrgPresets(organizationId: string, createdById: stri
       scriptSkillIds: [created.script],
       shotsSkillIds: [created.shots],
       imageSkillIds: [created.image],
+      composeSkillIds: [created.compose],
     },
   })
 }
@@ -77,18 +89,18 @@ export async function listStyles(organizationId: string): Promise<StyleSummary[]
     name: r.name,
     description: r.description,
     source: r.source,
-    skills: { script: r.scriptSkillIds, shots: r.shotsSkillIds, image: r.imageSkillIds },
+    skills: { script: r.scriptSkillIds, shots: r.shotsSkillIds, image: r.imageSkillIds, compose: r.composeSkillIds },
   }))
 }
 
 /// 默认风格(预置优先)的每步技巧 id——节点没选技巧时,生成回落到它。
 export async function getDefaultStyleSkillIds(
   organizationId: string,
-): Promise<{ script: string[]; shots: string[]; image: string[] } | null> {
+): Promise<{ script: string[]; shots: string[]; image: string[]; compose: string[] } | null> {
   const row = await prisma.style.findFirst({
     where: { organizationId, deletedAt: null },
     orderBy: [{ source: "asc" }, { createdAt: "asc" }],
   })
   if (!row) return null
-  return { script: row.scriptSkillIds, shots: row.shotsSkillIds, image: row.imageSkillIds }
+  return { script: row.scriptSkillIds, shots: row.shotsSkillIds, image: row.imageSkillIds, compose: row.composeSkillIds }
 }

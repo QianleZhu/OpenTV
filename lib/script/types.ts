@@ -29,28 +29,33 @@ export type ScriptAsset = {
   imageUrl?: string // 阶段2 生成/上传的定妆/场景图
 }
 
-/// 分镜:一条镜头(与工作台表格列对应)。prompt(最终提示词)在阶段3 合成。
+/// 分镜:一条镜头(与工作台表格列对应)。最终提示词在阶段3 合成(两段:分镜图 + 视频运动)。
+/// duration 受 Seedance 约束:4–15 秒;段内更细的动作切换写进 videoPrompt 的时间分段。
 export type Shot = {
   id: string
-  duration?: number // 秒
+  duration?: number // 秒(4–15,Seedance 约束)
   scene?: string // 画面描述
   shotSize?: string // 景别
   mood?: string // 光影氛围
   dialogue?: string // 对白·旁白
   sfx?: string // 音效
   camera?: string // 运镜
-  prompt?: string // 最终提示词(阶段3)
+  /// @deprecated 旧的单条提示词字段,已被 imagePrompt/videoPrompt 取代
+  prompt?: string
+  imagePrompt?: string // 分镜图提示词(首帧生图,@资产引用 + 视觉风格块)
+  videoPrompt?: string // 视频运动提示词(出场/背景 + 参考图规则 + 时间分段描述)
 }
 
 /// 脚本节点的内部状态(存进 node.data)。
 /// 注:分镜生成结果(story/shots/assets/stage/status)已改为存 Storyboard 表(见 StoryboardRecord),
 /// 不再放 node.data;node.data 现只留 model 等节点级配置 + 工作台按 record 渲染。
 /// 每步引用的技巧(来自 DB 技巧库 PromptSkill):在 ScriptData 里存「id 数组」,
-/// 生成时路由把 id 换成 body 再注入。三步 = 脚本(资产)/ 分镜 / 生图。
+/// 生成时路由把 id 换成 body 再注入。四步 = 脚本(资产)/ 分镜 / 生图 / 合成(最终提示词)。
 export type StepSkills = {
   script?: string[]
   shots?: string[]
   image?: string[]
+  compose?: string[]
 }
 
 export type ScriptData = {

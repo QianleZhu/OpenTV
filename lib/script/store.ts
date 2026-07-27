@@ -46,6 +46,22 @@ export async function addAsset(projectId: string, nodeId: string, asset: ScriptA
   })
 }
 
+/// 精准更新单个分镜(读-改-写)。阶段3 合成提示词并发写回时用,避免整块 shots 抢覆盖。
+export async function patchShot(
+  projectId: string,
+  nodeId: string,
+  shotId: string,
+  patch: Partial<Shot>,
+): Promise<void> {
+  const row = await prisma.storyboard.findUnique({ where: { projectId_nodeId: { projectId, nodeId } } })
+  if (!row) throw new Error("分镜记录不存在")
+  const shots = ((row.shots as Shot[] | null) ?? []).map((s) => (s.id === shotId ? { ...s, ...patch } : s))
+  await prisma.storyboard.update({
+    where: { projectId_nodeId: { projectId, nodeId } },
+    data: { shots: shots as unknown as Prisma.InputJsonValue },
+  })
+}
+
 /// 删除一个资产(读-改-写)。
 export async function deleteAsset(projectId: string, nodeId: string, assetId: string): Promise<void> {
   const row = await prisma.storyboard.findUnique({ where: { projectId_nodeId: { projectId, nodeId } } })

@@ -72,7 +72,10 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const modelLabel = CHAT_MODELS.find((m) => m.value === model)?.label ?? "模型"
   const styleLabel = styles.find((s) => s.id === d.style)?.name ?? "风格"
   const skillCount =
-    (d.skills?.script?.length ?? 0) + (d.skills?.shots?.length ?? 0) + (d.skills?.image?.length ?? 0)
+    (d.skills?.script?.length ?? 0) +
+    (d.skills?.shots?.length ?? 0) +
+    (d.skills?.image?.length ?? 0) +
+    (d.skills?.compose?.length ?? 0)
 
   // 拉工作区风格(含内置预置);选风格 = 把它的每步技巧填进本节点
   useEffect(() => {
@@ -263,6 +266,25 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       /* 静默:下次读会纠正 */
     }
     return newAsset.id
+  }
+
+  // 阶段3:为某个分镜合成最终提示词(服务端生成 + 写回,返回后更新本地)
+  const composeShot = async (shotId: string, model?: string) => {
+    const res = await fetch(`/api/projects/${projectId}/storyboard/compose`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nodeId: id, shotId, model, skills: d.skills?.compose }),
+    })
+    if (!res.ok) {
+      const j = (await res.json().catch(() => null)) as { error?: string } | null
+      throw new Error(j?.error || "合成失败")
+    }
+    const { imagePrompt, videoPrompt } = (await res.json()) as { imagePrompt: string; videoPrompt: string }
+    setSb((prev) =>
+      prev
+        ? { ...prev, shots: prev.shots.map((s) => (s.id === shotId ? { ...s, imagePrompt, videoPrompt } : s)) }
+        : prev,
+    )
   }
 
   const deleteAssetHandler = async (assetId: string) => {
@@ -550,6 +572,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
           onUploadRef={uploadRef}
           onAddAsset={addAssetHandler}
           onDeleteAsset={deleteAssetHandler}
+          onComposeShot={composeShot}
         />
       )}
     </div>

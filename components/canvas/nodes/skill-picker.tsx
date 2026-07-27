@@ -16,6 +16,7 @@ const STEPS = [
   { key: "script", label: "脚本", hint: "提炼人物 / 场景 / 道具时参考" },
   { key: "shots", label: "分镜", hint: "拆镜头 · 景别 · 运镜 · 光影时参考" },
   { key: "image", label: "生图", hint: "写资产生图提示词时参考" },
+  { key: "compose", label: "合成", hint: "合成每镜最终提示词(分镜图 + 视频运动)时参考" },
 ] as const
 
 export function SkillPicker({

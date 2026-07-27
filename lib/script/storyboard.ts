@@ -52,7 +52,7 @@ const SHOT_ITEM: JSONSchema7 = {
   additionalProperties: false,
   required: ["duration", "scene", "shotSize", "mood", "dialogue", "sfx", "camera"],
   properties: {
-    duration: { type: "number", description: "镜头时长(秒),3–10" },
+    duration: { type: "number", description: "镜头时长(秒),4–15 的整数(生视频模型硬约束,禁止低于 4)" },
     scene: { type: "string", description: "画面描述;用到的资产用其规范名(逐字)" },
     shotSize: { type: "string", enum: [...SHOT_SIZES], description: "景别(枚举)" },
     mood: { type: "string", description: "光影氛围(时间/色调/光线/情绪)" },
@@ -245,7 +245,8 @@ export async function generateStoryboard(input: {
   }))
   const shots: Shot[] = (final.shots ?? []).map((s, i) => ({
     id: String(i + 1),
-    duration: s.duration,
+    // Seedance 硬约束:钳制到 4–15 秒(提示词已约束,这里兜底)
+    duration: typeof s.duration === "number" ? Math.min(15, Math.max(4, Math.round(s.duration))) : s.duration,
     scene: s.scene,
     shotSize: s.shotSize,
     mood: s.mood,

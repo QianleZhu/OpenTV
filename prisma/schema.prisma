@@ -408,9 +408,10 @@ model Style {
   description String @default("")
 
   /// 每步默认技巧 id(指向 PromptSkill)
-  scriptSkillIds String[]
-  shotsSkillIds  String[]
-  imageSkillIds  String[]
+  scriptSkillIds  String[]
+  shotsSkillIds   String[]
+  imageSkillIds   String[]
+  composeSkillIds String[] @default([])
 
   /// 来源:preset(内置种入,可改)| user(用户自建)
   source String @default("user")

@@ -16,6 +16,8 @@ import { SHOT_SIZES, type AssetKind, type ScriptAsset, type ScriptData, type Sho
 // 生图模型选项:当前注册表只启用 gpt-image-2(其余在 model-registry 里注释掉);
 // 取消注释即自动多出选项。
 const IMAGE_MODELS = modelOptions("image")
+// 合成提示词用的文本模型选项(阶段3 弹窗里选)
+const COMPOSE_MODELS = modelOptions("chat")
 
 const STAGES = [
   { n: 1 as const, label: "确认镜头" },
@@ -72,10 +74,12 @@ export function ScriptWorkbench({
   onUploadRef,
   onAddAsset,
   onDeleteAsset,
+  onComposeShot,
 }: {
   data: ScriptData
   onClose: () => void
   onChange: (patch: Partial<ScriptData>) => void
+  onComposeShot: (shotId: string, model?: string) => Promise<void>
 } & AssetActions) {
   const stage = data.stage ?? 1
   const shots = data.shots ?? []
@@ -83,7 +87,7 @@ export function ScriptWorkbench({
   const assetNames = assets.map((a) => a.name)
   const characterNames = assets.filter((a) => a.kind === "character").map((a) => a.name)
   const generated = assets.filter((a) => a.imageUrl).length
-  const composed = shots.filter((s) => s.prompt).length
+  const composed = shots.filter((s) => s.videoPrompt).length
 
   const editShot = (shotId: string, patch: Partial<Shot>) =>
     onChange({ shots: shots.map((s) => (s.id === shotId ? { ...s, ...patch } : s)) })
@@ -133,6 +137,35 @@ export function ScriptWorkbench({
     }
     await Promise.all([worker(), worker(), worker()])
   }
+
+  // 阶段3 合成提示词:忙碌/错误状态 + 打开中的分镜编辑弹窗;批量并发 3
+  const [composeBusy, setComposeBusy] = useState<Set<string>>(new Set())
+  const [composeErr, setComposeErr] = useState<string | null>(null)
+  const [promptShotId, setPromptShotId] = useState<string | null>(null)
+  const runCompose = async (shotId: string, model?: string) => {
+    setComposeErr(null)
+    setComposeBusy((p) => new Set(p).add(shotId))
+    try {
+      await onComposeShot(shotId, model)
+    } catch (e) {
+      setComposeErr(e instanceof Error ? e.message : "合成失败")
+    } finally {
+      setComposeBusy((p) => {
+        const n = new Set(p)
+        n.delete(shotId)
+        return n
+      })
+    }
+  }
+  const missingCompose = shots.filter((s) => !s.videoPrompt)
+  const batchCompose = async () => {
+    const queue = [...missingCompose]
+    const worker = async () => {
+      for (let s = queue.shift(); s; s = queue.shift()) await runCompose(s.id)
+    }
+    await Promise.all([worker(), worker(), worker()])
+  }
+  const promptShot = promptShotId ? (shots.find((s) => s.id === promptShotId) ?? null) : null
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex flex-col bg-background">
@@ -196,6 +229,7 @@ export function ScriptWorkbench({
             characters={characterNames}
             onEdit={editShot}
             onDelete={deleteShot}
+            onOpenPrompt={setPromptShotId}
           />
         )}
         {stage === 2 && (
@@ -223,7 +257,16 @@ export function ScriptWorkbench({
             onDeleteAsset={onDeleteAsset}
           />
         )}
-        {stage === 3 && <PromptList shots={shots} names={assetNames} />}
+        {stage === 3 && (
+          <ComposeList
+            shots={shots}
+            names={assetNames}
+            busy={composeBusy}
+            err={composeErr}
+            onOpen={setPromptShotId}
+            onCompose={(id) => void runCompose(id)}
+          />
+        )}
       </div>
 
       {/* 底栏 */}
@@ -269,6 +312,27 @@ export function ScriptWorkbench({
               </button>
             </>
           )}
+          {/* 阶段3:一键并发合成所有缺提示词的分镜 */}
+          {stage === 3 && missingCompose.length > 0 && (
+            <>
+              <span className="flex items-center gap-1 text-xs text-[oklch(0.7_0.15_60)]">
+                <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                {missingCompose.length} 镜未合成
+              </span>
+              <button
+                onClick={() => void batchCompose()}
+                disabled={composeBusy.size > 0}
+                className="flex items-center gap-2 rounded-full border border-border px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-accent disabled:opacity-50"
+              >
+                {composeBusy.size > 0 ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Sparkles className="h-4 w-4" />
+                )}
+                {composeBusy.size > 0 ? "合成中…" : "一键合成全部"}
+              </button>
+            </>
+          )}
           {stage < 3 ? (
             <button
               onClick={() => onChange({ stage: (stage + 1) as 2 | 3 })}
@@ -289,6 +353,18 @@ export function ScriptWorkbench({
           )}
         </div>
       </footer>
+
+      {/* 单镜最终提示词编辑弹窗(阶段1 表格「查看提示词/待合成」+ 阶段3 卡片均可打开) */}
+      {promptShot && (
+        <ShotPromptModal
+          shot={promptShot}
+          busy={composeBusy.has(promptShot.id)}
+          err={composeErr}
+          onClose={() => setPromptShotId(null)}
+          onEdit={(patch) => editShot(promptShot.id, patch)}
+          onCompose={(model) => void runCompose(promptShot.id, model)}
+        />
+      )}
     </div>,
     document.body,
   )
@@ -301,12 +377,14 @@ function ShotTable({
   characters,
   onEdit,
   onDelete,
+  onOpenPrompt,
 }: {
   shots: Shot[]
   names: string[]
   characters: string[]
   onEdit: (shotId: string, patch: Partial<Shot>) => void
   onDelete: (shotId: string) => void
+  onOpenPrompt: (shotId: string) => void
 }) {
   const cols = ["镜号", "时长", "画面描述", "景别", "光影氛围", "对白·旁白", "音效", "运镜", "最终提示词", "操作"]
   const [edit, setEdit] = useState<{ shotId: string; field: EditField; rect: DOMRect } | null>(null)
@@ -377,13 +455,21 @@ function ShotTable({
                 {s.camera || "—"}
               </Cell>
               <td className="border-b border-border px-3 py-3">
-                {s.prompt ? (
-                  <button className="text-xs font-medium text-vermilion hover:underline">查看提示词</button>
+                {s.videoPrompt ? (
+                  <button
+                    onClick={() => onOpenPrompt(s.id)}
+                    className="text-xs font-medium text-vermilion hover:underline"
+                  >
+                    查看提示词
+                  </button>
                 ) : (
-                  <span className="flex items-center gap-1 text-xs text-[oklch(0.7_0.15_60)]">
+                  <button
+                    onClick={() => onOpenPrompt(s.id)}
+                    className="flex items-center gap-1 text-xs text-[oklch(0.7_0.15_60)] hover:underline"
+                  >
                     <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                    待更新
-                  </span>
+                    待合成
+                  </button>
                 )}
               </td>
               <td className="border-b border-border px-3 py-3">
@@ -507,14 +593,16 @@ function TextEditor({ label, value, onSave }: { label: string; value: string; on
 
 function NumberEditor({ value, onSave }: { value?: number; onSave: (v: number) => void }) {
   const [v, setV] = useState(String(value ?? 5))
-  const save = () => onSave(Math.max(1, Math.round(Number(v) || 0)))
+  // Seedance 约束:单镜 4–15 秒
+  const save = () => onSave(Math.min(15, Math.max(4, Math.round(Number(v) || 0))))
   return (
     <div className="flex flex-col gap-2">
-      <span className="text-xs text-muted-foreground">时长(秒)</span>
+      <span className="text-xs text-muted-foreground">时长(秒,4–15)</span>
       <input
         autoFocus
         type="number"
-        min={1}
+        min={4}
+        max={15}
         value={v}
         onChange={(e) => setV(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && save()}
@@ -1426,31 +1514,188 @@ function Dropdown({
     </div>
   )
 }
-/* ── 阶段3:合成提示词 ── */
-function PromptList({ shots, names }: { shots: Shot[]; names: string[] }) {
+/* ── 阶段3:合成提示词(每镜:分镜图提示词 + 视频运动提示词;点卡片打开编辑弹窗) ── */
+function ComposeList({
+  shots,
+  names,
+  busy,
+  err,
+  onOpen,
+  onCompose,
+}: {
+  shots: Shot[]
+  names: string[]
+  busy: Set<string>
+  err: string | null
+  onOpen: (shotId: string) => void
+  onCompose: (shotId: string) => void
+}) {
   return (
     <div className="mx-auto max-w-4xl space-y-3 px-6 py-6">
-      {shots.map((s) => (
-        <div key={s.id} className="rounded-xl border border-border bg-card p-4 shadow-sm">
-          <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-xs font-semibold text-ink">{s.id}</span>
-            <span className="text-xs text-muted-foreground">{s.duration ? `${s.duration}s` : ""} · {s.shotSize || ""}</span>
-          </div>
-          <p className="mt-2 text-sm leading-relaxed text-ink">
-            <Highlighted text={s.scene ?? ""} names={names} />
-          </p>
-          <div className="mt-3 rounded-lg border border-border bg-background p-3">
-            {s.prompt ? (
-              <p className="font-mono text-xs leading-relaxed text-muted-foreground">{s.prompt}</p>
-            ) : (
-              <p className="flex items-center gap-1.5 text-xs text-[oklch(0.7_0.15_60)]">
-                <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                待合成最终提示词
-              </p>
+      {err && (
+        <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">{err}</p>
+      )}
+      {shots.map((s) => {
+        const isBusy = busy.has(s.id)
+        return (
+          <div
+            key={s.id}
+            onClick={() => onOpen(s.id)}
+            className="cursor-pointer rounded-xl border border-border bg-card p-4 shadow-sm transition-all hover:border-foreground/30 hover:shadow-md"
+          >
+            <div className="flex items-center gap-2">
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-xs font-semibold text-ink">{s.id}</span>
+              <span className="text-xs text-muted-foreground">
+                {s.duration ? `${s.duration}s` : ""} · {s.shotSize || ""}
+              </span>
+              <span className="ml-auto">
+                {isBusy ? (
+                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-vermilion" />
+                    合成中…
+                  </span>
+                ) : s.videoPrompt ? (
+                  <span className="flex items-center gap-1 text-xs text-sage">
+                    <Check className="h-3.5 w-3.5" />
+                    已合成
+                  </span>
+                ) : (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onCompose(s.id)
+                    }}
+                    className="flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:text-ink"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    合成
+                  </button>
+                )}
+              </span>
+            </div>
+            <p className="mt-2 text-sm leading-relaxed text-ink">
+              <Highlighted text={s.scene ?? ""} names={names} />
+            </p>
+            {s.imagePrompt && (
+              <div className="mt-3 rounded-lg border border-border bg-background p-3">
+                <p className="mb-1 text-[11px] text-muted-foreground">分镜图提示词</p>
+                <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">{s.imagePrompt}</p>
+              </div>
+            )}
+            {s.videoPrompt && (
+              <div className="mt-2 rounded-lg border border-border bg-background p-3">
+                <p className="mb-1 text-[11px] text-muted-foreground">视频运动提示词</p>
+                <p className="line-clamp-3 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">{s.videoPrompt}</p>
+              </div>
             )}
           </div>
-        </div>
-      ))}
+        )
+      })}
     </div>
+  )
+}
+
+/* ── 单镜最终提示词编辑弹窗(对齐 LibTV:分镜提示词 + 视频运动提示词,可编辑 + 重新合成) ── */
+function ShotPromptModal({
+  shot,
+  busy,
+  err,
+  onClose,
+  onEdit,
+  onCompose,
+}: {
+  shot: Shot
+  busy: boolean
+  err: string | null
+  onClose: () => void
+  onEdit: (patch: Partial<Shot>) => void
+  onCompose: (model?: string) => void
+}) {
+  const [img, setImg] = useState(shot.imagePrompt ?? "")
+  const [vid, setVid] = useState(shot.videoPrompt ?? "")
+  const [model, setModel] = useState<string | undefined>(COMPOSE_MODELS[0]?.value)
+
+  // 合成完成(props 变化)→ 同步进本地编辑框(渲染期调整状态,React 官方模式)
+  const [prevImg, setPrevImg] = useState(shot.imagePrompt ?? "")
+  const [prevVid, setPrevVid] = useState(shot.videoPrompt ?? "")
+  if ((shot.imagePrompt ?? "") !== prevImg) {
+    setPrevImg(shot.imagePrompt ?? "")
+    setImg(shot.imagePrompt ?? "")
+  }
+  if ((shot.videoPrompt ?? "") !== prevVid) {
+    setPrevVid(shot.videoPrompt ?? "")
+    setVid(shot.videoPrompt ?? "")
+  }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose()
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [onClose])
+
+  return createPortal(
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-foreground/20 p-4" onClick={onClose}>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-xl"
+      >
+        <header className="flex shrink-0 items-center justify-between border-b border-border px-5 py-3.5">
+          <span className="text-sm font-semibold text-ink">第 {shot.id} 镜:最终提示词</span>
+          <button
+            onClick={onClose}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </header>
+
+        <div className="min-h-0 flex-1 space-y-4 overflow-auto px-5 py-4">
+          {err && (
+            <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">{err}</p>
+          )}
+          <div>
+            <div className="mb-1.5 flex items-center gap-2">
+              <span className="text-sm font-medium text-ink">分镜图提示词</span>
+              {shot.imagePrompt && <span className="text-[11px] text-sage">已生成 · 自动保存</span>}
+            </div>
+            <textarea
+              value={img}
+              onChange={(e) => setImg(e.target.value)}
+              onBlur={() => img !== (shot.imagePrompt ?? "") && onEdit({ imagePrompt: img })}
+              rows={6}
+              placeholder="用于生成该镜头首帧画面的提示词(合成后出现,可编辑)"
+              className="w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-xs leading-relaxed text-ink outline-none focus:border-foreground"
+            />
+          </div>
+          <div>
+            <div className="mb-1.5 flex items-center gap-2">
+              <span className="text-sm font-medium text-ink">视频运动提示词</span>
+              {shot.videoPrompt && <span className="text-[11px] text-sage">已生成 · 自动保存</span>}
+            </div>
+            <textarea
+              value={vid}
+              onChange={(e) => setVid(e.target.value)}
+              onBlur={() => vid !== (shot.videoPrompt ?? "") && onEdit({ videoPrompt: vid })}
+              rows={14}
+              placeholder="出场角色/背景场景 + 参考图使用规则 + 按时间分段的运动描述(合成后出现,可编辑)"
+              className="w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-xs leading-relaxed text-ink outline-none focus:border-foreground"
+            />
+          </div>
+        </div>
+
+        <footer className="flex shrink-0 items-center justify-between border-t border-border px-5 py-3">
+          <Dropdown value={model} options={COMPOSE_MODELS} disabled={busy} onChange={setModel} />
+          <button
+            onClick={() => onCompose(model)}
+            disabled={busy}
+            className="flex items-center gap-2 rounded-lg bg-ink px-4 py-2 text-sm font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+            {busy ? "合成中…" : shot.videoPrompt ? "重新合成提示词" : "合成提示词"}
+          </button>
+        </footer>
+      </div>
+    </div>,
+    document.body,
   )
 }

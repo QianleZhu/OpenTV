@@ -35,7 +35,7 @@ async function resolveSkillBodies(request: NextRequest, ids?: StepSkills): Promi
   if (!organizationId) return undefined
   await ensureOrgPresets(organizationId, session.user.id) // 保证有预置风格
 
-  const empty = !ids || (!ids.script?.length && !ids.shots?.length && !ids.image?.length)
+  const empty = !ids || (!ids.script?.length && !ids.shots?.length && !ids.image?.length && !ids.compose?.length)
   const effective = empty ? ((await getDefaultStyleSkillIds(organizationId)) ?? undefined) : ids
   if (!effective) return undefined
 
