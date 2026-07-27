@@ -20,7 +20,7 @@ export default async function CanvasPage({
 
   const project = await prisma.project.findUnique({
     where: { id: projectId },
-    select: { id: true, name: true, canvas: { select: { graph: true } } },
+    select: { id: true, name: true, canvas: { select: { graph: true, updatedAt: true } } },
   })
   if (!project) notFound()
 
@@ -32,5 +32,12 @@ export default async function CanvasPage({
       viewport: { x: 0, y: 0, zoom: 1 },
     }
 
-  return <InfiniteCanvas projectId={project.id} projectName={project.name} initialGraph={graph} />
+  return (
+    <InfiniteCanvas
+      projectId={project.id}
+      projectName={project.name}
+      initialGraph={graph}
+      graphVersion={project.canvas?.updatedAt.toISOString() ?? null}
+    />
+  )
 }

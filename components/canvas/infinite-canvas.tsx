@@ -35,6 +35,7 @@ export function InfiniteCanvas(props: {
   projectId: string
   projectName: string
   initialGraph: CanvasGraph
+  graphVersion?: string | null
 }) {
   return (
     <ReactFlowProvider>
@@ -47,10 +48,12 @@ function CanvasInner({
   projectId,
   projectName,
   initialGraph,
+  graphVersion,
 }: {
   projectId: string
   projectName: string
   initialGraph: CanvasGraph
+  graphVersion?: string | null
 }) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>((initialGraph.nodes as Node[]) ?? [])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>((initialGraph.edges as Edge[]) ?? [])
@@ -89,23 +92,43 @@ function CanvasInner({
     return () => window.removeEventListener("pointerdown", onDown)
   }, [addOpen])
 
-  // 自动保存:节点 / 连线变化后防抖写回 Canvas.graph(顺带存当前视口);跳过首帧
+  // 自动保存:节点 / 连线变化后防抖写回 Canvas.graph(顺带存当前视口);跳过首帧。
+  // 乐观锁:带上加载时的版本(updatedAt),库里更新则 409 拒绝——防止开着的旧页签
+  // 把后台迁移/其它页签的修改整张盖掉;冲突后本页签停止保存并提示刷新。
   const firstSave = useRef(true)
+  const versionRef = useRef<string | null>(graphVersion ?? null)
+  const [saveConflict, setSaveConflict] = useState(false)
   useEffect(() => {
     if (firstSave.current) {
       firstSave.current = false
       return
     }
-    const t = setTimeout(() => {
-      const obj = rf.toObject()
-      void fetch(`/api/projects/${projectId}/canvas`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ graph: { nodes: obj.nodes, edges: obj.edges, viewport: obj.viewport } }),
-      }).catch(() => {})
+    if (saveConflict) return // 已冲突:停手,等用户刷新
+    const t = setTimeout(async () => {
+      try {
+        const obj = rf.toObject()
+        const res = await fetch(`/api/projects/${projectId}/canvas`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            graph: { nodes: obj.nodes, edges: obj.edges, viewport: obj.viewport },
+            baseVersion: versionRef.current,
+          }),
+        })
+        if (res.status === 409) {
+          setSaveConflict(true)
+          return
+        }
+        if (res.ok) {
+          const j = (await res.json().catch(() => null)) as { version?: string } | null
+          if (j?.version) versionRef.current = j.version
+        }
+      } catch {
+        /* 网络抖动:下次变化再存 */
+      }
     }, 800)
     return () => clearTimeout(t)
-  }, [nodes, edges, projectId, rf])
+  }, [nodes, edges, projectId, rf, saveConflict])
 
   const onConnect = useCallback(
     (c: Connection) => setEdges((eds) => addEdge({ ...c, type: "flow" }, eds)),
@@ -294,6 +317,21 @@ function CanvasInner({
               "radial-gradient(ellipse 90% 80% at 50% 42%, transparent 58%, color-mix(in oklch, var(--foreground) 4%, transparent) 100%)",
           }}
         />
+
+        {/* 保存冲突提示:其它页签/后台已改库,本页停止保存 */}
+        {saveConflict && (
+          <div className="absolute inset-x-0 top-16 z-30 flex justify-center">
+            <div className="flex items-center gap-3 rounded-full border border-destructive/40 bg-card px-4 py-2 text-xs text-destructive shadow-md">
+              画布已在其它地方被修改,本页已停止保存
+              <button
+                onClick={() => location.reload()}
+                className="rounded-full bg-ink px-3 py-1 font-medium text-paper transition-opacity hover:opacity-90"
+              >
+                刷新加载最新
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* 顶部浮动栏 */}
         <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-5 py-4">
