@@ -87,7 +87,7 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
     type: "video",
     label: "视频",
     icon: Video,
-    description: "AI 生视频 / 上传",
+    description: "AI 生视频",
     defaultData: { title: "", prompt: "" },
   },
   {

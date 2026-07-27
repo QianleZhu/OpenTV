@@ -364,6 +364,16 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
               <audio src={url} controls className="nodrag w-full" />
             </div>
           )
+        ) : kind === "video" ? (
+          // 视频节点 = 纯 AI 生成,无上传:空态给骨架提示
+          <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 bg-background text-muted-foreground/60">
+            <Video className="h-5 w-5" />
+            <span className="w-2/5 space-y-1">
+              <span className="block h-1.5 w-2/3 rounded bg-muted" />
+              <span className="block h-1.5 w-full rounded bg-muted" />
+            </span>
+            <span className="text-xs">选中节点,在下方输入提示词生成</span>
+          </div>
         ) : (
           <button
             onClick={() => fileRef.current?.click()}
@@ -502,13 +512,15 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                   <Dropdown size="xs" value={d.aspectRatio ?? "16:9"} options={ASPECTS} onChange={(v) => updateNodeData(id, { aspectRatio: v })} />
                 </>
               )}
-              <button
-                onClick={() => fileRef.current?.click()}
-                title={`上传${cfg.label}`}
-                className="flex h-6 w-6 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:text-ink"
-              >
-                <Upload className="h-3 w-3" />
-              </button>
+              {kind === "image" && (
+                <button
+                  onClick={() => fileRef.current?.click()}
+                  title={`上传${cfg.label}`}
+                  className="flex h-6 w-6 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:text-ink"
+                >
+                  <Upload className="h-3 w-3" />
+                </button>
+              )}
               <button
                 onClick={() => void generate()}
                 disabled={genBusy || !canSend}
