@@ -1169,6 +1169,7 @@ function AssetDrawer({
   onError: (msg: string) => void
 }) {
   const [name, setName] = useState(asset.name)
+  const [zoom, setZoom] = useState(false)
   const [prompt, setPrompt] = useState(asset.imagePrompt ?? "")
   const [model, setModel] = useState(IMAGE_MODELS[0]?.value)
   const [refs, setRefs] = useState<string[]>([])
@@ -1213,7 +1214,12 @@ function AssetDrawer({
                 </div>
               ) : asset.imageUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={asset.imageUrl} alt={asset.name} className="h-full w-full object-contain" />
+                <img
+                  src={asset.imageUrl}
+                  alt={asset.name}
+                  onClick={() => setZoom(true)}
+                  className="h-full w-full cursor-zoom-in object-contain"
+                />
               ) : (
                 <div className="flex flex-col items-center gap-2 text-muted-foreground/40">
                   <ImageIcon className="h-7 w-7" />
@@ -1317,7 +1323,33 @@ function AssetDrawer({
           </button>
         </footer>
       </aside>
+
+      {zoom && asset.imageUrl && (
+        <Lightbox src={asset.imageUrl} alt={asset.name} onClose={() => setZoom(false)} />
+      )}
     </>
+  )
+}
+
+/* 图片放大查看(点击抽屉里的形象图) */
+function Lightbox({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose()
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [onClose])
+  return createPortal(
+    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-foreground/80 p-6" onClick={onClose}>
+      <button
+        onClick={onClose}
+        className="absolute right-5 top-5 flex h-9 w-9 items-center justify-center rounded-lg text-paper transition-colors hover:bg-paper/10"
+      >
+        <X className="h-5 w-5" />
+      </button>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt={alt} className="max-h-full max-w-full cursor-zoom-out rounded-lg object-contain shadow-2xl" />
+    </div>,
+    document.body,
   )
 }
 
