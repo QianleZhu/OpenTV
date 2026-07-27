@@ -79,6 +79,26 @@ export function HighlightArea({
         onChange={(e) => onChange(e.target.value)}
         onBlur={onBlur}
         onKeyDown={onKeyDown}
+        // 拖入引用(如参考图 @图片N):手动接管 drop——RF 容器的 user-select:none
+        // 在部分浏览器会阻断 textarea 的原生 drop 插入
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes("text/plain")) e.preventDefault()
+        }}
+        onDrop={(e) => {
+          const token = e.dataTransfer.getData("text/plain")
+          if (!token) return
+          e.preventDefault()
+          const ta = e.currentTarget
+          const start = ta.selectionStart ?? value.length
+          const end = ta.selectionEnd ?? start
+          const next = value.slice(0, start) + token + value.slice(end)
+          onChange(next)
+          requestAnimationFrame(() => {
+            ta.focus()
+            const p = start + token.length
+            ta.setSelectionRange(p, p)
+          })
+        }}
         onScroll={(e) => {
           if (backRef.current) {
             backRef.current.scrollTop = e.currentTarget.scrollTop

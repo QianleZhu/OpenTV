@@ -144,6 +144,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   const d = (data ?? {}) as MediaData
   const cfg = CONFIG[kind]
   const fileRef = useRef<HTMLInputElement>(null)
+  const promptRef = useRef<HTMLTextAreaElement>(null)
   const [busy, setBusy] = useState(false) // 上传
   const [localGen, setLocalGen] = useState(false) // 独立节点生成
   const [err, setErr] = useState<string | null>(null)
@@ -221,10 +222,25 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   }
 
   function setPrompt(v: string) {
-    if (bound && asset && d.scriptNodeId && d.assetId) void patchAssetData(d.scriptNodeId, d.assetId, { imagePrompt: v })
+    if (bound && asset && d.scriptNodeId && d.assetId) patchAssetData(d.scriptNodeId, d.assetId, { imagePrompt: v })
     else if (bound && shot && d.scriptNodeId && d.shotId)
-      void patchShotPrompt(d.scriptNodeId, d.shotId, kind === "image" ? { imagePrompt: v } : { videoPrompt: v })
+      patchShotPrompt(d.scriptNodeId, d.shotId, kind === "image" ? { imagePrompt: v } : { videoPrompt: v })
     else updateNodeData(id, { prompt: v })
+  }
+
+  /// 点击参考图缩略图 → 在提示词光标处插入 @图片N(拖拽的可靠替代)
+  function insertToken(token: string) {
+    const ta = promptRef.current
+    const cur = promptVal
+    const start = ta?.selectionStart ?? cur.length
+    const end = ta?.selectionEnd ?? start
+    setPrompt(cur.slice(0, start) + token + cur.slice(end))
+    requestAnimationFrame(() => {
+      if (!ta) return
+      ta.focus()
+      const p = start + token.length
+      ta.setSelectionRange(p, p)
+    })
   }
 
   async function generate() {
@@ -386,10 +402,11 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                   ).map((r, i) => (
                     <span
                       key={`${r.url}-${i}`}
-                      title={`${r.name} —— 拖进提示词插入 @图片${i + 1}`}
+                      title={`${r.name} —— 点击/拖进提示词插入 @图片${i + 1}`}
                       draggable
+                      onClick={() => insertToken(`@图片${i + 1}`)}
                       onDragStart={(e) => {
-                        // 拖进下方输入区 → 浏览器原生在落点插入该文本 → 高亮为引用
+                        // 拖进下方输入区 → HighlightArea 的 onDrop 在落点插入该文本 → 高亮为引用
                         e.dataTransfer.setData("text/plain", `@图片${i + 1}`)
                         e.dataTransfer.effectAllowed = "copy"
                       }}
@@ -420,6 +437,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
 
             {/* 提示词(绑定时资产名高亮 + 自动保存) */}
             <HighlightArea
+              taRef={promptRef}
               value={promptVal}
               names={assetNames}
               onChange={setPrompt}
