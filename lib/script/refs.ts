@@ -19,15 +19,20 @@ export function collectAssetRefs(prompt: string, assets: ScriptAsset[]): AssetRe
     .map((x, i) => ({ asset: x.asset, slot: i + 1 }))
 }
 
-/// 「资产图锚定」块 + 重写后的提示词(@资产名 → @图片N)
-export function anchorPrompt(prompt: string, refs: AssetRef[]): string {
+/// 参考图引用 token,按模型解析语法:Seedance = @图片N;Kling = <<<image_N>>>
+export function refToken(slot: number, model?: string): string {
+  return model?.startsWith("kling") ? `<<<image_${slot}>>>` : `@图片${slot}`
+}
+
+/// 「资产图锚定」块 + 重写后的提示词(@资产名 → 按模型语法的引用 token)
+export function anchorPrompt(prompt: string, refs: AssetRef[], model?: string): string {
   if (refs.length === 0) return prompt
   const anchor = refs
-    .map((r) => `${KIND_LABEL[r.asset.kind] ?? "资产"} ${r.asset.name} 的参考图是 @图片${r.slot}`)
+    .map((r) => `${KIND_LABEL[r.asset.kind] ?? "资产"} ${r.asset.name} 的参考图是 ${refToken(r.slot, model)}`)
     .join("\n")
   let body = prompt
   for (const r of refs) {
-    body = body.split(`@${r.asset.name}`).join(`@图片${r.slot}`)
+    body = body.split(`@${r.asset.name}`).join(refToken(r.slot, model))
   }
   return `资产图锚定:\n${anchor}\n\n${body}`
 }

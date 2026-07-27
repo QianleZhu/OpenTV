@@ -52,10 +52,10 @@ export async function generateShotVideo(
   const prompt = input.shot.videoPrompt?.trim()
   if (!prompt) throw new Error("该分镜还没有视频运动提示词,请先在阶段3 合成")
 
-  // @资产名 → @图片N:按提示词出现顺序锚定参考图(Seedance 官方 @ 引用规范)
+  // @资产名 → 按模型语法的引用 token(Seedance @图片N / Kling <<<image_N>>>),按出现顺序锚定参考图
   const refs = collectAssetRefs(prompt, input.assets)
   return generateVideo(projectId, {
-    prompt: anchorPrompt(prompt, refs),
+    prompt: anchorPrompt(prompt, refs, input.model ?? "seedance-ref"),
     imageUrls: refUrls(refs),
     model: input.model,
     durationSec: input.durationSec ?? input.shot.duration ?? 5,

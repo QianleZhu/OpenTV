@@ -10,6 +10,7 @@ import {
   BackgroundVariant,
   Controls,
   addEdge,
+  SelectionMode,
   useNodesState,
   useEdgesState,
   useReactFlow,
@@ -305,6 +306,12 @@ function CanvasInner({
           connectionLineStyle={{ stroke: "var(--foreground)", strokeWidth: 1.5 }}
           isValidConnection={isValidConnection}
           onNodeDragStop={onNodeDragStop}
+          // Figma 式交互:滚动/双指 = 平移画布(捏合缩放保留),左键拖空白 = 框选,中/右键拖 = 平移
+          panOnScroll
+          zoomOnScroll={false}
+          selectionOnDrag
+          panOnDrag={[1, 2]}
+          selectionMode={SelectionMode.Partial}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}

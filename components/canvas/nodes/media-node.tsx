@@ -43,7 +43,7 @@ import {
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions, videoModelOptions, videoDurationRange } from "@/lib/ai/model-registry"
-import { collectAssetRefs } from "@/lib/script/refs"
+import { anchorPrompt, collectAssetRefs, refUrls } from "@/lib/script/refs"
 import { useCanvas, uploadMedia } from "../canvas-context"
 import { NodePorts } from "./node-ports"
 import { Dropdown } from "./dropdown"
@@ -147,6 +147,16 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   const promptRef = useRef<HTMLTextAreaElement>(null)
   const [busy, setBusy] = useState(false) // 上传
   const [localGen, setLocalGen] = useState(false) // 独立节点生成
+  // 标题本地缓冲:本组件订阅多路数据(连线/共享缓存),重渲频繁,直写 node.data 会打断
+  // 输入法组合(表现为只留最后一个字)。失焦才提交;外部改动时渲染期同步(React 官方模式)。
+  const [titleDraft, setTitleDraft] = useState(((data ?? {}) as MediaData).title ?? "")
+  const [prevTitle, setPrevTitle] = useState(((data ?? {}) as MediaData).title ?? "")
+  const extTitle = ((data ?? {}) as MediaData).title ?? ""
+  if (extTitle !== prevTitle) {
+    // 外部改了标题(如撤销/协同)→ 渲染期同步进草稿(React 官方“渲染期调整状态”模式)
+    setPrevTitle(extTitle)
+    setTitleDraft(extTitle)
+  }
   const [err, setErr] = useState<string | null>(null)
   const HeadIcon = cfg.headIcon
   const isGen = kind !== "audio"
@@ -255,20 +265,28 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         }
         return
       }
-      // 独立节点:通用生成
-      const prompt = (promptVal || inputText).trim()
-      if (!prompt) return
+      // 独立节点:通用生成。提示词里的 @节点名 按出现顺序锚定参考图,
+      // 生成时按所选模型解析成对应引用语法(Seedance @图片N / Kling <<<image_N>>>)。
+      const rawPrompt = (promptVal || inputText).trim()
+      if (!rawPrompt) return
       setLocalGen(true)
+      const pseudo = edgeRefs.map((r, i) => ({ id: `e${i}`, kind: "prop" as const, name: r.name, imageUrl: r.url }))
+      const refs = collectAssetRefs(rawPrompt, pseudo)
+      const model = kind === "image" ? imageModel : videoModel
+      const prompt = anchorPrompt(rawPrompt, refs, kind === "video" ? model : undefined)
+      // 被引用的按出现顺序排前(与 token 序号一致),未被点名的参考图追加在后
+      const mentioned = new Set(refUrls(refs))
+      const imageUrls = [...refUrls(refs), ...edgeRefs.map((r) => r.url).filter((u) => !mentioned.has(u))]
       const res = await fetch(`/api/projects/${projectId}/generate/${kind === "image" ? "image" : "video"}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           kind === "image"
-            ? { prompt, model: imageModel, imageUrls: edgeRefs.map((r) => r.url), size: d.aspectRatio ?? "16:9" }
+            ? { prompt, model, imageUrls, size: d.aspectRatio ?? "16:9" }
             : {
                 prompt,
-                model: videoModel,
-                imageUrls: edgeRefs.map((r) => r.url),
+                model,
+                imageUrls,
                 durationSec: duration,
                 aspectRatio: d.aspectRatio ?? "16:9",
                 quality: d.quality ?? "720p",
@@ -310,14 +328,16 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         </NodeToolbar>
       )}
 
-      {/* 标题:浮在卡片上方(LibTV 式) */}
+      {/* 标题:浮在卡片上方(LibTV 式);本地缓冲输入,失焦提交 */}
       <div className="mb-1 flex items-center gap-1.5 px-1">
         <HeadIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         <input
-          value={d.title ?? ""}
-          onChange={(e) => updateNodeData(id, { title: e.target.value })}
+          value={titleDraft}
+          onChange={(e) => setTitleDraft(e.target.value)}
+          onBlur={() => titleDraft !== (d.title ?? "") && updateNodeData(id, { title: titleDraft })}
+          onPointerDown={(e) => e.stopPropagation()}
           placeholder={title}
-          className="nodrag w-full bg-transparent text-xs font-medium text-ink outline-none placeholder:text-muted-foreground"
+          className="nodrag nopan w-full bg-transparent text-xs font-medium text-ink outline-none placeholder:text-muted-foreground"
         />
       </div>
 
@@ -388,14 +408,14 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                   ).map((r, i) => (
                     <span
                       key={`${r.url}-${i}`}
-                      title={`${r.name} —— 拖进提示词插入 @图片${i + 1}`}
+                      title={`${r.name} —— 拖进提示词插入 @${r.name}`}
                       draggable
                       // 拦住 pointer/mouse 事件:不给 React Flow 触发画布平移,让 HTML5 拖拽接管
                       onPointerDown={(e) => e.stopPropagation()}
                       onMouseDown={(e) => e.stopPropagation()}
                       onDragStart={(e) => {
-                        // 拖进下方输入区 → HighlightArea 的 onDrop 在落点插入该文本 → 高亮为引用
-                        e.dataTransfer.setData("text/plain", `@图片${i + 1}`)
+                        // 拖进下方输入区 → 插入 @名字(语义引用,高亮);生成时按模型解析成 @图片N 等语法
+                        e.dataTransfer.setData("text/plain", `@${r.name}`)
                         e.dataTransfer.effectAllowed = "copy"
                       }}
                       className="nodrag nopan relative h-10 w-10 cursor-grab overflow-hidden rounded-lg border border-border transition-transform hover:scale-105 active:cursor-grabbing"
@@ -427,7 +447,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
             <HighlightArea
               taRef={promptRef}
               value={promptVal}
-              names={assetNames}
+              names={bound ? assetNames : edgeRefs.map((r) => r.name)}
               onChange={setPrompt}
               rows={kind === "video" ? 6 : 3}
               placeholder={
