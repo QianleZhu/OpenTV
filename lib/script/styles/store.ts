@@ -23,7 +23,7 @@ function fewShotText(examples?: FewShot[]): string {
 }
 
 /// 把 cinematic 风格包拆成 4 条预置技巧(脚本/分镜/生图/合成)——种入时用
-function presetSkillDefs() {
+export function presetSkillDefs() {
   const p = cinematicPack
   return [
     { key: "script", name: "写实·资产提炼", description: "写实电影基调下提炼人物/场景/道具", category: "script", body: (p.tone ?? "") + fewShotText(p.examples?.assets) },

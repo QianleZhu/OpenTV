@@ -20,31 +20,56 @@ const COMPOSE_SCHEMA: JSONSchema7 = {
 
 type RawCompose = { imagePrompt: string; cast: string; segments: string }
 
+/// 镜头喂给模型的投影(剔除与创作无关的字段:旧提示词、图 URL)
+function shotView(s: Shot) {
+  return {
+    镜号: s.id,
+    duration: s.duration,
+    scene: s.scene,
+    shotSize: s.shotSize,
+    mood: s.mood,
+    dialogue: s.dialogue,
+    sfx: s.sfx,
+    camera: s.camera,
+  }
+}
+
+/// 从已合成的分镜图提示词里抽出 [视觉风格: …] 块 —— 全片氛围锁,后续镜头逐字沿用
+export function extractStyleLock(imagePrompt?: string): string | undefined {
+  if (!imagePrompt) return undefined
+  const m = imagePrompt.match(/\[视觉风格[::][\s\S]*?\]/)
+  return m?.[0]
+}
+
 export async function composeShotPrompts(input: {
   shot: Shot
+  prevShot?: Shot // 上一镜(含其已合成提示词):承接光线/站位/出入画方向
+  nextShot?: Shot // 下一镜:为它留衔接
+  story?: string // 剧本(世界观与前后剧情)
   assets: ScriptAsset[]
   model?: string
   skills?: string[] // compose 步技巧正文(已由路由把 id 换成 body)
   instruction?: string
 }): Promise<{ imagePrompt: string; videoPrompt: string }> {
-  // 喂给模型的镜头/资产:剔除与创作无关的字段(旧提示词、图 URL)
-  const shot = {
-    duration: input.shot.duration,
-    scene: input.shot.scene,
-    shotSize: input.shot.shotSize,
-    mood: input.shot.mood,
-    dialogue: input.shot.dialogue,
-    sfx: input.shot.sfx,
-    camera: input.shot.camera,
-  }
   const assets = input.assets.map((a) => ({ kind: a.kind, name: a.name, description: a.description }))
+  // 氛围锁:优先取上一镜已合成的视觉风格块(第 1 镜没有 → 模型自拟,之后整片沿用)
+  const styleLock = extractStyleLock(input.prevShot?.imagePrompt)
+
+  const prevBlock = input.prevShot
+    ? JSON.stringify(shotView(input.prevShot), null, 2) +
+      (input.prevShot.imagePrompt ? `\n上一镜已合成的分镜图提示词:\n${input.prevShot.imagePrompt}` : "")
+    : undefined
 
   const result = await generateText({
     model: getAgentModel(input.model),
     system: appendSkills(COMPOSE_SYSTEM, input.skills),
     prompt: composeUser({
-      shot: JSON.stringify(shot, null, 2),
+      shot: JSON.stringify(shotView(input.shot), null, 2),
       assets: JSON.stringify(assets, null, 2),
+      story: input.story,
+      styleLock,
+      prevShot: prevBlock,
+      nextShot: input.nextShot ? JSON.stringify(shotView(input.nextShot), null, 2) : undefined,
       instruction: input.instruction,
     }),
     output: Output.object({ schema: jsonSchema<RawCompose>(COMPOSE_SCHEMA) }),

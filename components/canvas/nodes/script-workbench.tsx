@@ -158,12 +158,10 @@ export function ScriptWorkbench({
     }
   }
   const missingCompose = shots.filter((s) => !s.videoPrompt)
+  // 批量合成必须「按镜号严格串行」:第 N 镜要拿第 N-1 镜刚合成的视觉风格锁/结束状态做承接,
+  // 并发会失去镜间连续性(这是分镜提示词质量的关键,不是性能取舍)。
   const batchCompose = async () => {
-    const queue = [...missingCompose]
-    const worker = async () => {
-      for (let s = queue.shift(); s; s = queue.shift()) await runCompose(s.id)
-    }
-    await Promise.all([worker(), worker(), worker()])
+    for (const s of missingCompose) await runCompose(s.id)
   }
   const promptShot = promptShotId ? (shots.find((s) => s.id === promptShotId) ?? null) : null
 

@@ -33,8 +33,12 @@ export async function POST(
   if (!nodeId || !shotId) return NextResponse.json({ error: "缺少 nodeId / shotId" }, { status: 400 })
 
   const record = await getStoryboard(projectId, nodeId)
-  const shot = record?.shots.find((s) => s.id === shotId)
-  if (!record || !shot) return NextResponse.json({ error: "分镜不存在" }, { status: 404 })
+  const idx = record?.shots.findIndex((s) => s.id === shotId) ?? -1
+  if (!record || idx < 0) return NextResponse.json({ error: "分镜不存在" }, { status: 404 })
+  const shot = record.shots[idx]
+  // 镜间连续性:上一镜(含其已合成提示词,用于氛围锁/承接)+ 下一镜(留衔接)+ 剧本(世界观)
+  const prevShot = idx > 0 ? record.shots[idx - 1] : undefined
+  const nextShot = idx < record.shots.length - 1 ? record.shots[idx + 1] : undefined
 
   // compose 步技巧:选中 id → body;没选回落默认风格捆绑
   const organizationId = await resolveActiveOrganization(
@@ -57,6 +61,9 @@ export async function POST(
   try {
     const { imagePrompt, videoPrompt } = await composeShotPrompts({
       shot,
+      prevShot,
+      nextShot,
+      story: record.story,
       assets: record.assets,
       model: body?.model ?? record.model ?? undefined,
       skills,
