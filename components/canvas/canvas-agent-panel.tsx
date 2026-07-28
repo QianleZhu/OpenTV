@@ -31,6 +31,7 @@ import {
 } from "lucide-react"
 import { contractFor } from "./nodes/agent-contract"
 import { DEFAULT_AGENT_CONFIG, type AgentConfigData } from "@/lib/agent/config"
+import { chatModelVision } from "@/lib/ai/model-registry"
 import { useSession } from "@/lib/auth-client"
 import { cn } from "@/lib/utils"
 import { skillCategoryLabel, skillCategoryOrder } from "@/lib/skills/categories"
@@ -303,7 +304,40 @@ export function CanvasAgentPanel({
       .map(({ type, url, mediaType, filename }) => ({ type, url, mediaType, filename }))
     const referencedSkillIds = referencedSkills.map((s) => s.id)
     // 节点引用:发送时序列化快照(提示词/输入/输出),Agent 据此答疑/优化/update_node 写回
-    const nodeContext = await buildNodeContext().catch(() => undefined)
+    let nodeContext = await buildNodeContext().catch(() => undefined)
+
+    // 视觉附加:模型支持视觉时,把引用节点的产出真喂给模型——
+    // 图片直接附;视频抽关键帧(lib/media/keyframes:感知哈希最大差异采样)附
+    if (nodeRef && chatModelVision(model)) {
+      try {
+        const node = rf.getNode(nodeRef)
+        const out = node ? await contractFor(node)?.getOutput?.({ node, rf, projectId }) : null
+        if (out?.kind === "image") {
+          files.push({ type: "file", url: out.url, mediaType: "image/png", filename: "节点输出图" })
+          nodeContext = `${nodeContext ?? ""}\n(该节点的输出图已作为图片附件附上)`
+        } else if (out?.kind === "video") {
+          setAgentNotice("正在抽取视频关键帧…")
+          const res = await fetch(`/api/projects/${projectId}/keyframes`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ videoUrl: out.url, count: 4 }),
+          })
+          const j = (await res.json().catch(() => null)) as
+            | { frames?: { url: string; timestampSec: number }[] }
+            | null
+          const frames = j?.frames ?? []
+          for (const f of frames) {
+            files.push({ type: "file", url: f.url, mediaType: "image/jpeg", filename: `关键帧@${f.timestampSec}s` })
+          }
+          if (frames.length > 0) {
+            nodeContext = `${nodeContext ?? ""}\n(已附上该视频的 ${frames.length} 张关键帧作为图片附件,按时间顺序:${frames.map((f) => `${f.timestampSec}s`).join(" / ")})`
+          }
+        }
+      } catch {
+        /* 视觉附加失败:退回纯文本快照,不阻塞发送 */
+      }
+    }
+
     setInput("")
     setAttachments([])
     setReferencedSkills([])

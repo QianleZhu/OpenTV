@@ -44,6 +44,8 @@ export type ModelEntry = {
   reasoning?: ChatReasoning
   /// 聊天模型族:决定用哪个原生 SDK(缺省 openai 兼容)
   family?: ChatFamily
+  /// 聊天模型是否支持图片输入(视觉);决定 Agent 是否附节点图片/视频关键帧
+  vision?: boolean
   /// 一句话卖点(模型下拉的富展示,可选)
   description?: string
   /// 预估生成耗时(如 "2min",模型下拉右侧徽标,可选)
@@ -56,16 +58,16 @@ export type ModelEntry = {
 export const MODEL_REGISTRY: ModelEntry[] = [
   // ── 文本(chat completions,OpenAI 兼容)──
   // OpenAI 族(OpenAI 兼容口):GPT 无可见思考;DeepSeek 思考内容走 reasoning_content 可见可关
-  { id: "gpt-5.1", label: "GPT-5.1", capability: "chat", family: "openai", reasoning: "none", providers: { evolink: "gpt-5.1-chat" } },
-  { id: "gpt-5.6", label: "GPT-5.6", capability: "chat", family: "openai", reasoning: "none", providers: { evolink: "gpt-5.6-sol" } },
-  { id: "deepseek-v4-flash", label: "DeepSeek V4 Flash", capability: "chat", family: "openai", reasoning: "optional", providers: { evolink: "deepseek-v4-flash" } },
-  { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro(深度推理)", capability: "chat", family: "openai", reasoning: "optional", providers: { evolink: "deepseek-v4-pro" } },
-  { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", capability: "chat", family: "openai", reasoning: "none", providers: { evolink: "gemini-3.5-flash" } },
+  { id: "gpt-5.1", label: "GPT-5.1", capability: "chat", family: "openai", reasoning: "none", vision: true, providers: { evolink: "gpt-5.1-chat" } },
+  { id: "gpt-5.6", label: "GPT-5.6", capability: "chat", family: "openai", reasoning: "none", vision: true, providers: { evolink: "gpt-5.6-sol" } },
+  { id: "deepseek-v4-flash", label: "DeepSeek V4 Flash", capability: "chat", family: "openai", reasoning: "optional", vision: false, providers: { evolink: "deepseek-v4-flash" } },
+  { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro(深度推理)", capability: "chat", family: "openai", reasoning: "optional", vision: false, providers: { evolink: "deepseek-v4-pro" } },
+  { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", capability: "chat", family: "openai", reasoning: "none", vision: true, providers: { evolink: "gemini-3.5-flash" } },
   // Anthropic 族(Claude 原生 /v1/messages):extended thinking
-  { id: "claude-opus-4-8", label: "Claude Opus 4.8", capability: "chat", family: "anthropic", reasoning: "optional", providers: { evolink: "claude-opus-4-8" } },
-  { id: "claude-sonnet-5", label: "Claude Sonnet 5", capability: "chat", family: "anthropic", reasoning: "optional", providers: { evolink: "claude-sonnet-5" } },
+  { id: "claude-opus-4-8", label: "Claude Opus 4.8", capability: "chat", family: "anthropic", reasoning: "optional", vision: true, providers: { evolink: "claude-opus-4-8" } },
+  { id: "claude-sonnet-5", label: "Claude Sonnet 5", capability: "chat", family: "anthropic", reasoning: "optional", vision: true, providers: { evolink: "claude-sonnet-5" } },
   // Google 族(Gemini 原生 /v1beta):thinkingConfig
-  { id: "gemini-3.1-pro", label: "Gemini 3.1 Pro", capability: "chat", family: "google", reasoning: "optional", providers: { evolink: "gemini-3.1-pro-preview" } },
+  { id: "gemini-3.1-pro", label: "Gemini 3.1 Pro", capability: "chat", family: "google", reasoning: "optional", vision: true, providers: { evolink: "gemini-3.1-pro-preview" } },
 
   // ── 生图 ── 同端点 /v1/images/generations 靠 model 区分。画质档(1K/2K/4K)的请求字段
   //   随模型不同:gpt-image-2 用 resolution(其 quality=low/med/high 另一轴);
@@ -102,6 +104,16 @@ export function modelOptions(capability: ModelCapability) {
     value: m.id,
     label: m.label,
   }))
+}
+
+/// 某聊天模型是否支持图片输入(视觉);未知/非 chat 视为 false。
+/// Agent 引用节点时据此决定:附输出图 / 抽视频关键帧(视觉模型),还是仅文本快照。
+export function chatModelVision(canonicalId: unknown): boolean {
+  const entry =
+    typeof canonicalId === "string"
+      ? MODEL_REGISTRY.find((m) => m.capability === "chat" && m.id === canonicalId)
+      : undefined
+  return entry?.vision ?? false
 }
 
 /// 某聊天模型的思考能力(规范 ID → optional/none);未知/非 chat 一律 none

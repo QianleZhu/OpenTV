@@ -30,6 +30,8 @@ export type NodeAgentContract = {
   updateSpec: string
   /// 应用更新;返回已应用的字段名(抛错 = 更新失败,错误信息回传 Agent)
   applyUpdate: (args: NodeAgentArgs & { fields: Record<string, unknown> }) => Promise<string[]> | string[]
+  /// 节点的视觉产出(可选):视觉模型对话时,图片直接附、视频抽关键帧附
+  getOutput?: (args: NodeAgentArgs) => Promise<{ kind: "image" | "video"; url: string } | null>
 }
 
 /* ───────────────── 公共小工具 ───────────────── */
@@ -157,6 +159,24 @@ async function mediaContext(kind: "image" | "video", { node, rf, projectId }: No
   return lines.join("\n")
 }
 
+/// 节点的视觉产出 URL(独立节点 = data.url;绑定 = Storyboard 记录里的产出)
+async function mediaOutput(
+  kind: "image" | "video",
+  { node, projectId }: NodeAgentArgs,
+): Promise<{ kind: "image" | "video"; url: string } | null> {
+  const d = (node.data ?? {}) as MediaData
+  let url = d.url
+  if (d.scriptNodeId && (d.assetId || d.shotId)) {
+    const rec = await fetchRecord(projectId, d.scriptNodeId)
+    if (rec && d.assetId) url = rec.assets.find((x) => x.id === d.assetId)?.imageUrl ?? url
+    else if (rec && d.shotId) {
+      const s = rec.shots.find((x) => x.id === d.shotId)
+      url = (kind === "image" ? s?.frameUrl : s?.videoUrl) ?? url
+    }
+  }
+  return url ? { kind, url } : null
+}
+
 /// prompt 写回:独立节点 → node.data;绑定 → Storyboard(store 有缓存走 store,兜底直连 API)
 function applyMediaPrompt(kind: "image" | "video", args: NodeAgentArgs, prompt: string) {
   const d = (args.node.data ?? {}) as MediaData
@@ -172,6 +192,7 @@ function applyMediaPrompt(kind: "image" | "video", args: NodeAgentArgs, prompt: 
 const imageContract: NodeAgentContract = {
   label: "AI 生图",
   buildContext: (args) => mediaContext("image", args),
+  getOutput: (args) => mediaOutput("image", args),
   updateSpec: `- prompt?: string —— 生图提示词全文(整体替换;绑定资产/分镜图时写回对应记录)
 - title?: string —— 节点标题
 - aspectRatio?: "16:9" | "9:16" | "1:1" —— 画幅
@@ -204,6 +225,7 @@ const imageContract: NodeAgentContract = {
 const videoContract: NodeAgentContract = {
   label: "AI 生视频",
   buildContext: (args) => mediaContext("video", args),
+  getOutput: (args) => mediaOutput("video", args),
   updateSpec: `- prompt?: string —— 视频运动提示词全文(整体替换;绑定分镜时写回分镜记录)
 - title?: string —— 节点标题
 - duration?: number —— 时长(4–15 秒整数)
