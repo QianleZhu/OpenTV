@@ -32,8 +32,17 @@ export function assembleSystemPrompt(input: {
   referencedSkills?: { name: string; body: string }[]
   /// 工作区技巧库目录(渐进披露:只给元数据,全文由 Agent 用 read_skill 按需取)
   skillCatalog?: { id: string; name: string; whenToUse?: string; description?: string; category?: string }[]
+  /// 用户当前引用的画布节点快照(由前端序列化:提示词/输入/输出/参数)
+  nodeContext?: string
 }): string {
   const sections = [BASE]
+
+  const nodeContext = input.nodeContext?.trim()
+  if (nodeContext) {
+    sections.push(
+      `## 用户当前引用的画布节点(快照)\n${nodeContext}\n\n围绕它答疑/优化;需要修改(如把优化后的提示词写回)时调用 update_node(nodeId, prompt/title)——改动实时应用到画布,调用前先说明改了什么。`,
+    )
+  }
 
   const referencedSkills = input.referencedSkills ?? []
   if (referencedSkills.length > 0) {

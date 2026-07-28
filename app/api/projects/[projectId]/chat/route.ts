@@ -87,6 +87,8 @@ export async function POST(
         sessionId?: string
         /// 本轮用「/」引用的技巧 id(直接取全文塞进 system)
         referencedSkillIds?: string[]
+        /// 用户引用的画布节点快照(前端序列化;长度截断防撑爆 system)
+        nodeContext?: string
       }
     | null
   const messages = body?.messages
@@ -131,11 +133,12 @@ export async function POST(
   // 技巧库目录(渐进披露):只注入元数据,全文由 Agent 用 read_skill 按需取
   const skillCatalog = organizationId ? await listPromptSkills(organizationId, prisma) : []
 
-  // system 装配:平台契约 + 本轮引用技巧全文 + 技巧库目录 + 自定指令
+  // system 装配:平台契约 + 节点快照 + 本轮引用技巧全文 + 技巧库目录 + 自定指令
   const system = assembleSystemPrompt({
     instructions: config.instructions,
     referencedSkills,
     skillCatalog,
+    nodeContext: typeof body?.nodeContext === "string" ? body.nodeContext.slice(0, 6000) : undefined,
   })
 
   // 模型选择:前端传规范 ID(gpt-5.1/claude-opus-4-8/gemini-3.1-pro…);getAgentModel 内部

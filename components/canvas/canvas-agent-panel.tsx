@@ -7,24 +7,29 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useChat } from "@ai-sdk/react"
-import { DefaultChatTransport } from "ai"
+import { DefaultChatTransport, lastAssistantMessageIsCompleteWithToolCalls } from "ai"
 import type { FileUIPart, UIMessage } from "ai"
+import { useReactFlow } from "@xyflow/react"
 import { gsap } from "gsap"
 import {
   ArrowUp,
+  Image as ImageIcon,
   Loader2,
   PanelRightClose,
   Plus,
+  ScrollText,
   SlidersHorizontal,
   Sparkles,
   Square,
   SquarePen,
+  Video,
   X,
   FileText,
   Clapperboard,
   UserRound,
   Wand2,
 } from "lucide-react"
+import { patchAssetData, patchShotPrompt } from "./nodes/storyboard-store"
 import { DEFAULT_AGENT_CONFIG, type AgentConfigData } from "@/lib/agent/config"
 import { useSession } from "@/lib/auth-client"
 import { cn } from "@/lib/utils"
@@ -47,7 +52,16 @@ const SUGGESTIONS = [
   { icon: UserRound, label: "设计一个角色" },
 ]
 
-export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; onClose: () => void }) {
+export function CanvasAgentPanel({
+  projectId,
+  selectedNodeId,
+  onClose,
+}: {
+  projectId: string
+  /// 画布上唯一选中的节点(节点引用:Agent 感知/可更新它)
+  selectedNodeId?: string | null
+  onClose: () => void
+}) {
   const [input, setInput] = useState("")
   const [model, setModel] = useState(CHAT_MODELS[0]?.value ?? "gpt-5.1")
   const [thinking, setThinking] = useState(true)
@@ -73,13 +87,161 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
   const userName = session?.user?.name ?? "你"
   const userImage = session?.user?.image
 
-  const { messages, sendMessage, status, setMessages, stop, regenerate } = useChat({
+  // ── 节点引用:画布选中节点 → chip;发送带节点快照;Agent 可 update_node 写回 ──
+  const rf = useReactFlow()
+  const [nodeRef, setNodeRef] = useState<string | null>(null)
+  const [prevSel, setPrevSel] = useState<string | null>(null)
+  if ((selectedNodeId ?? null) !== prevSel) {
+    // 渲染期同步(React 官方模式):有新选中就跟随;取消选中保留 chip(✕ 手动移除)
+    setPrevSel(selectedNodeId ?? null)
+    if (selectedNodeId) setNodeRef(selectedNodeId)
+  }
+  const refNode = nodeRef ? rf.getNode(nodeRef) : undefined
+  const refNodeData = (refNode?.data ?? {}) as {
+    title?: string
+    url?: string
+    filename?: string
+    prompt?: string
+    content?: string
+    scriptNodeId?: string
+    assetId?: string
+    shotId?: string
+    model?: string
+    aspectRatio?: string
+    resolution?: string
+    quality?: string
+    duration?: number
+  }
+  const NODE_TYPE_LABEL: Record<string, string> = {
+    text: "文本",
+    script: "脚本生成器",
+    image: "图片",
+    video: "视频",
+    audio: "音频",
+    shotGroup: "分镜组",
+    assetGroup: "资产组",
+  }
+  const refNodeLabel =
+    refNodeData.title || refNodeData.filename || NODE_TYPE_LABEL[refNode?.type ?? ""] || "节点"
+
+  /// 序列化节点快照(提示词 / 输入 / 输出 / 参数;绑定分镜/资产则读 Storyboard 记录)
+  async function buildNodeContext(): Promise<string | undefined> {
+    if (!nodeRef) return undefined
+    const node = rf.getNode(nodeRef)
+    if (!node) return undefined
+    const d = node.data as typeof refNodeData
+    const typeLabel = NODE_TYPE_LABEL[node.type ?? ""] ?? node.type
+    const lines: string[] = [`节点:${d.title || typeLabel}(nodeId: ${node.id},类型: ${typeLabel})`]
+
+    let prompt = d.prompt ?? ""
+    let output = d.url ?? ""
+    if (d.scriptNodeId && (d.assetId || d.shotId)) {
+      try {
+        const rec = (await fetch(`/api/projects/${projectId}/storyboard?nodeId=${d.scriptNodeId}`, {
+          cache: "no-store",
+        }).then((r) => (r.ok ? r.json() : null))) as {
+          assets?: { id: string; name: string; kind: string; imagePrompt?: string; imageUrl?: string }[]
+          shots?: { id: string; duration?: number; scene?: string; imagePrompt?: string; videoPrompt?: string; frameUrl?: string; videoUrl?: string }[]
+        } | null
+        if (rec && d.assetId) {
+          const a = rec.assets?.find((x) => x.id === d.assetId)
+          if (a) {
+            lines.push(`绑定:资产设定图「${a.name}」(${a.kind})`)
+            prompt = a.imagePrompt ?? ""
+            output = a.imageUrl ?? ""
+          }
+        } else if (rec && d.shotId) {
+          const s = rec.shots?.find((x) => x.id === d.shotId)
+          if (s) {
+            lines.push(
+              `绑定:分镜 #${s.id}(${node.type === "image" ? "分镜图" : "分镜视频"};时长 ${s.duration ?? "?"}s;画面:${(s.scene ?? "").slice(0, 120)})`,
+            )
+            prompt = (node.type === "image" ? s.imagePrompt : s.videoPrompt) ?? ""
+            output = (node.type === "image" ? s.frameUrl : s.videoUrl) ?? ""
+          }
+        }
+      } catch {
+        /* 记录读取失败:退回节点自身数据 */
+      }
+    }
+
+    if (node.type === "text") {
+      const content = String(d.content ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+      if (content) lines.push(`文本内容:\n${content.slice(0, 1500)}`)
+    }
+    if (prompt) lines.push(`当前提示词:\n${prompt}`)
+
+    const params: string[] = []
+    if (d.model) params.push(`模型 ${d.model}`)
+    if (d.aspectRatio) params.push(`画幅 ${d.aspectRatio}`)
+    if (d.resolution) params.push(`画质 ${d.resolution}`)
+    if (d.quality) params.push(`分辨率 ${d.quality}`)
+    if (d.duration) params.push(`时长 ${d.duration}s`)
+    if (params.length > 0) lines.push(`参数:${params.join(" · ")}`)
+
+    const inputs = rf
+      .getEdges()
+      .filter((e) => e.target === node.id)
+      .map((e) => rf.getNode(e.source))
+      .filter((n): n is NonNullable<typeof n> => !!n)
+      .map((n) => {
+        const dd = n.data as typeof refNodeData
+        if (n.type === "text") {
+          const t = String(dd.content ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+          return `- 文本:「${t.slice(0, 120)}${t.length > 120 ? "…" : ""}」`
+        }
+        return `- ${NODE_TYPE_LABEL[n.type ?? ""] ?? n.type}:${dd.title || dd.filename || "未命名"}${dd.url ? "(有内容)" : ""}`
+      })
+    if (inputs.length > 0) lines.push(`接收的输入(连线进来):\n${inputs.join("\n")}`)
+    lines.push(output ? `已有输出:${output}` : "尚未生成输出")
+    return lines.join("\n")
+  }
+
+  const { messages, sendMessage, status, setMessages, stop, regenerate, addToolOutput } = useChat({
     transport: new DefaultChatTransport({ api: `/api/projects/${projectId}/chat` }),
+    // 客户端工具结果回传后自动继续本轮(Agent 工具循环)
+    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
     onData: (part) => {
       if (part.type === "data-agent-status") {
         const d = part.data as { kind?: string; attempt?: number; max?: number }
         if (d.kind === "retrying") setAgentNotice(`网络超时,正在重试(${d.attempt}/${d.max})…`)
       }
+    },
+    // update_node 是客户端工具:画布侧执行(实时生效、随画布自动保存;绑定实体落 Storyboard)
+    onToolCall: ({ toolCall }) => {
+      if (toolCall.toolName !== "update_node") return
+      const input = toolCall.input as { nodeId?: string; prompt?: string; title?: string }
+      // 自动续跑请求要带上会话/模型(否则续请求落回默认会话)
+      const continueOptions = { body: { model, thinking, sessionId: activeSessionId } }
+      const node = input.nodeId ? rf.getNode(input.nodeId) : undefined
+      if (!node) {
+        void addToolOutput({
+          tool: "update_node",
+          toolCallId: toolCall.toolCallId,
+          output: { ok: false, error: "节点不存在(可能已被删除)" },
+          options: continueOptions,
+        })
+        return
+      }
+      const dd = node.data as typeof refNodeData
+      const applied: string[] = []
+      if (typeof input.prompt === "string") {
+        if (dd.scriptNodeId && dd.assetId) patchAssetData(dd.scriptNodeId, dd.assetId, { imagePrompt: input.prompt })
+        else if (dd.scriptNodeId && dd.shotId)
+          patchShotPrompt(dd.scriptNodeId, dd.shotId, node.type === "image" ? { imagePrompt: input.prompt } : { videoPrompt: input.prompt })
+        else rf.updateNodeData(node.id, { prompt: input.prompt })
+        applied.push("prompt")
+      }
+      if (typeof input.title === "string") {
+        rf.updateNodeData(node.id, { title: input.title })
+        applied.push("title")
+      }
+      void addToolOutput({
+        tool: "update_node",
+        toolCallId: toolCall.toolCallId,
+        output: { ok: true, applied },
+        options: continueOptions,
+      })
     },
   })
 
@@ -225,13 +387,15 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
     }
   }
 
-  function send() {
+  async function send() {
     const text = input.trim()
     if ((!text && attachments.length === 0) || busy || uploading) return
     const files = attachments
       .filter((a) => !a.uploading)
       .map(({ type, url, mediaType, filename }) => ({ type, url, mediaType, filename }))
     const referencedSkillIds = referencedSkills.map((s) => s.id)
+    // 节点引用:发送时序列化快照(提示词/输入/输出),Agent 据此答疑/优化/update_node 写回
+    const nodeContext = await buildNodeContext().catch(() => undefined)
     setInput("")
     setAttachments([])
     setReferencedSkills([])
@@ -239,7 +403,7 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
     scrollToBottom()
     void sendMessage(
       { text: text || "(见附件)", files },
-      { body: { model, thinking, sessionId: activeSessionId, referencedSkillIds } },
+      { body: { model, thinking, sessionId: activeSessionId, referencedSkillIds, nodeContext } },
     )
     requestAnimationFrame(() => {
       const bubbles = contentRef.current?.querySelectorAll<HTMLElement>('[data-msg="user"]')
@@ -426,6 +590,33 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
         )}
 
         <div className="rounded-2xl border border-border bg-background px-3 py-2.5 shadow-sm transition-colors focus-within:border-foreground focus-within:ring-1 focus-within:ring-foreground/15">
+          {/* 节点引用 chip:画布选中节点后出现;Agent 将感知它的提示词/输入/输出,并可写回 */}
+          {refNode && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-vermilion/30 bg-vermilion/5 py-0.5 pl-1 pr-1.5 text-xs text-ink">
+                {refNodeData.url && refNode.type === "image" ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={refNodeData.url} alt="" className="h-5 w-5 rounded object-cover" />
+                ) : refNode.type === "video" ? (
+                  <Video className="h-3.5 w-3.5 text-vermilion" />
+                ) : refNode.type === "script" ? (
+                  <ScrollText className="h-3.5 w-3.5 text-vermilion" />
+                ) : refNode.type === "text" ? (
+                  <FileText className="h-3.5 w-3.5 text-vermilion" />
+                ) : (
+                  <ImageIcon className="h-3.5 w-3.5 text-vermilion" />
+                )}
+                <span className="max-w-40 truncate">{refNodeLabel}</span>
+                <button
+                  onClick={() => setNodeRef(null)}
+                  className="text-muted-foreground transition-colors hover:text-ink"
+                  title="取消引用"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            </div>
+          )}
           {referencedSkills.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-1.5">
               {referencedSkills.map((s) => (

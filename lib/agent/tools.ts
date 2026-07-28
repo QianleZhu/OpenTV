@@ -37,6 +37,17 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
           }),
         }
       : {}),
+    // 客户端工具(无 execute):画布侧执行——用户引用了画布节点时,Agent 用它把
+    // 优化后的提示词/标题写回该节点(实时生效,随画布自动保存;绑定分镜/资产则落 Storyboard)
+    update_node: tool({
+      description:
+        "更新用户当前引用的画布节点:替换其提示词(prompt)和/或标题(title)。仅在用户引用了节点且明确希望修改时使用;调用前先在回复里说明你改了什么、为什么。",
+      inputSchema: z.object({
+        nodeId: z.string().min(1).describe("节点 id(见 system 的节点快照)"),
+        prompt: z.string().max(8000).optional().describe("新的提示词全文(整体替换)"),
+        title: z.string().max(60).optional().describe("新标题(可选)"),
+      }),
+    }),
     plan_todos: tool({
       description:
         "列出/更新你的任务清单(计划先行,逐项推进)。每次全量传当前清单;同一时刻至多一项 in_progress。",
@@ -56,8 +67,8 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
   }
 
   // 未指定则全开;指定则只保留启用的工具(Agent 配置的「可用工具开关」)。
-  // read_skill 是渐进披露基础设施,常开、不进用户开关。
+  // read_skill / update_node 是基础设施(渐进披露 / 节点引用),常开、不进用户开关。
   if (!enabledTools) return all
-  const allow = new Set([...enabledTools, "read_skill"])
+  const allow = new Set([...enabledTools, "read_skill", "update_node"])
   return Object.fromEntries(Object.entries(all).filter(([name]) => allow.has(name)))
 }

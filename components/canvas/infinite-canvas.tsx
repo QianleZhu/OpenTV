@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { AnimatePresence, motion } from "motion/react"
 import {
@@ -70,6 +70,12 @@ function CanvasInner({
   const pendingPosRef = useRef<{ x: number; y: number } | null>(null)
   const rf = useReactFlow()
   const isEmpty = nodes.length === 0
+
+  // 唯一选中的节点 → 传给侧边 Agent 作「节点引用」(多选/无选中则不引用)
+  const selectedNodeId = useMemo(() => {
+    const sel = nodes.filter((n) => n.selected)
+    return sel.length === 1 ? sel[0].id : null
+  }, [nodes])
 
   // 空状态入场动效(anime.js v4)
   useEffect(() => {
@@ -511,7 +517,11 @@ function CanvasInner({
             className="relative h-full shrink-0 overflow-hidden border-l border-border bg-card"
           >
             <div className="absolute inset-y-0 right-0 w-[384px]">
-              <CanvasAgentPanel projectId={projectId} onClose={() => setAgentOpen(false)} />
+              <CanvasAgentPanel
+                projectId={projectId}
+                selectedNodeId={selectedNodeId}
+                onClose={() => setAgentOpen(false)}
+              />
             </div>
           </motion.aside>
         )}
