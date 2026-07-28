@@ -1,0 +1,67 @@
+// 关键帧抽取(基础设施)—— 候选帧提取:spawn ffmpeg-static 进程外执行。
+// 注意:这里的 fps 抽帧只是「取候选」,不是最终结果——真正的关键帧选择在 sampling.ts
+// (感知哈希最大差异采样)。ffmpeg 二进制来自 ffmpeg-static(npm 自带,无系统依赖);
+// 始终 spawn 子进程调用,不把任何重型依赖引入 Next 打包图。服务端专用。
+
+import { spawn } from "node:child_process"
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+
+/// ffmpeg-static 导出的是二进制路径字符串(仅此而已,import 安全)
+import ffmpegPath from "ffmpeg-static"
+
+/// 从视频文件密集抽取候选帧(JPEG)。
+/// - fps:抽帧密度;maxWidth:缩到该宽度(等比),足够算指纹又省 IO
+/// - 返回按时间升序;timestamp 取每个抽样窗口的中点(ffmpeg fps filter 语义)
+export async function extractCandidateFrames(
+  videoPath: string,
+  opts: { fps: number; maxWidth: number },
+): Promise<{ buffer: Buffer; timestampSec: number }[]> {
+  if (!ffmpegPath) throw new Error("ffmpeg 二进制不可用(ffmpeg-static 未安装成功)")
+  const outDir = await mkdtemp(path.join(tmpdir(), "kf-"))
+  try {
+    await run(ffmpegPath, [
+      "-hide_banner",
+      "-loglevel", "error",
+      "-i", videoPath,
+      // fps 抽样 + 等比缩放(-2 保证偶数高,JPEG 编码要求)
+      "-vf", `fps=${opts.fps},scale=${opts.maxWidth}:-2`,
+      "-qscale:v", "3", // JPEG 质量(2-5 视觉无损区间)
+      path.join(outDir, "f-%04d.jpg"),
+    ])
+    const files = (await readdir(outDir)).filter((f) => f.endsWith(".jpg")).sort()
+    return Promise.all(
+      files.map(async (f, i) => ({
+        buffer: await readFile(path.join(outDir, f)),
+        // fps filter 输出第 i 帧对应源视频 [i/fps, (i+1)/fps) 窗口,取中点作时间戳
+        timestampSec: (i + 0.5) / opts.fps,
+      })),
+    )
+  } finally {
+    await rm(outDir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+/// 把远程视频(如 OSS URL)落到临时文件,返回 { path, cleanup }。
+/// 抽帧要 seek,流式喂 stdin 不可靠,统一先落盘。
+export async function downloadToTemp(url: string): Promise<{ path: string; cleanup: () => Promise<void> }> {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`视频下载失败(HTTP ${res.status})`)
+  const dir = await mkdtemp(path.join(tmpdir(), "kfv-"))
+  const filePath = path.join(dir, "video.mp4")
+  await writeFile(filePath, new Uint8Array(await res.arrayBuffer()))
+  return { path: filePath, cleanup: () => rm(dir, { recursive: true, force: true }).catch(() => {}) }
+}
+
+function run(bin: string, args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"] })
+    let stderr = ""
+    child.stderr.on("data", (d) => (stderr += String(d)))
+    child.on("error", reject)
+    child.on("close", (code) =>
+      code === 0 ? resolve() : reject(new Error(`ffmpeg 退出码 ${code}:${stderr.slice(-400)}`)),
+    )
+  })
+}
