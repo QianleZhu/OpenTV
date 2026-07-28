@@ -106,14 +106,24 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
       resolution?: string // 输出分辨率:1K / 2K / 4K(仅 size 为比例时生效)
       imageUrls?: string[]
     }): Promise<string> {
+      const model = params.model ?? "gpt-image-2"
+      // 画质档(1K/2K/4K)的请求字段随模型不同:Gemini(nano-banana-pro)用 quality;
+      // gpt-image-2 用 resolution(其 quality 是 low/med/high,另一轴)。
+      const resIsGemini = model.includes("gemini")
       const body = (await request("/v1/images/generations", {
         method: "POST",
         body: JSON.stringify({
-          model: params.model ?? "gpt-image-2",
+          model,
           prompt: params.prompt,
           ...(params.size ? { size: params.size } : {}),
-          ...(params.quality ? { quality: params.quality } : {}),
-          ...(params.resolution ? { resolution: params.resolution } : {}),
+          ...(resIsGemini
+            ? params.resolution
+              ? { quality: params.resolution } // Gemini:画质档写入 quality
+              : {}
+            : {
+                ...(params.quality ? { quality: params.quality } : {}), // gpt-image-2 渲染质量
+                ...(params.resolution ? { resolution: params.resolution } : {}), // gpt-image-2 画质档
+              }),
           // 图生图:传参考图 url(与参考图生视频同一约定的字段名 image_urls)
           ...(params.imageUrls && params.imageUrls.length > 0
             ? { image_urls: params.imageUrls }

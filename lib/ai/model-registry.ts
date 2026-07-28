@@ -67,9 +67,11 @@ export const MODEL_REGISTRY: ModelEntry[] = [
   // Google 族(Gemini 原生 /v1beta):thinkingConfig
   { id: "gemini-3.1-pro", label: "Gemini 3.1 Pro", capability: "chat", family: "google", reasoning: "optional", providers: { evolink: "gemini-3.1-pro-preview" } },
 
-  // ── 生图 ── 暂时只保留 gpt-image-2;其余生图模型注释待恢复(取消注释即可复用)
-  { id: "gpt-image-2", label: "GPT Image 2", capability: "image", providers: { evolink: "gpt-image-2" } },
-  // { id: "nano-banana-2", label: "Nano Banana 2(Gemini)", capability: "image", providers: { evolink: "gemini-3.1-flash-image-preview" } },
+  // ── 生图 ── 同端点 /v1/images/generations 靠 model 区分。画质档(1K/2K/4K)的请求字段
+  //   随模型不同:gpt-image-2 用 resolution(其 quality=low/med/high 另一轴);
+  //   nano-banana-pro(Gemini 3 Pro)用 quality。字段映射在网关 createImageTask 内按 model 决定。
+  { id: "gpt-image-2", label: "GPT Image 2", capability: "image", description: "OpenAI 生图,指令跟随强", providers: { evolink: "gpt-image-2" } },
+  { id: "nano-banana-pro", label: "Nano Banana Pro", capability: "image", description: "Gemini 3 Pro 生图,画质/质感强", providers: { evolink: "gemini-3-pro-image-preview" } },
   // { id: "seedream-4.5", label: "即梦 Seedream 4.5", capability: "image", providers: { evolink: "doubao-seedream-4.5" } },
 
   // ── 生视频 ── 同一 /v1/videos/generations 端点靠 model 区分。i2v:image_urls 按位置定义帧
