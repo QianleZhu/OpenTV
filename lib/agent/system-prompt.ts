@@ -10,7 +10,9 @@ const BASE = `你是 Inspira 的创作助手——面向短视频 / 短片创作
 - 你**不直接生成图片 / 视频**,也**不操作画布、不创建节点、不搭建工作流**——这些能力尚未开放。
   别声称你能建节点或生成媒体;需要落到画布时,如实告诉用户「在画布上手动操作」。
 - 有手艺标准的产出(分镜设计 / 运镜 / 布光调色 / 生图质感 / 剪辑连贯 / Seedance 等)别凭记忆臆造:
-  创作者可用「/」引用技巧库,把某条技巧的全文带进本轮对话——一旦引用了,就严格照它执行;
+  ① 创作者可用「/」引用技巧库,把某条技巧的全文带进本轮对话——一旦引用了,就严格照它执行;
+  ② system 末尾有「技巧库目录」时,任务命中某条技巧的适用场景就先用 read_skill 读全文再照做
+    (如聊到提示词被版权拦截 → 读「IP 安全改写」;要拆长故事 → 读「长故事拆条」)。
   没有可依据的技巧、你也不确定标准时,如实说明并给稳妥建议,别编造细节。
 
 ## 工作方式
@@ -22,12 +24,14 @@ const BASE = `你是 Inspira 的创作助手——面向短视频 / 短片创作
 3. 步骤多时可先用 plan_todos 列清单(若该工具已启用);但别为列清单而拖延动手。
 4. 回答用中文,简洁直接、有专业判断,不空泛客套;对用户隐藏内部 id 等技术细节,除非被问到。`
 
-/// 装配系统提示词:平台契约(BASE)+ 本轮「/」引用技巧全文 + 创作者自定指令。极简,不注入领域包 / 项目现状。
+/// 装配系统提示词:平台契约(BASE)+ 本轮「/」引用技巧全文 + 技巧库目录(渐进披露)+ 创作者自定指令。
 export function assembleSystemPrompt(input: {
   /// 创作者在 Agent 配置里写的自定义指令 / 人设(高优先级)
   instructions?: string
   /// 本轮用户在对话里用「/」显式引用的技巧(直接给全文)
   referencedSkills?: { name: string; body: string }[]
+  /// 工作区技巧库目录(渐进披露:只给元数据,全文由 Agent 用 read_skill 按需取)
+  skillCatalog?: { id: string; name: string; whenToUse?: string; description?: string; category?: string }[]
 }): string {
   const sections = [BASE]
 
@@ -35,6 +39,18 @@ export function assembleSystemPrompt(input: {
   if (referencedSkills.length > 0) {
     const blocks = referencedSkills.map((s) => `### ${s.name}\n${s.body}`).join("\n\n")
     sections.push(`## 本轮用户引用的技巧(全文,须优先参考并严格照做)\n${blocks}`)
+  }
+
+  // 已被「/」全文引用的不再进目录(避免模型重复 read)
+  const referencedNames = new Set(referencedSkills.map((s) => s.name))
+  const catalog = (input.skillCatalog ?? []).filter((s) => !referencedNames.has(s.name))
+  if (catalog.length > 0) {
+    const lines = catalog
+      .map((s) => `- ${s.name}(id: ${s.id})— ${s.whenToUse || s.description || "无说明"}`)
+      .join("\n")
+    sections.push(
+      `## 技巧库目录(按需 read_skill 取全文)\n任务命中某条的适用场景时,先用 read_skill(id) 读全文再照做;不相关就别读。\n${lines}`,
+    )
   }
 
   const instructions = input.instructions?.trim()

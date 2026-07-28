@@ -30,7 +30,7 @@ import {
 import { buildAgentTools } from "@/lib/agent/tools"
 import { getAgentConfig } from "@/lib/agent/config-store"
 import { assembleSystemPrompt } from "@/lib/agent/system-prompt"
-import { getPromptSkill } from "@/lib/skills/store"
+import { getPromptSkill, listPromptSkills } from "@/lib/skills/store"
 
 /// UIMessage 的纯文本投影(落库的 content 字段,检索/降级展示用)
 function textOf(message: UIMessage): string {
@@ -128,10 +128,14 @@ export async function POST(
           .map((s) => ({ name: s.name, body: s.body }))
       : []
 
-  // system 装配:平台契约 + 本轮引用技巧全文 + 自定指令(不再注入领域包 / 渐进披露 / 项目现状)
+  // 技巧库目录(渐进披露):只注入元数据,全文由 Agent 用 read_skill 按需取
+  const skillCatalog = organizationId ? await listPromptSkills(organizationId, prisma) : []
+
+  // system 装配:平台契约 + 本轮引用技巧全文 + 技巧库目录 + 自定指令
   const system = assembleSystemPrompt({
     instructions: config.instructions,
     referencedSkills,
+    skillCatalog,
   })
 
   // 模型选择:前端传规范 ID(gpt-5.1/claude-opus-4-8/gemini-3.1-pro…);getAgentModel 内部
@@ -153,7 +157,7 @@ export async function POST(
       model: getAgentModel(body?.model, { thinking }),
       system,
       messages: modelMessages,
-      tools: buildAgentTools({ enabledTools: config.tools }),
+      tools: buildAgentTools({ enabledTools: config.tools, organizationId }),
       // 一轮内最多调几次工具(可在 Agent 配置里改);防失控
       stopWhen: stepCountIs(config.maxTurns),
       // 关掉 SDK 静默重试,自己控制以便把「正在重试」反馈给前端
