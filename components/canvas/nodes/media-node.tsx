@@ -76,6 +76,7 @@ type MediaData = {
   quality?: string
   duration?: number
   audio?: boolean
+  uploaded?: boolean // 右键上传的展示节点(非 AI 生成节点):不显示 composer
   // 绑定(来自脚本节点的实体):有绑定则数据源是 Storyboard 记录
   scriptNodeId?: string
   assetId?: string
@@ -169,7 +170,8 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   }
   const [err, setErr] = useState<string | null>(null)
   const HeadIcon = cfg.headIcon
-  const isGen = kind !== "audio"
+  // 生成节点(带 composer):图片/视频,且不是右键上传的展示节点
+  const isGen = kind !== "audio" && !d.uploaded
 
   // ── 绑定解析:资产图 / 分镜图 / 分镜视频 → 数据源 = Storyboard 记录 ──
   const bound = isGen && !!d.scriptNodeId && (!!d.assetId || !!d.shotId)
@@ -189,9 +191,11 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
       ? asset.name
       : shot
         ? `${kind === "image" ? "分镜图" : "分镜视频"}-#${shot.id}`
-        : isGen
-          ? `AI 生${cfg.label}`
-          : `未命名${cfg.label}`)
+        : d.uploaded
+          ? d.filename || `${cfg.label}`
+          : isGen
+            ? `AI 生${cfg.label}`
+            : `未命名${cfg.label}`)
   const assetNames = bound ? (record?.assets ?? []).map((a) => a.name) : []
 
   // 输入 = 连线(独立节点):图片节点 → 参考图;文本节点 → 提示词兜底

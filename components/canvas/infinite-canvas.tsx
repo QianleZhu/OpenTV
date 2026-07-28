@@ -221,7 +221,8 @@ function CanvasInner({
             id: crypto.randomUUID(),
             type: r.kind,
             position,
-            data: { title: "", url: r.url, mediaType: r.mediaType, filename: r.filename },
+            // uploaded: 纯上传的展示节点(非 AI 生成节点),不显示提示词/模型 composer
+            data: { title: "", url: r.url, mediaType: r.mediaType, filename: r.filename, uploaded: true },
           },
         ])
       } catch {
