@@ -23,7 +23,6 @@ import {
   Download,
   Eraser,
   Expand,
-  Eye,
   FileText,
   Film,
   Gauge,
@@ -409,7 +408,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         setMenu({ x: e.clientX, y: e.clientY })
       }}
     >
-      {/* 顶部功能栏(有媒体时) */}
+      {/* 顶部功能栏(有媒体时):占位工具组 + 分隔 + 标注/预览/下载 */}
       {selected && url && (
         <NodeToolbar position={Position.Top} offset={10}>
           <div className="flex items-center gap-0.5 rounded-xl border border-border bg-card p-1 shadow-lg">
@@ -424,6 +423,30 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                 {t.label}
               </button>
             ))}
+            <span className="mx-1 h-5 w-px bg-border" />
+            {kind === "image" && (
+              <button
+                onClick={() => setAnnotate(true)}
+                title="标注"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
+              >
+                <PencilLine className="h-4 w-4" />
+              </button>
+            )}
+            <button
+              onClick={() => void download()}
+              title="下载"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
+            >
+              <Download className="h-4 w-4" />
+            </button>
+            <button
+              onClick={() => setPreview(true)}
+              title="预览"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
+            >
+              <Maximize2 className="h-4 w-4" />
+            </button>
           </div>
         </NodeToolbar>
       )}
@@ -448,34 +471,6 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
           selected ? "border-foreground shadow-md ring-1 ring-foreground/10" : "border-border",
         )}
       >
-        {/* 右上角操作:预览 / 标注(仅图片)/ 下载 —— 有媒体且非音频时,悬停显示 */}
-        {url && kind !== "audio" && (
-          <div className="absolute right-2 top-2 z-10 flex items-center gap-1 opacity-0 transition-opacity group-hover/card:opacity-100">
-            <button
-              onClick={(e) => { e.stopPropagation(); setPreview(true) }}
-              title="预览"
-              className="nodrag flex h-7 w-7 items-center justify-center rounded-lg bg-foreground/50 text-paper backdrop-blur-sm transition-colors hover:bg-foreground/70"
-            >
-              <Eye className="h-3.5 w-3.5" />
-            </button>
-            {kind === "image" && (
-              <button
-                onClick={(e) => { e.stopPropagation(); setAnnotate(true) }}
-                title="标注"
-                className="nodrag flex h-7 w-7 items-center justify-center rounded-lg bg-foreground/50 text-paper backdrop-blur-sm transition-colors hover:bg-foreground/70"
-              >
-                <PencilLine className="h-3.5 w-3.5" />
-              </button>
-            )}
-            <button
-              onClick={(e) => { e.stopPropagation(); void download() }}
-              title="下载"
-              className="nodrag flex h-7 w-7 items-center justify-center rounded-lg bg-foreground/50 text-paper backdrop-blur-sm transition-colors hover:bg-foreground/70"
-            >
-              <Download className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
         {genBusy ? (
           <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 bg-background text-muted-foreground">
             <Loader2 className="h-5 w-5 animate-spin text-vermilion" />
