@@ -8,8 +8,18 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-/// ffmpeg-static 导出的是二进制路径字符串(仅此而已,import 安全)
-import ffmpegPath from "ffmpeg-static"
+/// ffmpeg-static 导出的是二进制路径字符串。它用 __dirname 定位,必须配合
+/// next.config 的 serverExternalPackages 保持不被打包(否则路径变成虚拟 /ROOT/)。
+/// 这里再做一层存在性兜底:路径无效时按 cwd 下的 node_modules 找。
+import { existsSync } from "node:fs"
+import ffmpegStaticPath from "ffmpeg-static"
+
+function resolveFfmpeg(): string | null {
+  if (ffmpegStaticPath && existsSync(ffmpegStaticPath)) return ffmpegStaticPath
+  const fallback = path.join(process.cwd(), "node_modules", "ffmpeg-static", "ffmpeg")
+  return existsSync(fallback) ? fallback : null
+}
+const ffmpegPath = resolveFfmpeg()
 
 /// 从视频文件密集抽取候选帧(JPEG)。
 /// - fps:抽帧密度;maxWidth:缩到该宽度(等比),足够算指纹又省 IO

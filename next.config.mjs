@@ -27,8 +27,9 @@ if (process.env.OSS_BUCKET) {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   images: { remotePatterns },
-  // Remotion 渲染依赖是 Node-only、含原生二进制，交给 Node 直接 require，别让打包器处理。
-  serverExternalPackages: ["@remotion/bundler", "@remotion/renderer"],
+  // Node-only / 含原生二进制的依赖,交给 Node 运行时直接 require,别让打包器处理:
+  // - Remotion 渲染;- ffmpeg-static(用 __dirname 定位二进制,打包后会变成虚拟 /ROOT/ 路径)
+  serverExternalPackages: ["@remotion/bundler", "@remotion/renderer", "ffmpeg-static"],
 }
 
 export default nextConfig
