@@ -22,8 +22,8 @@ describe("model registry", () => {
     const chat = modelOptions("chat").map((o) => o.value)
     expect(chat).toContain("gpt-5.1")
     expect(chat).toContain("deepseek-v4-flash")
-    // 暂时只保留 gpt-image-2(其余生图模型已注释)
-    expect(modelOptions("image").map((o) => o.value)).toEqual(["gpt-image-2"])
+    // 生图:gpt-image-2 + nano-banana-pro(Gemini 3 Pro)
+    expect(modelOptions("image").map((o) => o.value)).toEqual(["gpt-image-2", "nano-banana-pro"])
     expect(modelOptions("video").map((o) => o.value)).toContain("seedance-i2v")
   })
 
