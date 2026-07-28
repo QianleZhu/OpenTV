@@ -80,7 +80,7 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
     type: "image",
     label: "图片",
     icon: ImageIcon,
-    description: "AI 生图 / 上传",
+    description: "AI 生图",
     defaultData: { title: "", prompt: "" },
   },
   {

@@ -378,10 +378,10 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
               <audio src={url} controls className="nodrag w-full" />
             </div>
           )
-        ) : kind === "video" ? (
-          // 视频节点 = 纯 AI 生成,无上传:空态给骨架提示
+        ) : isGen ? (
+          // 图片/视频节点 = 纯 AI 生成,无上传:空态给骨架提示(接图片输入 + 写提示词生成)
           <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 bg-background text-muted-foreground/60">
-            <Video className="h-5 w-5" />
+            <HeadIcon className="h-5 w-5" />
             <span className="w-2/5 space-y-1">
               <span className="block h-1.5 w-2/3 rounded bg-muted" />
               <span className="block h-1.5 w-full rounded bg-muted" />
@@ -389,15 +389,14 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
             <span className="text-xs">选中节点,在下方输入提示词生成</span>
           </div>
         ) : (
+          // 音频节点:上传(非生成)
           <button
             onClick={() => fileRef.current?.click()}
             disabled={busy}
             className="nodrag flex aspect-video w-full flex-col items-center justify-center gap-2 bg-background text-muted-foreground transition-colors hover:text-ink disabled:opacity-60"
           >
             {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Upload className="h-5 w-5" />}
-            <span className="text-xs">
-              {busy ? "上传中…" : isGen ? `上传${cfg.label},或选中节点用 AI 生成` : `点击上传${cfg.label}`}
-            </span>
+            <span className="text-xs">{busy ? "上传中…" : `点击上传${cfg.label}`}</span>
           </button>
         )}
         {err && <p className="px-2 py-1.5 text-xs text-destructive">{err}</p>}
@@ -534,15 +533,6 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                   <Dropdown size="xs" value={imageModel} options={IMAGE_MODELS} onChange={(v) => updateNodeData(id, { model: v })} />
                   <Dropdown size="xs" value={d.aspectRatio ?? "16:9"} options={ASPECTS} onChange={(v) => updateNodeData(id, { aspectRatio: v })} />
                 </>
-              )}
-              {kind === "image" && (
-                <button
-                  onClick={() => fileRef.current?.click()}
-                  title={`上传${cfg.label}`}
-                  className="flex h-6 w-6 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:text-ink"
-                >
-                  <Upload className="h-3 w-3" />
-                </button>
               )}
               {/* 右侧:扩写 / 翻译 / 设置(占位,后续接)+ 发送 */}
               <span className="ml-auto flex items-center gap-1">
