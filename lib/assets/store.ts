@@ -107,6 +107,46 @@ export function createUploadedAsset(
   })
 }
 
+/// 从画布节点「保存到我的资产」:媒体已在 OSS(公读),不重传,直接落资产记录。
+/// storageKey 从 URL 反推(公读 URL 的路径即对象键);同一 url 已存在则幂等返回原记录。
+export async function saveNodeAsset(
+  input: {
+    projectId: string
+    createdById: string
+    kind: string // image | video | audio
+    url: string
+    mimeType?: string | null
+    meta?: unknown
+  },
+  db: AssetStoreDatabase,
+): Promise<{ id: string }> {
+  const existing = (await db.asset.findFirst({
+    where: { projectId: input.projectId, url: input.url, deletedAt: null },
+    select: { id: true },
+  })) as { id: string } | null
+  if (existing) return existing
+
+  let storageKey = input.url
+  try {
+    storageKey = new URL(input.url).pathname.replace(/^\/+/, "")
+  } catch {
+    /* 非标准 URL:直接用原串兜底 */
+  }
+  return db.asset.create({
+    data: {
+      projectId: input.projectId,
+      createdById: input.createdById,
+      kind: input.kind,
+      source: "canvas", // 从画布节点保存
+      url: input.url,
+      storageKey,
+      mimeType: input.mimeType ?? null,
+      meta: (input.meta ?? undefined) as never,
+    },
+    select: { id: true },
+  })
+}
+
 /// 软删除资产(先校验归属);不属于该项目返回 null。OSS 原始文件保留(软删可恢复)。
 export async function deleteAsset(
   input: { projectId: string; id: string },

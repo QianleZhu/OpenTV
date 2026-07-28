@@ -10,11 +10,15 @@
 // (chips 占位 + 参考图/资产图锚定 + 提示词(资产名高亮)+ 参数条 + 发送)。
 
 import { memo, useRef, useState, type ComponentType } from "react"
+import { createPortal } from "react-dom"
 import { NodeToolbar, Position, useNodeConnections, useNodesData, useReactFlow, type NodeProps } from "@xyflow/react"
 import {
   ArrowUp,
   AudioLines,
+  Bookmark,
   Camera,
+  Check,
+  Copy,
   Crop,
   Eraser,
   Expand,
@@ -39,6 +43,7 @@ import {
   Shield,
   Sparkles,
   Sun,
+  Trash2,
   Type,
   Upload,
   UserRound,
@@ -152,7 +157,7 @@ const CONFIG: Record<
 }
 
 function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }) {
-  const { updateNodeData } = useReactFlow()
+  const { updateNodeData, addNodes, getNode, setNodes, setEdges } = useReactFlow()
   const { projectId } = useCanvas()
   const d = (data ?? {}) as MediaData
   const cfg = CONFIG[kind]
@@ -160,6 +165,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   const promptRef = useRef<HTMLTextAreaElement>(null)
   const [busy, setBusy] = useState(false) // 上传
   const [localGen, setLocalGen] = useState(false) // 独立节点生成
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null) // 右键菜单
   // 标题本地缓冲:本组件订阅多路数据(连线/共享缓存),重渲频繁,直写 node.data 会打断
   // 输入法组合(表现为只留最后一个字)。失焦才提交;外部改动时渲染期同步(React 官方模式)。
   const [titleDraft, setTitleDraft] = useState(((data ?? {}) as MediaData).title ?? "")
@@ -326,9 +332,54 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
 
   const canSend = bound ? !!promptVal.trim() : !!(promptVal || inputText).trim()
 
+  // 保存到我的资产:媒体已在 OSS,落一条资产记录(幂等)
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "done">("idle")
+  async function saveToAssets() {
+    if (!url || saveState === "saving") return
+    setSaveState("saving")
+    try {
+      const res = await fetch(`/api/projects/${projectId}/assets/save`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, kind, mimeType: d.mediaType }),
+      })
+      if (!res.ok) throw new Error()
+      setSaveState("done")
+      setTimeout(() => setSaveState("idle"), 1500)
+    } catch {
+      setErr("保存失败")
+      setSaveState("idle")
+    }
+    setMenu(null)
+  }
+
+  // 创建副本:在右下偏移处复制一个同类型节点(去掉绑定,作为独立节点)
+  function duplicate() {
+    const pos = getNode(id)?.position ?? { x: 0, y: 0 }
+    addNodes({
+      id: crypto.randomUUID(),
+      type: kind,
+      position: { x: pos.x + 40, y: pos.y + 40 },
+      data: { ...d, scriptNodeId: undefined, assetId: undefined, shotId: undefined },
+    })
+    setMenu(null)
+  }
+
+  function removeNode() {
+    setEdges((eds) => eds.filter((e) => e.source !== id && e.target !== id))
+    setNodes((nds) => nds.filter((n) => n.id !== id))
+  }
+
   return (
     // 外层容器不裁剪:端点圆球露在节点外;工具栏/composer 定位在这一层
-    <div className={cn("relative", kind === "video" ? "w-[380px]" : "w-80")}>
+    <div
+      className={cn("relative", kind === "video" ? "w-[380px]" : "w-80")}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        setMenu({ x: e.clientX, y: e.clientY })
+      }}
+    >
       {/* 顶部功能栏(有媒体时) */}
       {selected && url && (
         <NodeToolbar position={Position.Top} offset={10}>
@@ -583,6 +634,52 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
           e.target.value = ""
         }}
       />
+
+      {/* 右键菜单 */}
+      {menu &&
+        createPortal(
+          <>
+            <div className="fixed inset-0 z-[80]" onClick={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null) }} />
+            <div
+              className="fixed z-[81] min-w-44 rounded-xl border border-border bg-card p-1 shadow-xl"
+              style={{ left: menu.x, top: menu.y }}
+            >
+              <button
+                onClick={() => void saveToAssets()}
+                disabled={!url || saveState === "saving"}
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-ink transition-colors hover:bg-accent disabled:opacity-40"
+              >
+                {saveState === "saving" ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : saveState === "done" ? (
+                  <Check className="h-4 w-4 text-sage" />
+                ) : (
+                  <Bookmark className="h-4 w-4" />
+                )}
+                {saveState === "done" ? "已保存到资产" : "保存到我的资产"}
+              </button>
+              <div className="my-1 h-px bg-border" />
+              <button
+                onClick={duplicate}
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-ink transition-colors hover:bg-accent"
+              >
+                <Copy className="h-4 w-4" />
+                创建副本
+              </button>
+              <button
+                onClick={() => {
+                  setMenu(null)
+                  removeNode()
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-destructive transition-colors hover:bg-destructive/10"
+              >
+                <Trash2 className="h-4 w-4" />
+                删除
+              </button>
+            </div>
+          </>,
+          document.body,
+        )}
 
       <NodePorts />
     </div>
