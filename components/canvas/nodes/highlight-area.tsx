@@ -73,17 +73,18 @@ export function HighlightArea({
   }
 
   // 本地缓冲:打字用本地 state(同步、光标稳定);外部落库(异步 updateNodeData/store)不干扰输入。
-  // 外部 value 真正变化(切节点/合成完成)时渲染期同步(React 官方“渲染期调整状态”模式)。
+  // 关键:prevValue 只跟踪「外部 value」——emit 绝不改它。否则独立节点 updateNodeData 异步,
+  // emit 后那次重渲 value 仍是旧值而 prevValue 已被改新 → 误判为外部改动、把 local 重置 → 光标跳。
   const [local, setLocal] = useState(value)
   const [prevValue, setPrevValue] = useState(value)
   if (value !== prevValue) {
+    // 外部 value 真正变化(切节点/合成完成)→ 渲染期同步(React 官方“渲染期调整状态”模式)
     setPrevValue(value)
     setLocal(value)
   }
 
   const emit = (next: string) => {
     setLocal(next)
-    setPrevValue(next) // 记为“我们抛出的值”,回填相同 value 时不再当外部改动
     onChange(next)
   }
 
