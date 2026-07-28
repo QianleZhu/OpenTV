@@ -86,7 +86,8 @@ type Icon = ComponentType<{ className?: string }>
 
 const IMAGE_MODELS = modelOptions("image")
 const ASPECTS = ["16:9", "9:16", "1:1"].map((v) => ({ value: v, label: v }))
-const QUALITIES = ["480p", "720p", "1080p"].map((v) => ({ value: v, label: v }))
+const QUALITIES = ["480p", "720p", "1080p"].map((v) => ({ value: v, label: v })) // 视频分辨率
+const IMAGE_QUALITIES = ["1k", "2k", "4k"].map((v) => ({ value: v, label: v.toUpperCase() })) // 生图画质
 /// 视频生成模式(对齐 LibTV;灰显的是占位,后续接)
 const MODES = [
   { value: "t2v", label: "文生视频", description: "仅提示词,不用参考图", icon: Type },
@@ -267,7 +268,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
             kind === "image" ? "frame" : "video",
             d.shotId,
             kind === "image"
-              ? { model: imageModel, size: d.aspectRatio ?? "16:9" }
+              ? { model: imageModel, size: d.aspectRatio ?? "16:9", quality: d.quality ?? "2k" }
               : {
                   model: videoModel,
                   durationSec: duration,
@@ -300,7 +301,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           kind === "image"
-            ? { prompt, model, imageUrls, size: d.aspectRatio ?? "16:9" }
+            ? { prompt, model, imageUrls, size: d.aspectRatio ?? "16:9", quality: d.quality ?? "2k" }
             : {
                 prompt,
                 model,
@@ -536,6 +537,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                 <>
                   <Dropdown size="xs" value={imageModel} options={IMAGE_MODELS} onChange={(v) => updateNodeData(id, { model: v })} />
                   <Dropdown size="xs" value={d.aspectRatio ?? "16:9"} options={ASPECTS} onChange={(v) => updateNodeData(id, { aspectRatio: v })} />
+                  <Dropdown size="xs" value={d.quality ?? "2k"} options={IMAGE_QUALITIES} onChange={(v) => updateNodeData(id, { quality: v })} />
                 </>
               )}
               {/* 右侧:扩写 / 翻译 / 设置(占位,后续接)+ 发送 */}
