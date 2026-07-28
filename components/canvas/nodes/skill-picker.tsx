@@ -87,32 +87,42 @@ export function SkillPicker({
           ) : (
             STEPS.map((step) => {
               const selected = value[step.key] ?? []
+              // 每步只列「本步分类 + 通用」的技巧;已勾选但分类不符的仍显示(可取消),避免隐藏已生效项
+              const candidates = skills.filter(
+                (s) => s.category === step.key || s.category === "general" || !s.category || selected.includes(s.id),
+              )
               return (
                 <section key={step.key}>
                   <h4 className="mb-2 text-sm font-medium text-ink">
                     {step.label}
                     <span className="ml-2 text-xs font-normal text-muted-foreground">{step.hint}</span>
                   </h4>
-                  <div className="flex flex-wrap gap-1.5">
-                    {skills.map((s) => {
-                      const on = selected.includes(s.id)
-                      return (
-                        <button
-                          key={s.id}
-                          onClick={() => toggle(step.key, s.id)}
-                          title={s.description || s.name}
-                          className={cn(
-                            "rounded-full border px-3 py-1 text-xs transition-colors",
-                            on
-                              ? "border-foreground bg-accent text-ink"
-                              : "border-border text-muted-foreground hover:border-foreground/30 hover:text-ink",
-                          )}
-                        >
-                          {s.name}
-                        </button>
-                      )
-                    })}
-                  </div>
+                  {candidates.length === 0 ? (
+                    <p className="text-xs text-muted-foreground/60">
+                      暂无「{step.label}」分类的技巧——在技巧库把技巧分类设为对应步骤即可出现在这里
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {candidates.map((s) => {
+                        const on = selected.includes(s.id)
+                        return (
+                          <button
+                            key={s.id}
+                            onClick={() => toggle(step.key, s.id)}
+                            title={s.description || s.name}
+                            className={cn(
+                              "rounded-full border px-3 py-1 text-xs transition-colors",
+                              on
+                                ? "border-foreground bg-accent text-ink"
+                                : "border-border text-muted-foreground hover:border-foreground/30 hover:text-ink",
+                            )}
+                          >
+                            {s.name}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
                 </section>
               )
             })

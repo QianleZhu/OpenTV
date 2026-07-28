@@ -6,6 +6,8 @@
 import { useState } from "react"
 import { ArrowLeft, Loader2, Plus, Trash2, Wand2 } from "lucide-react"
 import { useConfirm } from "@/components/ui/confirm-dialog"
+import { cn } from "@/lib/utils"
+import { SKILL_CATEGORIES, skillCategoryLabel, skillCategoryOrder } from "@/lib/skills/categories"
 
 type SkillSummary = {
   id: string
@@ -37,6 +39,7 @@ export function SkillsLibrary({ initialItems }: { initialItems: SkillSummary[] }
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [filter, setFilter] = useState<string>("all") // 分类筛选
   const { confirm, dialog } = useConfirm()
 
   const base = `/api/skills`
@@ -167,15 +170,23 @@ export function SkillsLibrary({ initialItems }: { initialItems: SkillSummary[] }
             />
           </label>
           <label className="block">
-            <span className="mb-1.5 block text-[13px] font-medium text-ink">分类</span>
+            <span className="mb-1.5 block text-[13px] font-medium text-ink">
+              分类 <span className="font-normal text-muted-foreground">(决定在脚本生成器哪一步可选)</span>
+            </span>
             <select
               value={draft.category}
               onChange={(e) => setDraft({ ...draft, category: e.target.value })}
               className={inputCls}
             >
-              <option value="general">通用 (General)</option>
-              <option value="video">视频 (Video)</option>
-              <option value="image">图像 (Image)</option>
+              {SKILL_CATEGORIES.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+              {/* 历史遗留分类(如 video):保留可选,避免旧数据丢分类 */}
+              {!SKILL_CATEGORIES.some((c) => c.value === draft.category) && (
+                <option value={draft.category}>{draft.category}(旧分类)</option>
+              )}
             </select>
           </label>
           <label className="block">
@@ -246,6 +257,31 @@ export function SkillsLibrary({ initialItems }: { initialItems: SkillSummary[] }
         </div>
       )}
 
+      {/* 分类筛选 */}
+      {items.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-1.5">
+          {[{ value: "all", label: "全部" }, ...SKILL_CATEGORIES].map((c) => {
+            const count = c.value === "all" ? items.length : items.filter((i) => i.category === c.value).length
+            if (c.value !== "all" && count === 0) return null
+            return (
+              <button
+                key={c.value}
+                onClick={() => setFilter(c.value)}
+                className={cn(
+                  "rounded-full border px-3 py-1 text-xs transition-colors",
+                  filter === c.value
+                    ? "border-foreground bg-accent font-medium text-ink"
+                    : "border-border text-muted-foreground hover:border-foreground/30 hover:text-ink",
+                )}
+              >
+                {c.label}
+                <span className="ml-1 opacity-60">{count}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
       {items.length === 0 ? (
         <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
           <Wand2 className="h-8 w-8 text-muted-foreground/50" />
@@ -253,7 +289,10 @@ export function SkillsLibrary({ initialItems }: { initialItems: SkillSummary[] }
         </div>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
-          {items.map((item) => (
+          {items
+            .filter((i) => filter === "all" || i.category === filter)
+            .sort((a, b) => skillCategoryOrder(a.category) - skillCategoryOrder(b.category))
+            .map((item) => (
             <div
               key={item.id}
               className="group relative flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-3.5 shadow-sm transition-all hover:border-foreground/20 hover:shadow-md"
@@ -265,7 +304,7 @@ export function SkillsLibrary({ initialItems }: { initialItems: SkillSummary[] }
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium text-ink">{item.name}</span>
                   <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                    {item.category} · {item.whenToUse || item.description || "无描述"}
+                    {skillCategoryLabel(item.category)} · {item.whenToUse || item.description || "无描述"}
                   </span>
                 </span>
               </button>

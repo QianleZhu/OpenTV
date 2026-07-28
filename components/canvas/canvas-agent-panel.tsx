@@ -28,6 +28,7 @@ import {
 import { DEFAULT_AGENT_CONFIG, type AgentConfigData } from "@/lib/agent/config"
 import { useSession } from "@/lib/auth-client"
 import { cn } from "@/lib/utils"
+import { skillCategoryLabel, skillCategoryOrder } from "@/lib/skills/categories"
 import {
   CHAT_MODELS,
   useStickToBottom,
@@ -38,7 +39,7 @@ import {
 } from "./agent-chat-ui"
 
 type Attachment = FileUIPart & { uploading?: boolean }
-type SkillRef = { id: string; name: string }
+type SkillRef = { id: string; name: string; category?: string }
 
 const SUGGESTIONS = [
   { icon: FileText, label: "帮我写一版剧本" },
@@ -187,7 +188,9 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
             !referencedSkills.some((r) => r.id === s.id) &&
             (skillMenu.query === "" || s.name.toLowerCase().includes(skillMenu.query.toLowerCase())),
         )
-        .slice(0, 8)
+        // 按分类(管线顺序)分组展示,降低长列表的混乱感
+        .sort((a, b) => skillCategoryOrder(a.category) - skillCategoryOrder(b.category))
+        .slice(0, 10)
     : []
 
   async function attach(files: FileList | null) {
@@ -411,6 +414,9 @@ export function CanvasAgentPanel({ projectId, onClose }: { projectId: string; on
                     >
                       <Wand2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                       <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                      <span className="shrink-0 rounded bg-accent px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                        {skillCategoryLabel(s.category)}
+                      </span>
                     </button>
                   </li>
                 ))}
