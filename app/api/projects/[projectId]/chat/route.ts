@@ -154,7 +154,10 @@ export async function POST(
   // 温度仅在「非思考」时下发:思考型(尤其 Claude extended thinking)要求 temperature=1,下发自定义会 400
   const useTemperature = config.temperature !== 1 && thinking !== "enabled"
 
-  const modelMessages = await convertToModelMessages(messages)
+  // ignoreIncompleteToolCalls:客户端工具(update_node)的结果在流结束后才由画布补上,
+  // 落库的 assistant 消息会带「无结果的工具调用」;刷新后历史回放若不剔除会抛
+  // AI_MissingToolResultsError(与网络无关的确定性失败)。
+  const modelMessages = await convertToModelMessages(messages, { ignoreIncompleteToolCalls: true })
   const runStreamText = () =>
     streamText({
       model: getAgentModel(body?.model, { thinking }),
