@@ -20,8 +20,10 @@ import {
   Check,
   Copy,
   Crop,
+  Download,
   Eraser,
   Expand,
+  Eye,
   FileText,
   Film,
   Gauge,
@@ -59,6 +61,8 @@ import { useCanvas, uploadMedia } from "../canvas-context"
 import { NodePorts } from "./node-ports"
 import { Dropdown, RichDropdown } from "./dropdown"
 import { HighlightArea } from "./highlight-area"
+import { MediaLightbox } from "./media-lightbox"
+import { ImageAnnotator } from "./image-annotator"
 import {
   generateAssetMedia,
   generateShotMedia,
@@ -166,6 +170,8 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   const [busy, setBusy] = useState(false) // 上传
   const [localGen, setLocalGen] = useState(false) // 独立节点生成
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null) // 右键菜单
+  const [preview, setPreview] = useState(false) // 预览 lightbox
+  const [annotate, setAnnotate] = useState(false) // 标注编辑
   // 标题本地缓冲:本组件订阅多路数据(连线/共享缓存),重渲频繁,直写 node.data 会打断
   // 输入法组合(表现为只留最后一个字)。失焦才提交;外部改动时渲染期同步(React 官方模式)。
   const [titleDraft, setTitleDraft] = useState(((data ?? {}) as MediaData).title ?? "")
@@ -370,6 +376,29 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
     setNodes((nds) => nds.filter((n) => n.id !== id))
   }
 
+  // 下载:fetch → blob 触发下载;跨域失败则新窗口打开
+  async function download() {
+    if (!url) return
+    const ext = kind === "video" ? "mp4" : kind === "audio" ? "mp3" : "png"
+    const name = `${(title || cfg.label).replace(/[/\\?%*:|"<>]/g, "_")}.${ext}`
+    try {
+      const res = await fetch(url)
+      const blob = await res.blob()
+      const a = document.createElement("a")
+      a.href = URL.createObjectURL(blob)
+      a.download = name
+      a.click()
+      URL.revokeObjectURL(a.href)
+    } catch {
+      window.open(url, "_blank")
+    }
+  }
+
+  // 标注保存:合成后的 PNG 走上传落库(复用 onFile:自动处理 绑定/独立)
+  async function saveAnnotation(blob: Blob) {
+    await onFile(new File([blob], "annotated.png", { type: "image/png" }))
+  }
+
   return (
     // 外层容器不裁剪:端点圆球露在节点外;工具栏/composer 定位在这一层
     <div
@@ -415,10 +444,38 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
       {/* 媒体卡片:纯媒体 */}
       <div
         className={cn(
-          "w-full cursor-grab overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow active:cursor-grabbing",
+          "group/card relative w-full cursor-grab overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow active:cursor-grabbing",
           selected ? "border-foreground shadow-md ring-1 ring-foreground/10" : "border-border",
         )}
       >
+        {/* 右上角操作:预览 / 标注(仅图片)/ 下载 —— 有媒体且非音频时,悬停显示 */}
+        {url && kind !== "audio" && (
+          <div className="absolute right-2 top-2 z-10 flex items-center gap-1 opacity-0 transition-opacity group-hover/card:opacity-100">
+            <button
+              onClick={(e) => { e.stopPropagation(); setPreview(true) }}
+              title="预览"
+              className="nodrag flex h-7 w-7 items-center justify-center rounded-lg bg-foreground/50 text-paper backdrop-blur-sm transition-colors hover:bg-foreground/70"
+            >
+              <Eye className="h-3.5 w-3.5" />
+            </button>
+            {kind === "image" && (
+              <button
+                onClick={(e) => { e.stopPropagation(); setAnnotate(true) }}
+                title="标注"
+                className="nodrag flex h-7 w-7 items-center justify-center rounded-lg bg-foreground/50 text-paper backdrop-blur-sm transition-colors hover:bg-foreground/70"
+              >
+                <PencilLine className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              onClick={(e) => { e.stopPropagation(); void download() }}
+              title="下载"
+              className="nodrag flex h-7 w-7 items-center justify-center rounded-lg bg-foreground/50 text-paper backdrop-blur-sm transition-colors hover:bg-foreground/70"
+            >
+              <Download className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
         {genBusy ? (
           <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 bg-background text-muted-foreground">
             <Loader2 className="h-5 w-5 animate-spin text-vermilion" />
@@ -681,6 +738,14 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
           </>,
           document.body,
         )}
+
+      {/* 预览 / 标注 */}
+      {preview && url && kind !== "audio" && (
+        <MediaLightbox url={url} kind={kind} alt={title} onClose={() => setPreview(false)} />
+      )}
+      {annotate && url && kind === "image" && (
+        <ImageAnnotator url={url} onClose={() => setAnnotate(false)} onSave={saveAnnotation} />
+      )}
 
       <NodePorts />
     </div>
