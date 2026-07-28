@@ -19,9 +19,10 @@ import {
   type Connection,
 } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
-import { ArrowLeft, ChevronLeft, ChevronRight, Clock, Plus, Sparkles, Upload } from "lucide-react"
+import { ArrowLeft, ChevronLeft, ChevronRight, Clock, FolderOpen, Plus, Sparkles, Upload } from "lucide-react"
 import { animate, stagger } from "animejs"
 import { CanvasAgentPanel } from "./canvas-agent-panel"
+import { AssetLibrary } from "./asset-library"
 import { CanvasContext, uploadMedia } from "./canvas-context"
 import { nodeTypes, edgeTypes, NODE_CATALOG, NODE_PORTS } from "./nodes/registry"
 
@@ -59,6 +60,7 @@ function CanvasInner({
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>((initialGraph.nodes as Node[]) ?? [])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>((initialGraph.edges as Edge[]) ?? [])
   const [agentOpen, setAgentOpen] = useState(true)
+  const [assetLibOpen, setAssetLibOpen] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null)
   const [ctxView, setCtxView] = useState<"main" | "nodes">("main")
@@ -526,6 +528,38 @@ function CanvasInner({
           e.target.value = ""
         }}
       />
+
+      {/* 左下角:资产库 */}
+      <button
+        onClick={() => setAssetLibOpen(true)}
+        className="fixed bottom-4 left-4 z-30 flex items-center gap-1.5 rounded-full border border-border bg-card/80 px-3.5 py-2 text-sm text-muted-foreground shadow-sm backdrop-blur-xl transition-colors hover:text-ink"
+      >
+        <FolderOpen className="h-4 w-4" />
+        资产库
+      </button>
+      {assetLibOpen && (
+        <AssetLibrary
+          projectId={projectId}
+          onClose={() => setAssetLibOpen(false)}
+          onAdd={(item) => {
+            const position = rf.screenToFlowPosition({
+              x: window.innerWidth / 2 - 160,
+              y: window.innerHeight / 2 - 120,
+            })
+            setNodes((nds) => [
+              ...nds,
+              {
+                id: crypto.randomUUID(),
+                type: item.kind,
+                position,
+                // 从资产库放入 = 展示节点(uploaded,不带生成 composer)
+                data: { title: "", url: item.url, uploaded: true },
+              },
+            ])
+            setAssetLibOpen(false)
+          }}
+        />
+      )}
       </div>
     </CanvasContext.Provider>
   )
