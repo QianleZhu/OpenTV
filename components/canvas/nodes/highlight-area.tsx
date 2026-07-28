@@ -4,7 +4,7 @@
 // 底层 div 渲染高亮文本(@资产名 / 资产名 → 强调色),上层 textarea 文字透明只留光标,
 // 两层字体度量完全一致、滚动同步——既可编辑又有高亮(textarea 本身无法富文本)。
 
-import { useRef, type KeyboardEvent, type RefObject } from "react"
+import { useRef, useState, type KeyboardEvent, type RefObject } from "react"
 import { cn } from "@/lib/utils"
 
 function esc(s: string) {
@@ -47,6 +47,7 @@ export function HighlightArea({
   padClass = "px-3 py-2 text-xs leading-relaxed",
   resizable = true,
   taRef,
+  maxHeight,
 }: {
   value: string
   names: string[]
@@ -61,25 +62,49 @@ export function HighlightArea({
   resizable?: boolean
   /// 需要外部聚焦时传入(如脚本节点 composer)
   taRef?: RefObject<HTMLTextAreaElement | null>
+  /// textarea 的最大高度(px)。限高放在 textarea(自身滚动),高亮层随之,不放 wrapper
+  maxHeight?: number
 }) {
   const backRef = useRef<HTMLDivElement>(null)
+  const innerRef = useRef<HTMLTextAreaElement>(null)
+  const setTa = (el: HTMLTextAreaElement | null) => {
+    innerRef.current = el
+    if (taRef) taRef.current = el
+  }
+
+  // 本地缓冲:打字用本地 state(同步、光标稳定);外部落库(异步 updateNodeData/store)不干扰输入。
+  // 外部 value 真正变化(切节点/合成完成)时渲染期同步(React 官方“渲染期调整状态”模式)。
+  const [local, setLocal] = useState(value)
+  const [prevValue, setPrevValue] = useState(value)
+  if (value !== prevValue) {
+    setPrevValue(value)
+    setLocal(value)
+  }
+
+  const emit = (next: string) => {
+    setLocal(next)
+    setPrevValue(next) // 记为“我们抛出的值”,回填相同 value 时不再当外部改动
+    onChange(next)
+  }
+
   return (
     <div className={cn("relative w-full overflow-hidden", className)}>
       <div
         ref={backRef}
         aria-hidden
+        style={maxHeight ? { maxHeight } : undefined}
         className={cn(padClass, "pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words text-ink")}
       >
-        {renderHighlighted(value, names)}
+        {renderHighlighted(local, names)}
         {"​"}
       </div>
       <textarea
-        ref={taRef}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
+        ref={setTa}
+        value={local}
+        onChange={(e) => emit(e.target.value)}
         onBlur={onBlur}
         onKeyDown={onKeyDown}
-        // 拖入引用(如参考图 @图片N):手动接管 drop——RF 容器的 user-select:none
+        // 拖入引用(如参考图 @名字):手动接管 drop——RF 容器的 user-select:none
         // 在部分浏览器会阻断 textarea 的原生 drop 插入
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes("text/plain")) e.preventDefault()
@@ -89,10 +114,10 @@ export function HighlightArea({
           if (!token) return
           e.preventDefault()
           const ta = e.currentTarget
-          const start = ta.selectionStart ?? value.length
+          const start = ta.selectionStart ?? local.length
           const end = ta.selectionEnd ?? start
-          const next = value.slice(0, start) + token + value.slice(end)
-          onChange(next)
+          const next = local.slice(0, start) + token + local.slice(end)
+          emit(next)
           requestAnimationFrame(() => {
             ta.focus()
             const p = start + token.length
@@ -107,9 +132,10 @@ export function HighlightArea({
         }}
         rows={rows}
         placeholder={placeholder}
+        style={maxHeight ? { maxHeight } : undefined}
         className={cn(
           padClass,
-          "relative block w-full bg-transparent text-transparent caret-ink outline-none placeholder:text-muted-foreground/50",
+          "relative block w-full overflow-y-auto bg-transparent text-transparent caret-ink outline-none placeholder:text-muted-foreground/50",
           resizable ? "resize-y" : "resize-none",
         )}
       />

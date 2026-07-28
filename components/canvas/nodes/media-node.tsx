@@ -530,14 +530,15 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
               names={bound ? assetNames : edgeRefs.map((r) => r.name)}
               onChange={setPrompt}
               rows={kind === "video" ? 6 : 3}
+              maxHeight={224}
               placeholder={
                 bound
                   ? "提示词(自动保存;来自阶段3 合成,可改)"
                   : inputText
                     ? "已接入文本作提示词,可在此补充/覆盖"
-                    : `描述要生成的${cfg.label},参考图可用 @图片N 引用…`
+                    : `描述要生成的${cfg.label},参考图可用 @名字 引用…`
               }
-              className="max-h-56 overflow-y-auto rounded-lg border border-border bg-background focus-within:border-foreground"
+              className="rounded-lg border border-border bg-background focus-within:border-foreground"
             />
 
             {/* 参数条 + 发送 */}
