@@ -18,7 +18,7 @@ export async function POST(
   if (!project) return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
 
   const body = (await request.json().catch(() => null)) as
-    | { prompt?: string; model?: string; imageUrls?: string[]; size?: string; quality?: string }
+    | { prompt?: string; model?: string; imageUrls?: string[]; size?: string; resolution?: string }
     | null
   const prompt = body?.prompt?.trim()
   if (!prompt) return NextResponse.json({ error: "提示词不能为空" }, { status: 400 })
@@ -29,7 +29,7 @@ export async function POST(
       model: body?.model,
       imageUrls: Array.isArray(body?.imageUrls) ? body.imageUrls : undefined,
       size: body?.size,
-      quality: body?.quality,
+      resolution: body?.resolution,
     })
     return NextResponse.json({ url }, { headers: { "Cache-Control": "no-store" } })
   } catch (e) {

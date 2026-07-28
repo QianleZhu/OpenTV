@@ -101,8 +101,9 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
     async createImageTask(params: {
       prompt: string
       model?: string
-      size?: string
-      quality?: string
+      size?: string // 比例(如 16:9)或像素 WxH
+      quality?: string // 渲染质量/推理深度:low / medium / high
+      resolution?: string // 输出分辨率:1K / 2K / 4K(仅 size 为比例时生效)
       imageUrls?: string[]
     }): Promise<string> {
       const body = (await request("/v1/images/generations", {
@@ -112,6 +113,7 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
           prompt: params.prompt,
           ...(params.size ? { size: params.size } : {}),
           ...(params.quality ? { quality: params.quality } : {}),
+          ...(params.resolution ? { resolution: params.resolution } : {}),
           // 图生图:传参考图 url(与参考图生视频同一约定的字段名 image_urls)
           ...(params.imageUrls && params.imageUrls.length > 0
             ? { image_urls: params.imageUrls }

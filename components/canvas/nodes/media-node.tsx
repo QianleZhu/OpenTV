@@ -73,7 +73,8 @@ type MediaData = {
   model?: string
   mode?: "t2v" | "ref" | "i2v" // 视频生成模式:文生视频 / 全能参考 / 首尾帧
   aspectRatio?: string
-  quality?: string
+  quality?: string // 视频分辨率:480p / 720p / 1080p
+  resolution?: string // 生图画质:1K / 2K / 4K
   duration?: number
   audio?: boolean
   uploaded?: boolean // 右键上传的展示节点(非 AI 生成节点):不显示 composer
@@ -87,7 +88,7 @@ type Icon = ComponentType<{ className?: string }>
 const IMAGE_MODELS = modelOptions("image")
 const ASPECTS = ["16:9", "9:16", "1:1"].map((v) => ({ value: v, label: v }))
 const QUALITIES = ["480p", "720p", "1080p"].map((v) => ({ value: v, label: v })) // 视频分辨率
-const IMAGE_QUALITIES = ["1k", "2k", "4k"].map((v) => ({ value: v, label: v.toUpperCase() })) // 生图画质
+const IMAGE_RESOLUTIONS = ["1K", "2K", "4K"].map((v) => ({ value: v, label: v })) // 生图画质(resolution)
 /// 视频生成模式(对齐 LibTV;灰显的是占位,后续接)
 const MODES = [
   { value: "t2v", label: "文生视频", description: "仅提示词,不用参考图", icon: Type },
@@ -268,7 +269,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
             kind === "image" ? "frame" : "video",
             d.shotId,
             kind === "image"
-              ? { model: imageModel, size: d.aspectRatio ?? "16:9", quality: d.quality ?? "2k" }
+              ? { model: imageModel, size: d.aspectRatio ?? "16:9", resolution: d.resolution ?? "2K" }
               : {
                   model: videoModel,
                   durationSec: duration,
@@ -301,7 +302,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           kind === "image"
-            ? { prompt, model, imageUrls, size: d.aspectRatio ?? "16:9", quality: d.quality ?? "2k" }
+            ? { prompt, model, imageUrls, size: d.aspectRatio ?? "16:9", resolution: d.resolution ?? "2K" }
             : {
                 prompt,
                 model,
@@ -537,7 +538,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                 <>
                   <Dropdown size="xs" value={imageModel} options={IMAGE_MODELS} onChange={(v) => updateNodeData(id, { model: v })} />
                   <Dropdown size="xs" value={d.aspectRatio ?? "16:9"} options={ASPECTS} onChange={(v) => updateNodeData(id, { aspectRatio: v })} />
-                  <Dropdown size="xs" value={d.quality ?? "2k"} options={IMAGE_QUALITIES} onChange={(v) => updateNodeData(id, { quality: v })} />
+                  <Dropdown size="xs" value={d.resolution ?? "2K"} options={IMAGE_RESOLUTIONS} onChange={(v) => updateNodeData(id, { resolution: v })} />
                 </>
               )}
               {/* 右侧:扩写 / 翻译 / 设置(占位,后续接)+ 发送 */}
