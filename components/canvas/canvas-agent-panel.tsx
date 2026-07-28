@@ -13,7 +13,6 @@ import { useReactFlow } from "@xyflow/react"
 import { gsap } from "gsap"
 import {
   ArrowUp,
-  Eye,
   EyeOff,
   Image as ImageIcon,
   Loader2,
@@ -563,11 +562,28 @@ export function CanvasAgentPanel({
           {refNode && (
             <div className="mb-2 flex flex-wrap gap-1.5">
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-vermilion/30 bg-vermilion/5 py-0.5 pl-1 pr-1.5 text-xs text-ink">
-                {refNodeData.url && refNode.type === "image" ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={refNodeData.url} alt="" className="h-5 w-5 rounded object-cover" />
-                ) : refNode.type === "video" ? (
-                  <Video className="h-3.5 w-3.5 text-vermilion" />
+                {/* 媒体节点(图片/视频)的图标本身是开关:点击在「原图标(附画面)⇄ 灰色闭眼(只传文字)」间切换 */}
+                {refHasMedia ? (
+                  <button
+                    onClick={() => setAttachMedia((v) => !v)}
+                    className="flex items-center justify-center transition-opacity hover:opacity-70"
+                    title={
+                      attachMedia
+                        ? "画面附带:开(图片直附/视频抽关键帧交给模型;发送后自动关闭)"
+                        : "画面附带:关(只传文字快照,点击重新开启)"
+                    }
+                  >
+                    {!attachMedia ? (
+                      <EyeOff className="h-3.5 w-3.5 text-muted-foreground/60" />
+                    ) : refNodeData.url && refNode.type === "image" ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={refNodeData.url} alt="" className="h-5 w-5 rounded object-cover" />
+                    ) : refNode.type === "video" ? (
+                      <Video className="h-3.5 w-3.5 text-vermilion" />
+                    ) : (
+                      <ImageIcon className="h-3.5 w-3.5 text-vermilion" />
+                    )}
+                  </button>
                 ) : refNode.type === "script" ? (
                   <ScrollText className="h-3.5 w-3.5 text-vermilion" />
                 ) : refNode.type === "text" ? (
@@ -575,23 +591,9 @@ export function CanvasAgentPanel({
                 ) : (
                   <ImageIcon className="h-3.5 w-3.5 text-vermilion" />
                 )}
-                <span className="max-w-40 truncate">{refNodeLabel}</span>
-                {refHasMedia && (
-                  <button
-                    onClick={() => setAttachMedia((v) => !v)}
-                    className={cn(
-                      "transition-colors",
-                      attachMedia ? "text-vermilion hover:text-vermilion/70" : "text-muted-foreground/60 hover:text-ink",
-                    )}
-                    title={
-                      attachMedia
-                        ? "画面附带:开(图片直附/视频抽关键帧交给模型;发送后自动关闭)"
-                        : "画面附带:关(只传文字快照,点击重新开启)"
-                    }
-                  >
-                    {attachMedia ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-                  </button>
-                )}
+                <span className={cn("max-w-40 truncate", refHasMedia && !attachMedia && "text-muted-foreground")}>
+                  {refNodeLabel}
+                </span>
                 <button
                   onClick={() => setNodeRef(null)}
                   className="text-muted-foreground transition-colors hover:text-ink"
