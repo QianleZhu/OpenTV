@@ -40,7 +40,7 @@ export function assembleSystemPrompt(input: {
   const nodeContext = input.nodeContext?.trim()
   if (nodeContext) {
     sections.push(
-      `## 用户当前引用的画布节点(快照)\n${nodeContext}\n\n围绕它答疑/优化;需要修改(如把优化后的提示词写回)时调用 update_node(nodeId, prompt/title)——改动实时应用到画布,调用前先说明改了什么。`,
+      `## 用户当前引用的画布节点(快照)\n${nodeContext}\n\n围绕它答疑/优化;需要修改时调用 update_node(nodeId, fields)——fields 严格按上面「可更新字段」规范传、只传要改的字段,改动实时应用到画布;调用前先说明改了什么。`,
     )
   }
 

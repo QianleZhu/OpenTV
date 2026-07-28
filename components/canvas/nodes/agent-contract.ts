@@ -1,0 +1,378 @@
+"use client"
+
+// 节点 ↔ Agent 契约注册表(节点统一对外契约的 Agent 切面)。
+// 每种节点类型声明三件事,接口驱动、按类型扩展:
+//   buildContext — 怎么把该节点序列化成 Agent 可读的快照(每类字段不同)
+//   updateSpec   — 该类型可更新字段的规范(随快照注入 system,Agent 据此传 fields)
+//   applyUpdate  — 怎么把 Agent 传来的 fields 应用回节点(独立节点写 node.data,
+//                  绑定/脚本节点写 Storyboard 记录)
+// 新增节点类型 = 在 NODE_AGENT_CONTRACTS 注册一个契约;Agent 工具(update_node)保持通用。
+
+import type { Edge, Node } from "@xyflow/react"
+import type { ScriptAsset, Shot, StoryboardRecord } from "@/lib/script/types"
+import { patchAssetData, patchShotPrompt } from "./storyboard-store"
+
+/// 契约拿到的最小画布句柄(避免耦合整个 ReactFlow 实例)
+export type AgentRf = {
+  getNode: (id: string) => Node | undefined
+  getEdges: () => Edge[]
+  updateNodeData: (id: string, data: Record<string, unknown>) => void
+}
+
+export type NodeAgentArgs = { node: Node; rf: AgentRf; projectId: string }
+
+export type NodeAgentContract = {
+  /// 类型显示名(chip / 快照标头)
+  label: string
+  /// 序列化节点快照(每类不同:生图=提示词+参考+输出;脚本=资产+分镜清单…)
+  buildContext: (args: NodeAgentArgs) => Promise<string> | string
+  /// 可更新字段规范(注入 system;空串 = 只读类型)
+  updateSpec: string
+  /// 应用更新;返回已应用的字段名(抛错 = 更新失败,错误信息回传 Agent)
+  applyUpdate: (args: NodeAgentArgs & { fields: Record<string, unknown> }) => Promise<string[]> | string[]
+}
+
+/* ───────────────── 公共小工具 ───────────────── */
+
+type MediaData = {
+  title?: string
+  url?: string
+  filename?: string
+  prompt?: string
+  content?: string
+  scriptNodeId?: string
+  assetId?: string
+  shotId?: string
+  model?: string
+  aspectRatio?: string
+  resolution?: string
+  quality?: string
+  duration?: number
+  audio?: boolean
+  uploaded?: boolean
+}
+
+const stripHtml = (html: string) =>
+  String(html).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+
+/// 纯文本(空行分段)→ 文本节点的 HTML 正文
+const textToHtml = (text: string) =>
+  text
+    .split(/\n{2,}/)
+    .map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br/>")}</p>`)
+    .join("")
+
+async function fetchRecord(projectId: string, scriptNodeId: string): Promise<StoryboardRecord | null> {
+  try {
+    const res = await fetch(`/api/projects/${projectId}/storyboard?nodeId=${scriptNodeId}`, { cache: "no-store" })
+    return res.ok ? ((await res.json()) as StoryboardRecord | null) : null
+  } catch {
+    return null
+  }
+}
+
+/// 直接落库某分镜/资产(脚本节点自身没有 store 订阅时用;PATCH 与工作台同一端点)
+async function patchStoryboardDirect(
+  projectId: string,
+  scriptNodeId: string,
+  body: { shotId?: string; shot?: Partial<Shot>; assetId?: string; asset?: Partial<ScriptAsset> },
+): Promise<void> {
+  const res = await fetch(`/api/projects/${projectId}/storyboard`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ nodeId: scriptNodeId, ...body }),
+  })
+  if (!res.ok) throw new Error("写回分镜记录失败")
+}
+
+/// 连线输入的通用序列化(文本给摘录,媒体给名称)
+function inputsOf(node: Node, rf: AgentRf): string[] {
+  return rf
+    .getEdges()
+    .filter((e) => e.target === node.id)
+    .map((e) => rf.getNode(e.source))
+    .filter((n): n is Node => !!n)
+    .map((n) => {
+      const dd = (n.data ?? {}) as MediaData
+      if (n.type === "text") {
+        const t = stripHtml(dd.content ?? "")
+        return `- 文本:「${t.slice(0, 120)}${t.length > 120 ? "…" : ""}」`
+      }
+      const label = NODE_AGENT_CONTRACTS[n.type ?? ""]?.label ?? n.type
+      return `- ${label}:${dd.title || dd.filename || "未命名"}${dd.url ? "(有内容)" : ""}`
+    })
+}
+
+const pickEnum = (v: unknown, allowed: string[]) =>
+  typeof v === "string" && allowed.includes(v) ? v : undefined
+
+/* ───────────────── 图片 / 视频(独立 + 绑定资产/分镜) ───────────────── */
+
+async function mediaContext(kind: "image" | "video", { node, rf, projectId }: NodeAgentArgs): Promise<string> {
+  const d = (node.data ?? {}) as MediaData
+  const contract = kind === "image" ? imageContract : videoContract
+  const lines = [`节点:${d.title || contract.label}(nodeId: ${node.id},类型: ${contract.label})`]
+
+  let prompt = d.prompt ?? ""
+  let output = d.url ?? ""
+  if (d.scriptNodeId && (d.assetId || d.shotId)) {
+    const rec = await fetchRecord(projectId, d.scriptNodeId)
+    if (rec && d.assetId) {
+      const a = rec.assets.find((x) => x.id === d.assetId)
+      if (a) {
+        lines.push(`绑定:资产设定图「${a.name}」(${a.kind};描述:${(a.description ?? "").slice(0, 120)})`)
+        prompt = a.imagePrompt ?? ""
+        output = a.imageUrl ?? ""
+      }
+    } else if (rec && d.shotId) {
+      const s = rec.shots.find((x) => x.id === d.shotId)
+      if (s) {
+        lines.push(
+          `绑定:分镜 #${s.id}(${kind === "image" ? "分镜图" : "分镜视频"};时长 ${s.duration ?? "?"}s;画面:${(s.scene ?? "").slice(0, 120)})`,
+        )
+        prompt = (kind === "image" ? s.imagePrompt : s.videoPrompt) ?? ""
+        output = (kind === "image" ? s.frameUrl : s.videoUrl) ?? ""
+      }
+    }
+  }
+  if (prompt) lines.push(`当前提示词:\n${prompt.slice(0, 2500)}`)
+
+  const params: string[] = []
+  if (d.model) params.push(`模型 ${d.model}`)
+  if (d.aspectRatio) params.push(`画幅 ${d.aspectRatio}`)
+  if (kind === "image" && d.resolution) params.push(`画质 ${d.resolution}`)
+  if (kind === "video") {
+    if (d.quality) params.push(`分辨率 ${d.quality}`)
+    if (d.duration) params.push(`时长 ${d.duration}s`)
+    params.push(`音频 ${(d.audio ?? true) ? "开" : "关"}`)
+  }
+  if (params.length) lines.push(`参数:${params.join(" · ")}`)
+
+  const inputs = inputsOf(node, rf)
+  if (inputs.length) lines.push(`接收的输入(连线):\n${inputs.join("\n")}`)
+  lines.push(output ? `已有输出:${output}` : "尚未生成输出")
+  return lines.join("\n")
+}
+
+/// prompt 写回:独立节点 → node.data;绑定 → Storyboard(store 有缓存走 store,兜底直连 API)
+function applyMediaPrompt(kind: "image" | "video", args: NodeAgentArgs, prompt: string) {
+  const d = (args.node.data ?? {}) as MediaData
+  if (d.scriptNodeId && d.assetId) {
+    patchAssetData(d.scriptNodeId, d.assetId, { imagePrompt: prompt })
+  } else if (d.scriptNodeId && d.shotId) {
+    patchShotPrompt(d.scriptNodeId, d.shotId, kind === "image" ? { imagePrompt: prompt } : { videoPrompt: prompt })
+  } else {
+    args.rf.updateNodeData(args.node.id, { prompt })
+  }
+}
+
+const imageContract: NodeAgentContract = {
+  label: "AI 生图",
+  buildContext: (args) => mediaContext("image", args),
+  updateSpec: `- prompt?: string —— 生图提示词全文(整体替换;绑定资产/分镜图时写回对应记录)
+- title?: string —— 节点标题
+- aspectRatio?: "16:9" | "9:16" | "1:1" —— 画幅
+- resolution?: "1K" | "2K" | "4K" —— 画质`,
+  applyUpdate: (args) => {
+    const { fields, rf, node } = args
+    const applied: string[] = []
+    if (typeof fields.prompt === "string") {
+      applyMediaPrompt("image", args, fields.prompt)
+      applied.push("prompt")
+    }
+    if (typeof fields.title === "string") {
+      rf.updateNodeData(node.id, { title: fields.title.slice(0, 60) })
+      applied.push("title")
+    }
+    const aspect = pickEnum(fields.aspectRatio, ["16:9", "9:16", "1:1"])
+    if (aspect) {
+      rf.updateNodeData(node.id, { aspectRatio: aspect })
+      applied.push("aspectRatio")
+    }
+    const resolution = pickEnum(fields.resolution, ["1K", "2K", "4K"])
+    if (resolution) {
+      rf.updateNodeData(node.id, { resolution })
+      applied.push("resolution")
+    }
+    return applied
+  },
+}
+
+const videoContract: NodeAgentContract = {
+  label: "AI 生视频",
+  buildContext: (args) => mediaContext("video", args),
+  updateSpec: `- prompt?: string —— 视频运动提示词全文(整体替换;绑定分镜时写回分镜记录)
+- title?: string —— 节点标题
+- duration?: number —— 时长(4–15 秒整数)
+- aspectRatio?: "16:9" | "9:16" | "1:1" —— 画幅
+- quality?: "480p" | "720p" | "1080p" —— 分辨率
+- audio?: boolean —— 是否生成音频`,
+  applyUpdate: (args) => {
+    const { fields, rf, node } = args
+    const d = (node.data ?? {}) as MediaData
+    const applied: string[] = []
+    if (typeof fields.prompt === "string") {
+      applyMediaPrompt("video", args, fields.prompt)
+      applied.push("prompt")
+    }
+    if (typeof fields.title === "string") {
+      rf.updateNodeData(node.id, { title: fields.title.slice(0, 60) })
+      applied.push("title")
+    }
+    if (typeof fields.duration === "number") {
+      const duration = Math.min(15, Math.max(4, Math.round(fields.duration)))
+      if (d.scriptNodeId && d.shotId) patchShotPrompt(d.scriptNodeId, d.shotId, { duration })
+      else rf.updateNodeData(node.id, { duration })
+      applied.push("duration")
+    }
+    const aspect = pickEnum(fields.aspectRatio, ["16:9", "9:16", "1:1"])
+    if (aspect) {
+      rf.updateNodeData(node.id, { aspectRatio: aspect })
+      applied.push("aspectRatio")
+    }
+    const quality = pickEnum(fields.quality, ["480p", "720p", "1080p"])
+    if (quality) {
+      rf.updateNodeData(node.id, { quality })
+      applied.push("quality")
+    }
+    if (typeof fields.audio === "boolean") {
+      rf.updateNodeData(node.id, { audio: fields.audio })
+      applied.push("audio")
+    }
+    return applied
+  },
+}
+
+/* ───────────────── 文本 ───────────────── */
+
+const textContract: NodeAgentContract = {
+  label: "文本",
+  buildContext: ({ node }) => {
+    const d = (node.data ?? {}) as MediaData
+    const content = stripHtml(d.content ?? "")
+    return [
+      `节点:${d.title || "文本"}(nodeId: ${node.id},类型: 文本)`,
+      content ? `正文:\n${content.slice(0, 2000)}` : "正文为空",
+    ].join("\n")
+  },
+  updateSpec: `- content?: string —— 正文(纯文本,空行分段;整体替换)
+- title?: string —— 节点标题`,
+  applyUpdate: ({ fields, rf, node }) => {
+    const applied: string[] = []
+    if (typeof fields.content === "string") {
+      rf.updateNodeData(node.id, { content: textToHtml(fields.content) })
+      applied.push("content")
+    }
+    if (typeof fields.title === "string") {
+      rf.updateNodeData(node.id, { title: fields.title.slice(0, 60) })
+      applied.push("title")
+    }
+    return applied
+  },
+}
+
+/* ───────────────── 脚本生成器 ───────────────── */
+
+const scriptContract: NodeAgentContract = {
+  label: "脚本生成器",
+  buildContext: async ({ node, projectId }) => {
+    const rec = await fetchRecord(projectId, node.id)
+    if (!rec) return `节点:脚本生成器(nodeId: ${node.id})——还没有生成记录`
+    const lines = [
+      `节点:脚本生成器(nodeId: ${node.id},状态: ${rec.status},阶段: ${rec.stage})`,
+      rec.story ? `剧本梗概:\n${rec.story.slice(0, 800)}${rec.story.length > 800 ? "…" : ""}` : "",
+      `资产 ${rec.assets.length} 个(${rec.assets.filter((a) => a.imageUrl).length} 有设定图):`,
+      ...rec.assets.map(
+        (a) =>
+          `- [${a.id}] ${a.kind === "character" ? "角色" : a.kind === "scene" ? "场景" : "道具"}·${a.name}${a.imageUrl ? "(有图)" : ""}${a.description ? `:${a.description.slice(0, 60)}` : ""}`,
+      ),
+      `分镜 ${rec.shots.length} 个(${rec.shots.filter((s) => s.videoPrompt).length} 已合成提示词):`,
+      ...rec.shots
+        .slice(0, 30)
+        .map(
+          (s) =>
+            `- [${s.id}] ${s.duration ?? "?"}s·${s.shotSize ?? "?"}·${s.videoPrompt ? "已合成" : "未合成"}·${(s.scene ?? "").slice(0, 60)}`,
+        ),
+      rec.shots.length > 30 ? `…(共 ${rec.shots.length} 镜,余略)` : "",
+    ]
+    return lines.filter(Boolean).join("\n")
+  },
+  updateSpec: `按需传其一(一次改一个对象,多处修改分多次调用):
+- shot?: { id: string(镜号,必填), scene?, duration?(4-15), shotSize?, mood?, dialogue?, sfx?, camera?, imagePrompt?(分镜图提示词), videoPrompt?(视频运动提示词) }
+- asset?: { id: string(资产 id,必填,见快照方括号), name?, description?, imagePrompt?(设定图生图提示词) }`,
+  applyUpdate: async ({ fields, node, projectId }) => {
+    const applied: string[] = []
+    const shot = fields.shot as (Partial<Shot> & { id?: string }) | undefined
+    const asset = fields.asset as (Partial<ScriptAsset> & { id?: string }) | undefined
+    if (shot?.id) {
+      const { id, ...patch } = shot
+      if (typeof patch.duration === "number") patch.duration = Math.min(15, Math.max(4, Math.round(patch.duration)))
+      await patchStoryboardDirect(projectId, node.id, { shotId: id, shot: patch })
+      applied.push(`shot#${id}(${Object.keys(patch).join(",")})`)
+    }
+    if (asset?.id) {
+      const { id, ...patch } = asset
+      await patchStoryboardDirect(projectId, node.id, { assetId: id, asset: patch })
+      applied.push(`asset#${id}(${Object.keys(patch).join(",")})`)
+    }
+    if (applied.length === 0) throw new Error("fields 里没有可应用的 shot/asset(需带 id)")
+    return applied
+  },
+}
+
+/* ───────────────── 组壳(只读) ───────────────── */
+
+const shellContract = (label: string): NodeAgentContract => ({
+  label,
+  buildContext: async ({ node, projectId }) => {
+    const d = (node.data ?? {}) as { scriptNodeId?: string; kind?: string; title?: string }
+    const rec = d.scriptNodeId ? await fetchRecord(projectId, d.scriptNodeId) : null
+    const done = !rec
+      ? "?"
+      : d.kind === "frames"
+        ? `${rec.shots.filter((s) => s.frameUrl).length}/${rec.shots.length}`
+        : d.kind === "videos"
+          ? `${rec.shots.filter((s) => s.videoUrl).length}/${rec.shots.length}`
+          : `${rec.assets.filter((a) => a.imageUrl).length}/${rec.assets.length}`
+    return `节点:${d.title || label}(nodeId: ${node.id},类型: ${label},只读容器)——已生成 ${done}。要改具体内容请引用组内的单个节点或脚本生成器。`
+  },
+  updateSpec: "",
+  applyUpdate: () => {
+    throw new Error("组壳是只读容器,不支持更新;请引用组内单个节点")
+  },
+})
+
+/* ───────────────── 注册表 ───────────────── */
+
+export const NODE_AGENT_CONTRACTS: Record<string, NodeAgentContract> = {
+  text: textContract,
+  script: scriptContract,
+  image: imageContract,
+  video: videoContract,
+  audio: {
+    label: "音频",
+    buildContext: ({ node }) => {
+      const d = (node.data ?? {}) as MediaData
+      return `节点:${d.title || d.filename || "音频"}(nodeId: ${node.id},类型: 音频)${d.url ? "——已有内容" : "——为空"}`
+    },
+    updateSpec: `- title?: string —— 节点标题`,
+    applyUpdate: ({ fields, rf, node }) => {
+      if (typeof fields.title !== "string") return []
+      rf.updateNodeData(node.id, { title: fields.title.slice(0, 60) })
+      return ["title"]
+    },
+  },
+  shotGroup: shellContract("分镜组"),
+  assetGroup: shellContract("资产组"),
+  // 旧类型别名(历史画布)
+  assetImage: imageContract,
+  shotFrame: imageContract,
+  shotVideo: videoContract,
+}
+
+export function contractFor(node: Node | undefined): NodeAgentContract | undefined {
+  return node ? NODE_AGENT_CONTRACTS[node.type ?? ""] : undefined
+}

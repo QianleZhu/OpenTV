@@ -29,7 +29,7 @@ import {
   UserRound,
   Wand2,
 } from "lucide-react"
-import { patchAssetData, patchShotPrompt } from "./nodes/storyboard-store"
+import { contractFor } from "./nodes/agent-contract"
 import { DEFAULT_AGENT_CONFIG, type AgentConfigData } from "@/lib/agent/config"
 import { useSession } from "@/lib/auth-client"
 import { cn } from "@/lib/utils"
@@ -97,104 +97,21 @@ export function CanvasAgentPanel({
     if (selectedNodeId) setNodeRef(selectedNodeId)
   }
   const refNode = nodeRef ? rf.getNode(nodeRef) : undefined
-  const refNodeData = (refNode?.data ?? {}) as {
-    title?: string
-    url?: string
-    filename?: string
-    prompt?: string
-    content?: string
-    scriptNodeId?: string
-    assetId?: string
-    shotId?: string
-    model?: string
-    aspectRatio?: string
-    resolution?: string
-    quality?: string
-    duration?: number
-  }
-  const NODE_TYPE_LABEL: Record<string, string> = {
-    text: "文本",
-    script: "脚本生成器",
-    image: "图片",
-    video: "视频",
-    audio: "音频",
-    shotGroup: "分镜组",
-    assetGroup: "资产组",
-  }
-  const refNodeLabel =
-    refNodeData.title || refNodeData.filename || NODE_TYPE_LABEL[refNode?.type ?? ""] || "节点"
+  const refNodeData = (refNode?.data ?? {}) as { title?: string; url?: string; filename?: string }
+  const refContract = contractFor(refNode)
+  const refNodeLabel = refNodeData.title || refNodeData.filename || refContract?.label || "节点"
 
-  /// 序列化节点快照(提示词 / 输入 / 输出 / 参数;绑定分镜/资产则读 Storyboard 记录)
+  /// 节点快照(契约驱动:每类节点自己决定怎么序列化)+ 该类型的更新规范
   async function buildNodeContext(): Promise<string | undefined> {
     if (!nodeRef) return undefined
     const node = rf.getNode(nodeRef)
-    if (!node) return undefined
-    const d = node.data as typeof refNodeData
-    const typeLabel = NODE_TYPE_LABEL[node.type ?? ""] ?? node.type
-    const lines: string[] = [`节点:${d.title || typeLabel}(nodeId: ${node.id},类型: ${typeLabel})`]
-
-    let prompt = d.prompt ?? ""
-    let output = d.url ?? ""
-    if (d.scriptNodeId && (d.assetId || d.shotId)) {
-      try {
-        const rec = (await fetch(`/api/projects/${projectId}/storyboard?nodeId=${d.scriptNodeId}`, {
-          cache: "no-store",
-        }).then((r) => (r.ok ? r.json() : null))) as {
-          assets?: { id: string; name: string; kind: string; imagePrompt?: string; imageUrl?: string }[]
-          shots?: { id: string; duration?: number; scene?: string; imagePrompt?: string; videoPrompt?: string; frameUrl?: string; videoUrl?: string }[]
-        } | null
-        if (rec && d.assetId) {
-          const a = rec.assets?.find((x) => x.id === d.assetId)
-          if (a) {
-            lines.push(`绑定:资产设定图「${a.name}」(${a.kind})`)
-            prompt = a.imagePrompt ?? ""
-            output = a.imageUrl ?? ""
-          }
-        } else if (rec && d.shotId) {
-          const s = rec.shots?.find((x) => x.id === d.shotId)
-          if (s) {
-            lines.push(
-              `绑定:分镜 #${s.id}(${node.type === "image" ? "分镜图" : "分镜视频"};时长 ${s.duration ?? "?"}s;画面:${(s.scene ?? "").slice(0, 120)})`,
-            )
-            prompt = (node.type === "image" ? s.imagePrompt : s.videoPrompt) ?? ""
-            output = (node.type === "image" ? s.frameUrl : s.videoUrl) ?? ""
-          }
-        }
-      } catch {
-        /* 记录读取失败:退回节点自身数据 */
-      }
-    }
-
-    if (node.type === "text") {
-      const content = String(d.content ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
-      if (content) lines.push(`文本内容:\n${content.slice(0, 1500)}`)
-    }
-    if (prompt) lines.push(`当前提示词:\n${prompt}`)
-
-    const params: string[] = []
-    if (d.model) params.push(`模型 ${d.model}`)
-    if (d.aspectRatio) params.push(`画幅 ${d.aspectRatio}`)
-    if (d.resolution) params.push(`画质 ${d.resolution}`)
-    if (d.quality) params.push(`分辨率 ${d.quality}`)
-    if (d.duration) params.push(`时长 ${d.duration}s`)
-    if (params.length > 0) lines.push(`参数:${params.join(" · ")}`)
-
-    const inputs = rf
-      .getEdges()
-      .filter((e) => e.target === node.id)
-      .map((e) => rf.getNode(e.source))
-      .filter((n): n is NonNullable<typeof n> => !!n)
-      .map((n) => {
-        const dd = n.data as typeof refNodeData
-        if (n.type === "text") {
-          const t = String(dd.content ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
-          return `- 文本:「${t.slice(0, 120)}${t.length > 120 ? "…" : ""}」`
-        }
-        return `- ${NODE_TYPE_LABEL[n.type ?? ""] ?? n.type}:${dd.title || dd.filename || "未命名"}${dd.url ? "(有内容)" : ""}`
-      })
-    if (inputs.length > 0) lines.push(`接收的输入(连线进来):\n${inputs.join("\n")}`)
-    lines.push(output ? `已有输出:${output}` : "尚未生成输出")
-    return lines.join("\n")
+    const contract = contractFor(node)
+    if (!node || !contract) return undefined
+    const snapshot = await contract.buildContext({ node, rf, projectId })
+    const spec = contract.updateSpec.trim()
+    return spec
+      ? `${snapshot}\n\n可更新字段(update_node 的 fields 规范,只传要改的字段):\n${spec}`
+      : `${snapshot}\n\n(此节点只读,不支持 update_node)`
   }
 
   const { messages, sendMessage, status, setMessages, stop, regenerate, addToolOutput } = useChat({
@@ -207,41 +124,32 @@ export function CanvasAgentPanel({
         if (d.kind === "retrying") setAgentNotice(`网络超时,正在重试(${d.attempt}/${d.max})…`)
       }
     },
-    // update_node 是客户端工具:画布侧执行(实时生效、随画布自动保存;绑定实体落 Storyboard)
-    onToolCall: ({ toolCall }) => {
+    // update_node 是客户端工具:按节点类型的契约(agent-contract)应用 fields——
+    // 独立节点写 node.data,绑定/脚本节点落 Storyboard;每类可更新字段见其 updateSpec
+    onToolCall: async ({ toolCall }) => {
       if (toolCall.toolName !== "update_node") return
-      const input = toolCall.input as { nodeId?: string; prompt?: string; title?: string }
+      const input = toolCall.input as { nodeId?: string; fields?: Record<string, unknown> }
       // 自动续跑请求要带上会话/模型(否则续请求落回默认会话)
       const continueOptions = { body: { model, thinking, sessionId: activeSessionId } }
+      const reply = (output: unknown) =>
+        void addToolOutput({ tool: "update_node", toolCallId: toolCall.toolCallId, output, options: continueOptions })
+
       const node = input.nodeId ? rf.getNode(input.nodeId) : undefined
-      if (!node) {
-        void addToolOutput({
-          tool: "update_node",
-          toolCallId: toolCall.toolCallId,
-          output: { ok: false, error: "节点不存在(可能已被删除)" },
-          options: continueOptions,
-        })
-        return
+      const contract = contractFor(node)
+      if (!node || !contract) return reply({ ok: false, error: "节点不存在(可能已被删除)" })
+      if (!input.fields || typeof input.fields !== "object") {
+        return reply({ ok: false, error: "缺少 fields(按快照附带的更新规范传要改的字段)" })
       }
-      const dd = node.data as typeof refNodeData
-      const applied: string[] = []
-      if (typeof input.prompt === "string") {
-        if (dd.scriptNodeId && dd.assetId) patchAssetData(dd.scriptNodeId, dd.assetId, { imagePrompt: input.prompt })
-        else if (dd.scriptNodeId && dd.shotId)
-          patchShotPrompt(dd.scriptNodeId, dd.shotId, node.type === "image" ? { imagePrompt: input.prompt } : { videoPrompt: input.prompt })
-        else rf.updateNodeData(node.id, { prompt: input.prompt })
-        applied.push("prompt")
+      try {
+        const applied = await contract.applyUpdate({ node, rf, projectId, fields: input.fields })
+        reply(
+          applied.length > 0
+            ? { ok: true, applied }
+            : { ok: false, error: "没有可应用的字段(检查字段名/取值是否符合该节点的更新规范)" },
+        )
+      } catch (e) {
+        reply({ ok: false, error: e instanceof Error ? e.message : "更新失败" })
       }
-      if (typeof input.title === "string") {
-        rf.updateNodeData(node.id, { title: input.title })
-        applied.push("title")
-      }
-      void addToolOutput({
-        tool: "update_node",
-        toolCallId: toolCall.toolCallId,
-        output: { ok: true, applied },
-        options: continueOptions,
-      })
     },
   })
 

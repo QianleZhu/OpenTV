@@ -37,15 +37,17 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
           }),
         }
       : {}),
-    // 客户端工具(无 execute):画布侧执行——用户引用了画布节点时,Agent 用它把
-    // 优化后的提示词/标题写回该节点(实时生效,随画布自动保存;绑定分镜/资产则落 Storyboard)
+    // 客户端工具(无 execute):画布侧按「节点类型契约」执行——每类节点可更新的字段不同
+    // (生图=提示词/画幅/画质;视频=运动提示词/时长/音频;文本=正文;脚本=某镜/某资产的字段…),
+    // 具体规范随节点快照注入 system(「可更新字段」一节),fields 按该规范传。
     update_node: tool({
       description:
-        "更新用户当前引用的画布节点:替换其提示词(prompt)和/或标题(title)。仅在用户引用了节点且明确希望修改时使用;调用前先在回复里说明你改了什么、为什么。",
+        "更新用户当前引用的画布节点。fields 的可用字段随节点类型不同——严格按 system 里节点快照附带的「可更新字段」规范传,只传要改的字段。仅在用户明确希望修改时使用;调用前先在回复里说明改了什么、为什么。",
       inputSchema: z.object({
         nodeId: z.string().min(1).describe("节点 id(见 system 的节点快照)"),
-        prompt: z.string().max(8000).optional().describe("新的提示词全文(整体替换)"),
-        title: z.string().max(60).optional().describe("新标题(可选)"),
+        fields: z
+          .record(z.string(), z.unknown())
+          .describe("要更新的字段(形状见 system 中该节点的「可更新字段」规范)"),
       }),
     }),
     plan_todos: tool({
