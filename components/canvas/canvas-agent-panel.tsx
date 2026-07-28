@@ -13,6 +13,8 @@ import { useReactFlow } from "@xyflow/react"
 import { gsap } from "gsap"
 import {
   ArrowUp,
+  Eye,
+  EyeOff,
   Image as ImageIcon,
   Loader2,
   PanelRightClose,
@@ -101,6 +103,21 @@ export function CanvasAgentPanel({
   const refNodeData = (refNode?.data ?? {}) as { title?: string; url?: string; filename?: string }
   const refContract = contractFor(refNode)
   const refNodeLabel = refNodeData.title || refNodeData.filename || refContract?.label || "节点"
+
+  // 画面附带开关(眼睛):只对带资源产出的节点(图片/视频,即契约有 getOutput)显示。
+  // 开 = 发送时真喂画面(图片直附 / 视频抽关键帧);关 = 只传文字快照。
+  // 引用到新节点时默认开;成功附带过一次后自动合上——同一画面已进对话历史,
+  // 后续消息没必要重复传图/重复抽帧(点眼睛可随时再开)。
+  const [attachMedia, setAttachMedia] = useState(true)
+  const [prevNodeRef, setPrevNodeRef] = useState<string | null>(null)
+  if (nodeRef !== prevNodeRef) {
+    setPrevNodeRef(nodeRef)
+    if (nodeRef) setAttachMedia(true)
+  }
+  const refHasMedia = !!refContract?.getOutput
+
+  // 视频关键帧缓存(videoUrl → 帧列表):同一视频再次开眼时不重复抽帧
+  const keyframeCache = useRef<Map<string, { url: string; timestampSec: number }[]>>(new Map())
 
   /// 节点快照(契约驱动:每类节点自己决定怎么序列化)+ 该类型的更新规范
   async function buildNodeContext(): Promise<string | undefined> {
@@ -306,33 +323,42 @@ export function CanvasAgentPanel({
     // 节点引用:发送时序列化快照(提示词/输入/输出),Agent 据此答疑/优化/update_node 写回
     let nodeContext = await buildNodeContext().catch(() => undefined)
 
-    // 视觉附加:模型支持视觉时,把引用节点的产出真喂给模型——
+    // 视觉附加:眼睛开 + 模型支持视觉时,把引用节点的产出真喂给模型——
     // 图片直接附;视频抽关键帧(lib/media/keyframes:感知哈希最大差异采样)附
-    if (nodeRef && chatModelVision(model)) {
+    if (nodeRef && attachMedia && chatModelVision(model)) {
       try {
         const node = rf.getNode(nodeRef)
         const out = node ? await contractFor(node)?.getOutput?.({ node, rf, projectId }) : null
+        let attached = false
         if (out?.kind === "image") {
           files.push({ type: "file", url: out.url, mediaType: "image/png", filename: "节点输出图" })
           nodeContext = `${nodeContext ?? ""}\n(该节点的输出图已作为图片附件附上)`
+          attached = true
         } else if (out?.kind === "video") {
-          setAgentNotice("正在抽取视频关键帧…")
-          const res = await fetch(`/api/projects/${projectId}/keyframes`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ videoUrl: out.url, count: 4 }),
-          })
-          const j = (await res.json().catch(() => null)) as
-            | { frames?: { url: string; timestampSec: number }[] }
-            | null
-          const frames = j?.frames ?? []
+          let frames = keyframeCache.current.get(out.url)
+          if (!frames) {
+            setAgentNotice("正在抽取视频关键帧…")
+            const res = await fetch(`/api/projects/${projectId}/keyframes`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ videoUrl: out.url, count: 4 }),
+            })
+            const j = (await res.json().catch(() => null)) as
+              | { frames?: { url: string; timestampSec: number }[] }
+              | null
+            frames = j?.frames ?? []
+            if (frames.length > 0) keyframeCache.current.set(out.url, frames)
+          }
           for (const f of frames) {
             files.push({ type: "file", url: f.url, mediaType: "image/jpeg", filename: `关键帧@${f.timestampSec}s` })
           }
           if (frames.length > 0) {
             nodeContext = `${nodeContext ?? ""}\n(已附上该视频的 ${frames.length} 张关键帧作为图片附件,按时间顺序:${frames.map((f) => `${f.timestampSec}s`).join(" / ")})`
+            attached = true
           }
         }
+        // 画面已进对话历史 → 自动合上眼睛,后续消息不再重复附带
+        if (attached) setAttachMedia(false)
       } catch {
         /* 视觉附加失败:退回纯文本快照,不阻塞发送 */
       }
@@ -368,6 +394,7 @@ export function CanvasAgentPanel({
     setMessages([])
     setInput("")
     setReferencedSkills([])
+    setAttachMedia(true) // 新对话没有历史画面,引用的媒体节点重新附带一次
   }
 
   const lastMsg = messages[messages.length - 1]
@@ -549,6 +576,22 @@ export function CanvasAgentPanel({
                   <ImageIcon className="h-3.5 w-3.5 text-vermilion" />
                 )}
                 <span className="max-w-40 truncate">{refNodeLabel}</span>
+                {refHasMedia && (
+                  <button
+                    onClick={() => setAttachMedia((v) => !v)}
+                    className={cn(
+                      "transition-colors",
+                      attachMedia ? "text-vermilion hover:text-vermilion/70" : "text-muted-foreground/60 hover:text-ink",
+                    )}
+                    title={
+                      attachMedia
+                        ? "画面附带:开(图片直附/视频抽关键帧交给模型;发送后自动关闭)"
+                        : "画面附带:关(只传文字快照,点击重新开启)"
+                    }
+                  >
+                    {attachMedia ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                  </button>
+                )}
                 <button
                   onClick={() => setNodeRef(null)}
                   className="text-muted-foreground transition-colors hover:text-ink"
