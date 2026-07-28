@@ -18,6 +18,8 @@ import {
   Bookmark,
   Camera,
   Check,
+  ChevronDown,
+  Clapperboard,
   Copy,
   Crop,
   Download,
@@ -86,6 +88,9 @@ type MediaData = {
   duration?: number
   audio?: boolean
   uploaded?: boolean // 右键上传的展示节点(非 AI 生成节点):不显示 composer
+  // 画面推演/图生图:固化的源参考图(不依赖连线读取,绑定源图也能用)
+  seedUrl?: string
+  seedName?: string
   // 绑定(来自脚本节点的实体):有绑定则数据源是 Storyboard 记录
   scriptNodeId?: string
   assetId?: string
@@ -98,6 +103,22 @@ const ASPECTS = ["16:9", "9:16", "1:1"].map((v) => ({ value: v, label: v }))
 const QUALITIES = ["480p", "720p", "1080p"].map((v) => ({ value: v, label: v })) // 视频分辨率
 const IMAGE_RESOLUTIONS = ["1K", "2K", "4K"].map((v) => ({ value: v, label: v })) // 生图画质(resolution)
 /// 视频生成模式(对齐 LibTV;灰显的是占位,后续接)
+/// 画面推演:以源图为参考、图生图,基于物理逻辑推进/回溯时间(对齐 LibTV「九宫格」里的画面推演)
+const EVOLVE_PRESETS = [
+  {
+    key: "after3",
+    label: "画面推演 · 3秒后",
+    prompt:
+      "参考这张图,基于物理逻辑与场景动势,推演 3 秒后的画面:主体动作的自然延续与必然结果(惯性、受力、运动轨迹),环境随之演变(烟尘/水花/光影/碎屑的延续),保持角色、场景、配色与画风完全一致,只推进时间,不改设定。",
+  },
+  {
+    key: "before5",
+    label: "画面推演 · 5秒前",
+    prompt:
+      "参考这张图,基于物理逻辑,回溯推演 5 秒前的画面:导致当前状态的前一刻(动作起因、主体所处的上一姿态与位置、环境的前序状态),保持角色、场景、配色与画风完全一致,只回溯时间,不改设定。",
+  },
+]
+
 const MODES = [
   { value: "t2v", label: "文生视频", description: "仅提示词,不用参考图", icon: Type },
   { value: "ref", label: "全能参考", description: "参考图锁形象 / 场景", icon: ImagePlay },
@@ -160,7 +181,7 @@ const CONFIG: Record<
 }
 
 function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }) {
-  const { updateNodeData, addNodes, getNode, setNodes, setEdges } = useReactFlow()
+  const { updateNodeData, addNodes, addEdges, getNode, setNodes, setEdges } = useReactFlow()
   const { projectId } = useCanvas()
   const d = (data ?? {}) as MediaData
   const cfg = CONFIG[kind]
@@ -171,6 +192,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null) // 右键菜单
   const [preview, setPreview] = useState(false) // 预览 lightbox
   const [annotate, setAnnotate] = useState(false) // 标注编辑
+  const [evolveOpen, setEvolveOpen] = useState(false) // 画面推演下拉
   // 标题本地缓冲:本组件订阅多路数据(连线/共享缓存),重渲频繁,直写 node.data 会打断
   // 输入法组合(表现为只留最后一个字)。失焦才提交;外部改动时渲染期同步(React 官方模式)。
   const [titleDraft, setTitleDraft] = useState(((data ?? {}) as MediaData).title ?? "")
@@ -214,13 +236,19 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   // 输入 = 连线(独立节点):图片节点 → 参考图;文本节点 → 提示词兜底
   const connections = useNodeConnections({ handleType: "target", id })
   const sources = useNodesData(connections.map((c) => c.source))
-  const edgeRefs = sources
+  const connRefs = sources
     .filter((s) => s?.type === "image")
     .map((s) => {
       const dd = (s?.data ?? {}) as MediaData
       return dd.url ? { url: dd.url, name: dd.title || dd.filename || "图片" } : null
     })
     .filter((x): x is { url: string; name: string } => !!x)
+  // 参考图 = 固化的 seedUrl(画面推演/图生图源图,绑定源也能用)+ 连线来的图片,去重
+  const edgeRefs = (() => {
+    const seed = d.seedUrl ? [{ url: d.seedUrl, name: d.seedName ?? "源图" }] : []
+    const seen = new Set<string>()
+    return [...seed, ...connRefs].filter((r) => (seen.has(r.url) ? false : (seen.add(r.url), true)))
+  })()
   const inputText = sources
     .filter((s) => s?.type === "text")
     .map((s) => (((s?.data as { content?: string } | undefined)?.content) ?? "").replace(/<[^>]+>/g, " ").trim())
@@ -398,6 +426,28 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
     await onFile(new File([blob], "annotated.png", { type: "image/png" }))
   }
 
+  // 画面推演:以本图为源,右侧拉出一个图生图节点(源图作参考 + 预设推演提示词),连线
+  function spawnEvolve(preset: (typeof EVOLVE_PRESETS)[number]) {
+    if (!url) return
+    setMenu(null)
+    const pos = getNode(id)?.position ?? { x: 0, y: 0 }
+    const newId = crypto.randomUUID()
+    addNodes({
+      id: newId,
+      type: "image",
+      position: { x: pos.x + (kind === "video" ? 380 : 320) + 140, y: pos.y },
+      data: {
+        title: preset.label,
+        prompt: preset.prompt,
+        seedUrl: url, // 固化源图作参考(绑定源也适用)
+        seedName: title,
+        aspectRatio: d.aspectRatio ?? "16:9",
+        resolution: d.resolution ?? "2K",
+      },
+    })
+    addEdges({ id: `e-${id}-${newId}`, source: id, target: newId, type: "flow", zIndex: -1 })
+  }
+
   return (
     // 外层容器不裁剪:端点圆球露在节点外;工具栏/composer 定位在这一层
     <div
@@ -423,6 +473,40 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                 {t.label}
               </button>
             ))}
+            {/* 画面推演(仅图片):图生图,基于物理逻辑推进/回溯时间 */}
+            {kind === "image" && (
+              <div className="relative">
+                <button
+                  onClick={() => setEvolveOpen((o) => !o)}
+                  className="flex h-7 items-center gap-1 rounded-md px-2 text-xs text-ink transition-colors hover:bg-accent"
+                  title="画面推演"
+                >
+                  <Clapperboard className="h-3.5 w-3.5" />
+                  画面推演
+                  <ChevronDown className="h-3 w-3" />
+                </button>
+                {evolveOpen && (
+                  <>
+                    <div className="fixed inset-0 z-[70]" onClick={() => setEvolveOpen(false)} />
+                    <div className="absolute left-0 top-full z-[71] mt-1 w-44 rounded-xl border border-border bg-card p-1 shadow-xl">
+                      {EVOLVE_PRESETS.map((p) => (
+                        <button
+                          key={p.key}
+                          onClick={() => {
+                            setEvolveOpen(false)
+                            spawnEvolve(p)
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink transition-colors hover:bg-accent"
+                        >
+                          <Clapperboard className="h-3.5 w-3.5 text-muted-foreground" />
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
             <span className="mx-1 h-5 w-px bg-border" />
             {kind === "image" && (
               <button
