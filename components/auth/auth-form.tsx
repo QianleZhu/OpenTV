@@ -212,11 +212,12 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
 
   return (
     <div className="flex w-full max-w-md flex-col">
-      <Link
-        href="/"
-        className="mb-10 font-serif text-2xl tracking-tight lg:hidden"
-      >
-        Inspira
+      <Link href="/" className="mb-10 flex items-center gap-2.5 lg:hidden">
+        <span className="relative flex h-4 w-4 items-center justify-center">
+          <span className="absolute inset-0 rounded-full border border-vermilion" />
+          <span className="h-1.5 w-1.5 rounded-full bg-vermilion" />
+        </span>
+        <span className="text-xl font-semibold tracking-tight">OpenTV</span>
       </Link>
 
       {/* tab switch */}

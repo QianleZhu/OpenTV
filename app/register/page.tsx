@@ -3,8 +3,8 @@ import { AuthAside } from "@/components/auth/auth-aside"
 import { AuthForm } from "@/components/auth/auth-form"
 
 export const metadata: Metadata = {
-  title: "创建脉络 — Inspira",
-  description: "进入 Inspira,与策划 Agent 共创你的灵感脉络。",
+  title: "开始创作 — OpenTV",
+  description: "进入 OpenTV:一块画布、一个 Agent、一套工作流,把想法做成一整季短片。",
 }
 
 export default function RegisterPage() {
