@@ -1,78 +1,53 @@
 "use client"
 
-// OpenTV 落地页收尾:大字 CTA + 品牌行。深色,底部一枚青蓝辉光呼应英雄区光圈。
+// 收尾 CTA + 页脚:浅色编辑式,与全站一致。
 import Link from "next/link"
 import { motion } from "motion/react"
 import { ArrowRight } from "lucide-react"
 
 export function SiteFooter() {
   return (
-    <footer
-      className="relative overflow-hidden border-t"
-      // 半透明:让固定画布里「隧道尽头的光核」从 CTA 背后透出来(滚到此处 bloom 已满)
-      style={{ borderColor: "var(--ov-line)", background: "oklch(0.08 0.01 264 / 0.55)" }}
-    >
-
-      <div className="relative mx-auto max-w-7xl px-6 py-28 sm:px-10 sm:py-36">
+    <footer className="border-t border-border bg-background">
+      <div className="mx-auto max-w-6xl px-6 py-24 sm:px-10 sm:py-32">
         <motion.div
-          initial={{ opacity: 0, y: 28 }}
+          initial={{ opacity: 0, y: 24 }}
           whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, margin: "-100px" }}
-          transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
-          className="max-w-3xl"
+          viewport={{ once: true, margin: "-90px" }}
+          transition={{ duration: 0.75, ease: [0.16, 1, 0.3, 1] }}
         >
-          <p className="ov-eyebrow">开始</p>
-          <h2 className="mt-5 text-balance text-5xl font-semibold leading-[1.03] tracking-tight sm:text-6xl">
-            现在就开一块
-            <span
-              style={{
-                // 内联直通:CSS 管线会剥掉 background-clip:text(见 stage.tsx GradText 注释)
-                backgroundImage: "linear-gradient(100deg, var(--ov-accent), oklch(0.97 0.02 250))",
-                WebkitBackgroundClip: "text",
-                backgroundClip: "text",
-                WebkitTextFillColor: "transparent",
-                color: "transparent",
-              }}
-            >
-              画布
-            </span>
-            。
+          <p className="font-mono text-xs uppercase tracking-[0.28em] text-vermilion">开始</p>
+          <h2 className="mt-5 text-balance text-4xl font-semibold leading-tight tracking-tight text-ink sm:text-5xl">
+            现在就开一块画布。
           </h2>
-          <p className="mt-5 font-serif text-2xl italic" style={{ color: "var(--ov-muted)" }}>
-            Your first cut is one idea away.
+          <p className="mt-4 max-w-md text-pretty text-base leading-relaxed text-muted-foreground">
+            第一集,从你的一句话开始。
           </p>
-          <div className="mt-10 flex flex-wrap items-center gap-4">
+          <div className="mt-8 flex flex-wrap items-center gap-4">
             <Link
               href="/register"
-              className="group inline-flex items-center gap-2 rounded-full px-6 py-3 text-sm font-medium transition-transform hover:-translate-y-0.5"
-              style={{ backgroundColor: "var(--ov-accent)", color: "var(--ov-accent-ink)" }}
+              className="group inline-flex items-center gap-2 rounded-full bg-ink px-6 py-3 text-sm font-medium text-paper transition-transform hover:-translate-y-0.5"
             >
               免费开始
               <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
             </Link>
             <Link
               href="/login"
-              className="inline-flex items-center gap-2 rounded-full border px-6 py-3 text-sm"
-              style={{ borderColor: "var(--ov-line-strong)", color: "var(--ov-text)" }}
+              className="inline-flex items-center rounded-full border border-border bg-card px-6 py-3 text-sm text-foreground/80 transition-colors hover:border-foreground/25 hover:text-ink"
             >
               登录
             </Link>
           </div>
         </motion.div>
 
-        <div className="ov-rule mt-24" />
-
-        <div className="mt-8 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+        <div className="mt-20 flex flex-col items-start justify-between gap-4 border-t border-border pt-8 sm:flex-row sm:items-center">
           <Link href="/" className="flex items-center gap-2.5">
             <span className="relative flex h-4 w-4 items-center justify-center">
-              <span className="absolute inset-0 rounded-full border" style={{ borderColor: "var(--ov-accent)" }} />
-              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: "var(--ov-accent)" }} />
+              <span className="absolute inset-0 rounded-full border border-vermilion" />
+              <span className="h-1.5 w-1.5 rounded-full bg-vermilion" />
             </span>
-            <span className="text-base font-semibold tracking-tight">OpenTV</span>
+            <span className="text-base font-semibold tracking-tight text-ink">OpenTV</span>
           </Link>
-          <p className="text-xs" style={{ color: "var(--ov-faint)" }}>
-            © {new Date().getFullYear()} OpenTV · 画布 + Agent + 工作流,把想法做成成片。
-          </p>
+          <p className="text-xs text-muted-foreground">© {new Date().getFullYear()} OpenTV · 把想法做成一整季短片。</p>
         </div>
       </div>
     </footer>

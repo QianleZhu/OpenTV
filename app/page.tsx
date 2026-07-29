@@ -1,28 +1,22 @@
 import { SiteNav } from "@/components/site-nav"
-import { SmoothScroll } from "@/components/landing/smooth-scroll"
-import { Cursor } from "@/components/landing/cursor"
-import { Loader } from "@/components/landing/loader"
-import { TunnelScene } from "@/components/landing/tunnel-scene"
-import { Stage } from "@/components/landing/stage"
-import { HowItWorks } from "@/components/landing/how-it-works"
+import { CameraScene } from "@/components/landing/camera-scene"
+import { BoldLanding } from "@/components/landing/bold-landing"
 import { SiteFooter } from "@/components/landing/site-footer"
 
-// OpenTV 落地页 —— Active Theory 式滚动叙事:
-// 固定的 WebGL「帧隧道」垫底(滚动 = 镜头深入),#ov-stage 内三幕文字,
-// 之后是实底的「怎么做」与结尾 CTA(隧道尽头光核透出)。
-// 深色影院感由 .ov 作用域 token 承载(globals.css),独立于 app 浅色系统。
+// OpenTV 落地页 —— 「开机」:浅色棚拍世界里一台真 3D 古董摄影机(686KB glb)当主角,
+// 滚动驱动它随章节走位;巨字排版 + 多速视差 + SVG 描边巨号 + canvas 生成分镜画。
+// three.js/WebGL(模型与棚光)· GSAP ScrollTrigger(走位与视差)· SVG(巨号/胶片线)·
+// canvas 2D(生成式分镜)各司其职;文案只讲产品,不讲技术。
 export default function HomePage() {
   return (
-    <main className="ov relative min-h-screen">
-      <SmoothScroll />
-      <Loader />
-      <Cursor />
-      <TunnelScene />
+    <main className="relative min-h-screen bg-background">
       <SiteNav />
-      <div className="relative z-10">
-        <Stage />
-        <HowItWorks />
-        <SiteFooter />
+      <CameraScene />
+      <div className="relative">
+        <BoldLanding />
+        <div className="relative z-20">
+          <SiteFooter />
+        </div>
       </div>
     </main>
   )
