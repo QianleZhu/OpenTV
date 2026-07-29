@@ -1,7 +1,7 @@
 "use client"
 
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid } from "recharts"
-import { DAILY_USAGE, MODELS } from "@/lib/app-data"
+import { DAILY_USAGE, MODELS } from "@/lib/mock/app-data"
 
 function fmt(n: number) {
   return n.toLocaleString()

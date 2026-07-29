@@ -3,12 +3,12 @@ import {
   buildProjectSlugCandidates,
   createProjectSchema,
   createProjectWithUniqueSlug,
-  formatRelativeTime,
   pickCover,
   PRESET_COVERS,
   toProjectStatus,
   type ProjectCreationDatabase,
-} from "./projects"
+} from "./index"
+import { formatRelativeTime } from "@/lib/utils"
 
 describe("createProjectSchema", () => {
   it("trims and accepts a valid payload", () => {

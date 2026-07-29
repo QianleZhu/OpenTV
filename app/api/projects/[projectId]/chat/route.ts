@@ -14,9 +14,8 @@ import {
   toUIMessageStream,
   type UIMessage,
 } from "ai"
-import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
-import { findAccessibleProject } from "@/lib/projects/access"
+import { requireProjectAccess } from "@/lib/projects/access"
 import { resolveActiveOrganization } from "@/lib/active-org"
 import { getAgentModel } from "@/lib/ai/agent-model"
 import { chatModelReasoning } from "@/lib/ai/model-registry"
@@ -44,12 +43,10 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ projectId: string }> },
 ) {
-  const session = await auth.api.getSession({ headers: request.headers })
-  if (!session) return NextResponse.json({ error: "未登录" }, { status: 401 })
-
   const { projectId } = await params
-  const project = await findAccessibleProject(projectId, session.user.id)
-  if (!project) return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
+  const gate = await requireProjectAccess(request, projectId)
+  if (!gate.ok) return gate.response
+  const { session } = gate
 
   // sessionId 指定则加载该会话(校验属于本项目);缺省/无效回落到默认(最近)会话
   const wanted = request.nextUrl.searchParams.get("sessionId")
@@ -72,12 +69,10 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ projectId: string }> },
 ) {
-  const session = await auth.api.getSession({ headers: request.headers })
-  if (!session) return NextResponse.json({ error: "未登录" }, { status: 401 })
-
   const { projectId } = await params
-  const project = await findAccessibleProject(projectId, session.user.id)
-  if (!project) return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
+  const gate = await requireProjectAccess(request, projectId)
+  if (!gate.ok) return gate.response
+  const { session } = gate
 
   const body = (await request.json().catch(() => null)) as
     | {

@@ -7,7 +7,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
-import { findAccessibleProject } from "@/lib/projects/access"
+import { requireProjectAccess } from "@/lib/projects/access"
 import { resolveActiveOrganization } from "@/lib/active-org"
 import { getPromptSkill } from "@/lib/skills/store"
 import { ensureOrgPresets, getDefaultStyleSkillIds } from "@/lib/script/styles/store"
@@ -17,11 +17,8 @@ import type { ScriptAsset, Shot, StepSkills } from "@/lib/script/types"
 export const maxDuration = 300
 
 async function guard(request: NextRequest, projectId: string) {
-  const session = await auth.api.getSession({ headers: request.headers })
-  if (!session) return { error: NextResponse.json({ error: "未登录" }, { status: 401 }) }
-  const project = await findAccessibleProject(projectId, session.user.id)
-  if (!project) return { error: NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 }) }
-  return { ok: true as const }
+  const gate = await requireProjectAccess(request, projectId)
+  return gate.ok ? { ok: true as const } : { error: gate.response }
 }
 
 /// 每步技巧 id → 技巧正文;节点没选技巧则回落到工作区「默认风格(预置优先)」的技巧。

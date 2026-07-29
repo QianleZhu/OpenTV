@@ -14,7 +14,7 @@ import {
   Compass,
   Wand2,
 } from "lucide-react"
-import { CREDIT_ACCOUNT } from "@/lib/app-data"
+import { CREDIT_ACCOUNT } from "@/lib/mock/app-data"
 import { useSession } from "@/lib/auth-client"
 import { UserAvatar } from "@/components/auth/user-avatar"
 

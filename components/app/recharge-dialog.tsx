@@ -3,7 +3,7 @@
 import { useState } from "react"
 import { AnimatePresence, motion } from "motion/react"
 import { X, Check, Sparkles } from "lucide-react"
-import { RECHARGE_PACKAGES } from "@/lib/app-data"
+import { RECHARGE_PACKAGES } from "@/lib/mock/app-data"
 
 const PAY_METHODS = [
   { key: "wechat", label: "微信支付", color: "oklch(0.62 0.13 150)" },

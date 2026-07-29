@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
-import { findAccessibleProject } from "@/lib/projects/access"
+import { requireProjectAccess } from "@/lib/projects/access"
 import { listProjectAssets, createUploadedAsset } from "@/lib/assets/store"
 import { uploadBuffer } from "@/lib/storage"
 import { storageKeys } from "@/lib/storage/keys"
@@ -32,14 +31,9 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ projectId: string }> },
 ) {
-  const session = await auth.api.getSession({ headers: request.headers })
-  if (!session) return NextResponse.json({ error: "未登录" }, { status: 401 })
-
   const { projectId } = await params
-  const project = await findAccessibleProject(projectId, session.user.id)
-  if (!project) {
-    return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
-  }
+  const gate = await requireProjectAccess(request, projectId)
+  if (!gate.ok) return gate.response
 
   const items = await listProjectAssets(projectId, prisma)
   return NextResponse.json(
@@ -53,12 +47,10 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ projectId: string }> },
 ) {
-  const session = await auth.api.getSession({ headers: request.headers })
-  if (!session) return NextResponse.json({ error: "未登录" }, { status: 401 })
-
   const { projectId } = await params
-  const project = await findAccessibleProject(projectId, session.user.id)
-  if (!project) return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
+  const gate = await requireProjectAccess(request, projectId)
+  if (!gate.ok) return gate.response
+  const { session } = gate
 
   // 先按 content-length 粗筛,避免把超大 body 读进内存
   const contentLength = Number(request.headers.get("content-length"))

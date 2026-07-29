@@ -2,20 +2,16 @@
 // 读取走 server page(app/canvas/[projectId]) 直接查库,故这里只需 PUT。
 
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
-import { findAccessibleProject } from "@/lib/projects/access"
+import { requireProjectAccess } from "@/lib/projects/access"
 
 export async function PUT(
   request: NextRequest,
   { params }: { params: Promise<{ projectId: string }> },
 ) {
-  const session = await auth.api.getSession({ headers: request.headers })
-  if (!session) return NextResponse.json({ error: "未登录" }, { status: 401 })
-
   const { projectId } = await params
-  const project = await findAccessibleProject(projectId, session.user.id)
-  if (!project) return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
+  const gate = await requireProjectAccess(request, projectId)
+  if (!gate.ok) return gate.response
 
   const body = (await request.json().catch(() => null)) as
     | { graph?: unknown; baseVersion?: string | null }

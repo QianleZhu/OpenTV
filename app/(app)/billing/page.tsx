@@ -8,7 +8,7 @@ import {
   TOTAL_USED,
   TRANSACTIONS,
   type TxnType,
-} from "@/lib/app-data"
+} from "@/lib/mock/app-data"
 import { UsageChart } from "@/components/app/usage-chart"
 import { RechargeDialog } from "@/components/app/recharge-dialog"
 

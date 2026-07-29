@@ -3,7 +3,7 @@
 import { useState } from "react"
 import { motion, AnimatePresence } from "motion/react"
 import { X, GitFork, Check, Loader2, ArrowRight } from "lucide-react"
-import { KIND_META, type MarketItem } from "@/lib/market-data"
+import { KIND_META, type MarketItem } from "@/lib/mock/market-data"
 
 export function CloneDialog({
   item,

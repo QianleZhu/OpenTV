@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { Search, Compass, TrendingUp, Sparkles, GitFork, Star } from "lucide-react"
-import { MARKET_ITEMS, KIND_META, type MarketKind } from "@/lib/market-data"
+import { MARKET_ITEMS, KIND_META, type MarketKind } from "@/lib/mock/market-data"
 import { MarketCard } from "@/components/app/market-card"
 
 type Filter = "all" | MarketKind

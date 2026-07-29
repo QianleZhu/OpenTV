@@ -4,8 +4,8 @@
 
 import { randomUUID } from "node:crypto"
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
-import { findAccessibleProject } from "@/lib/projects/access"
+import { jsonError } from "@/lib/http"
+import { requireProjectAccess } from "@/lib/projects/access"
 import { uploadBuffer } from "@/lib/storage"
 import { storageKeys } from "@/lib/storage/keys"
 
@@ -19,20 +19,13 @@ const EXT_BY_TYPE: Record<string, string> = {
   "image/gif": "gif",
 }
 
-function jsonError(error: string, status: number) {
-  return NextResponse.json({ error }, { status })
-}
-
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ projectId: string }> },
 ) {
-  const session = await auth.api.getSession({ headers: request.headers })
-  if (!session) return jsonError("未登录", 401)
-
   const { projectId } = await params
-  const project = await findAccessibleProject(projectId, session.user.id)
-  if (!project) return jsonError("项目不存在或无权访问", 404)
+  const gate = await requireProjectAccess(request, projectId)
+  if (!gate.ok) return gate.response
 
   const contentLength = Number(request.headers.get("content-length"))
   if (Number.isFinite(contentLength) && contentLength > MAX_BYTES + 256 * 1024) {

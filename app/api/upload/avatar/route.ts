@@ -8,6 +8,7 @@ import {
   processAvatar,
 } from "@/lib/avatar"
 import { auth } from "@/lib/auth"
+import { jsonError } from "@/lib/http"
 import { redisSecondaryStorage } from "@/lib/redis"
 import { deleteFile, uploadBuffer } from "@/lib/storage"
 import { publicUrl } from "@/lib/storage/url"
@@ -20,10 +21,6 @@ const ALLOWED_DECLARED_TYPES = new Set([
   "image/png",
   "image/webp",
 ])
-
-function jsonError(error: string, status: number) {
-  return NextResponse.json({ error }, { status })
-}
 
 export async function POST(request: NextRequest) {
   const session = await auth.api.getSession({ headers: request.headers })

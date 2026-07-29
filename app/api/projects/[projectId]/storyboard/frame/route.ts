@@ -2,8 +2,7 @@
 // → 生图 → 转存 OSS → patchShot 写回 frameUrl。
 
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
-import { findAccessibleProject } from "@/lib/projects/access"
+import { requireProjectAccess } from "@/lib/projects/access"
 import { generateAssetImage } from "@/lib/script/asset-image"
 import { anchorPrompt, collectAssetRefs, refUrls } from "@/lib/script/refs"
 import { getStoryboard, patchShot } from "@/lib/script/store"
@@ -14,11 +13,9 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ projectId: string }> },
 ) {
-  const session = await auth.api.getSession({ headers: request.headers })
-  if (!session) return NextResponse.json({ error: "未登录" }, { status: 401 })
   const { projectId } = await params
-  const project = await findAccessibleProject(projectId, session.user.id)
-  if (!project) return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
+  const gate = await requireProjectAccess(request, projectId)
+  if (!gate.ok) return gate.response
 
   const body = (await request.json().catch(() => null)) as
     | { nodeId?: string; shotId?: string; model?: string; size?: string; resolution?: string }

@@ -23,7 +23,7 @@ import {
   forkChildren,
   KIND_META,
   type MarketKind,
-} from "@/lib/market-data"
+} from "@/lib/mock/market-data"
 import { MarketCard } from "@/components/app/market-card"
 import { CloneDialog } from "@/components/app/clone-dialog"
 

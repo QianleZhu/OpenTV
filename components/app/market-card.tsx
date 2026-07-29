@@ -1,7 +1,7 @@
 import Link from "next/link"
 import Image from "next/image"
 import { Star, GitFork, BookOpen, Plug, Workflow, Palette, Layers, GitBranch } from "lucide-react"
-import { KIND_META, type MarketItem, type MarketKind } from "@/lib/market-data"
+import { KIND_META, type MarketItem, type MarketKind } from "@/lib/mock/market-data"
 
 const KIND_ICON: Record<MarketKind, typeof BookOpen> = {
   project: Layers,

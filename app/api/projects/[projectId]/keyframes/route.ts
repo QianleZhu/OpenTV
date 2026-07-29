@@ -3,8 +3,7 @@
 // 消费方:Agent 引用视频节点时抽帧作视觉附件、后续的「解析」等能力。
 
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
-import { findAccessibleProject } from "@/lib/projects/access"
+import { requireProjectAccess } from "@/lib/projects/access"
 import { extractKeyframesFromUrl } from "@/lib/media/keyframes"
 import { storageKeys } from "@/lib/storage/keys"
 
@@ -15,11 +14,9 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ projectId: string }> },
 ) {
-  const session = await auth.api.getSession({ headers: request.headers })
-  if (!session) return NextResponse.json({ error: "未登录" }, { status: 401 })
   const { projectId } = await params
-  const project = await findAccessibleProject(projectId, session.user.id)
-  if (!project) return NextResponse.json({ error: "项目不存在或无权访问" }, { status: 404 })
+  const gate = await requireProjectAccess(request, projectId)
+  if (!gate.ok) return gate.response
 
   const body = (await request.json().catch(() => null)) as { videoUrl?: string; count?: number } | null
   const videoUrl = body?.videoUrl?.trim()
