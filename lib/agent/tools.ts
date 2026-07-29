@@ -25,7 +25,7 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
               "按 id 读取技巧库中某条技巧的全文。system 的「技巧库目录」列出了每条技巧的 id、名称与何时使用;当任务命中某条技巧的适用场景时,先读全文再照做,不要凭记忆臆造手艺标准。",
             inputSchema: z.object({ id: z.string().min(1).describe("技巧 id(见 system 技巧库目录)") }),
             execute: async ({ id }) => {
-              // 懒加载:服务端专用依赖不进客户端 bundle(本文件被 node-catalog 间接引用)
+              // 懒加载:服务端专用依赖(prisma)不进客户端 bundle
               const [{ prisma }, { getPromptSkill }] = await Promise.all([
                 import("@/lib/db"),
                 import("@/lib/skills/store"),

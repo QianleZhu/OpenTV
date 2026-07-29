@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto"
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
-import { findAccessibleProject } from "@/lib/workflow/project-access"
+import { findAccessibleProject } from "@/lib/projects/access"
 import { uploadBuffer } from "@/lib/storage"
 import { storageKeys } from "@/lib/storage/keys"
 

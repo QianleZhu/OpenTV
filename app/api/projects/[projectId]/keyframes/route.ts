@@ -4,7 +4,7 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
-import { findAccessibleProject } from "@/lib/workflow/project-access"
+import { findAccessibleProject } from "@/lib/projects/access"
 import { extractKeyframesFromUrl } from "@/lib/media/keyframes"
 import { storageKeys } from "@/lib/storage/keys"
 

@@ -16,7 +16,7 @@ import {
 } from "ai"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
-import { findAccessibleProject } from "@/lib/workflow/project-access"
+import { findAccessibleProject } from "@/lib/projects/access"
 import { resolveActiveOrganization } from "@/lib/active-org"
 import { getAgentModel } from "@/lib/ai/agent-model"
 import { chatModelReasoning } from "@/lib/ai/model-registry"

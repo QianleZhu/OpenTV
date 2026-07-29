@@ -4,7 +4,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
-import { findAccessibleProject } from "@/lib/workflow/project-access"
+import { findAccessibleProject } from "@/lib/projects/access"
 
 export async function PUT(
   request: NextRequest,

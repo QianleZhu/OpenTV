@@ -3,7 +3,7 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
-import { findAccessibleProject } from "@/lib/workflow/project-access"
+import { findAccessibleProject } from "@/lib/projects/access"
 import { generateShotVideo } from "@/lib/script/video"
 import { getStoryboard, patchShot } from "@/lib/script/store"
 

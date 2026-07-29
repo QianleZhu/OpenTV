@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation"
 import { prisma } from "@/lib/db"
 import { requireSession } from "@/lib/require-session"
-import { findAccessibleProject } from "@/lib/workflow/project-access"
+import { findAccessibleProject } from "@/lib/projects/access"
 import { InfiniteCanvas, type CanvasGraph } from "@/components/canvas/infinite-canvas"
 
 /// 画布形态的全屏工作区:独立于 (app) / projects/[id] 布局——没有侧边栏、没有子页面,

@@ -54,10 +54,7 @@ model User {
   projectMemberships ProjectMember[]
   auditLogs          AuditLog[]
 
-  createdContentObjects      ContentObject[]
-  createdWorkflowDefinitions WorkflowDefinition[]
-  createdWorkflowRuns        WorkflowRun[]
-  createdAssets              Asset[]
+  createdAssets Asset[]
 
   @@map("user")
 }
@@ -304,7 +301,7 @@ model Invitation {
 // ─────────────── 项目 / 内容线 ───────────────
 
 /// 内容项目（一个 topic/series）。
-/// 产品两层结构的容器：chat（规划层）和 workflow（生产层）都挂在 Project 下。
+/// 一个项目一张无限画布(1:1):规划 Agent(chat)与创作节点都在画布上。
 /// 一个组织可拥有多个项目，对应不同内容方向。
 model Project {
   /// CUID 主键
@@ -330,9 +327,10 @@ model Project {
   /// 项目状态：active（运行中）| draft（草稿）| paused（已暂停）
   status String @default("draft")
 
-  /// 产品形态：canvas（无限画布，新架构）| workflow（旧的多页面 / 工作流形态）。
-  /// 见 docs/specs/2026-07-24-canvas-dual-form-architecture.md。现有项目 backfill 为 workflow。
-  kind String @default("workflow")
+  /// 产品形态。canvas（无限画布，当前唯一在用的形态）。
+  /// legacy 值 workflow = 已废弃的拖拽式 DAG 工作流(引擎与页面已删除,仅历史数据可能残留)。
+  /// 见 docs/specs/2026-07-24-canvas-dual-form-architecture.md。
+  kind String @default("canvas")
 
   /// 内容风格标签数组（如 ["科技", "简洁", "竖屏"]），用于引导 AI 生产风格
   styleTags String[]
@@ -351,15 +349,12 @@ model Project {
   /// 软删除时间戳。非 null 表示项目已归档删除，查询时需过滤 deletedAt IS NULL
   deletedAt DateTime?
 
-  members             ProjectMember[]
-  contentObjects      ContentObject[]
-  workflowDefinitions WorkflowDefinition[]
-  workflowRuns        WorkflowRun[]
-  assets              Asset[]
-  chatSessions        ChatSession[]
-  agentConfigs        AgentConfig[]
-  canvas              Canvas?
-  storyboards         Storyboard[]
+  members      ProjectMember[]
+  assets       Asset[]
+  chatSessions ChatSession[]
+  agentConfigs AgentConfig[]
+  canvas       Canvas?
+  storyboards  Storyboard[]
 
   @@unique([organizationId, slug])
   @@index([organizationId, deletedAt])
@@ -641,56 +636,7 @@ model AuditLog {
   @@map("audit_log")
 }
 
-// ─────────────── 内容引擎（内容库 / 工作流 / 资产）───────────────
-
-/// 内容对象 / 共享产物（泛化自旧 Inspiration，见 docs/specs/2026-07-14-content-library-design.md）。
-/// 一份带声明式 schema 的结构化文档：小说/剧本/知识库/图片集/视频系列都是它，只是 schema 与 kind 不同。
-/// 工作流经可选的 content_input 节点消费它;视频系列的连续性(hookIn/hookOut)落在 data 的字段里。
-model ContentObject {
-  /// CUID 主键
-  id String @id @default(cuid())
-
-  /// 所属项目 ID
-  projectId String
-
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-
-  /// 可选类型标签（如 "novel"/"screenplay"/"series"）：认领了走专属渲染器，否则走 schema 驱动的通用渲染
-  kind String?
-
-  /// 名称（如《赤壁夜火》）
-  name String
-
-  /// 描述
-  description String?
-
-  /// 字段结构（SchemaFieldRow 树，与节点输出 schema 同一套类型）
-  schema Json
-
-  /// 符合 schema 的内容数据；媒体字段存 Asset 引用而非内联 blob
-  data Json
-
-  /// 创建人用户 ID
-  createdById String
-
-  createdBy User @relation(fields: [createdById], references: [id])
-
-  /// 创建时间
-  createdAt DateTime @default(now())
-
-  /// 最后更新时间
-  updatedAt DateTime @updatedAt
-
-  /// 软删除时间戳，非 null 表示已删除，查询需过滤 deletedAt IS NULL
-  deletedAt DateTime?
-
-  runs   WorkflowRun[]
-  assets Asset[]
-
-  @@index([projectId, deletedAt])
-  @@index([createdById])
-  @@map("content_object")
-}
+// ─────────────── 技巧库 / 资产 ───────────────
 
 /// 提示词技巧库(Skills 模块,与知识库是两个模块)。项目内、用户可查看/编辑的提示词手艺文档。
 /// Agent 按 Anthropic 渐进式披露读取:系统提示词里只放元数据(name/description),需要时用
@@ -740,173 +686,8 @@ model PromptSkill {
   @@map("prompt_skill")
 }
 
-/// 工作流定义。
-/// 一张可复用的图（节点 + 连线，序列化为 JSON）。聊天会话与画布都绑定并 mutate 它，
-/// graph 是单一事实源。端口类型校验在应用层对着节点目录注册表做，不靠数据库外键。
-model WorkflowDefinition {
-  /// CUID 主键
-  id String @id @default(cuid())
-
-  /// 所属项目 ID
-  projectId String
-
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-
-  /// 定义名称（如"漫剧风格"）
-  name String
-
-  /// 描述
-  description String?
-
-  /// 状态：draft（草稿）| active（启用）| archived（归档）
-  status String @default("draft")
-
-  /// 版本号，编辑递增便于回溯
-  version Int @default(1)
-
-  /// 图（节点 + 连线），ReactFlow/ComfyUI 风格序列化
-  graph Json
-
-  /// 创建人用户 ID
-  createdById String
-
-  createdBy User @relation(fields: [createdById], references: [id])
-
-  /// 创建时间
-  createdAt DateTime @default(now())
-
-  /// 最后更新时间
-  updatedAt DateTime @updatedAt
-
-  /// 软删除时间戳
-  deletedAt DateTime?
-
-  runs WorkflowRun[]
-
-  @@index([projectId, status])
-  @@index([createdById])
-  @@map("workflow_definition")
-}
-
-/// 工作流执行。
-/// 一次「灵感卡 × 工作流」的生产，由用户手动触发（createdById 永远是 user，非 Agent 能力）。
-model WorkflowRun {
-  /// CUID 主键
-  id String @id @default(cuid())
-
-  /// 工作流定义 ID
-  workflowDefinitionId String
-
-  workflowDefinition WorkflowDefinition @relation(fields: [workflowDefinitionId], references: [id], onDelete: Cascade)
-
-  /// 绑定的内容对象 ID，可空（支持纯参数触发）；本次运行消费了哪个对象的留痕
-  contentObjectId String?
-
-  contentObject ContentObject? @relation(fields: [contentObjectId], references: [id])
-
-  /// 本次运行选的切片（如 { path: "chapters", index: 2 }），系列生产按集迭代;纯参数触发为 null
-  itemSelector Json?
-
-  /// 所属项目 ID（冗余，便于按项目查）
-  projectId String
-
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-
-  /// 状态：queued | running | paused | succeeded | failed | canceled
-  status String @default("queued")
-
-  /// 硬输入参数（JSON）；可内联字面值，也可引用资产库 Asset id
-  inputParams Json
-
-  /// 人工微调的输入覆盖：{ [nodeId]: { [port]: 值 } }。装配该节点输入时叠加,用于「改输入重跑当前+下游」
-  nodeOverrides Json?
-
-  /// 执行时锁定的图快照，定义后续变更不影响历史运行
-  graphSnapshot Json
-
-  /// 进度（步数或百分比）
-  progress Int @default(0)
-
-  /// 失败原因
-  error String?
-
-  /// 开始执行时间
-  startedAt DateTime?
-
-  /// 结束时间
-  finishedAt DateTime?
-
-  /// 触发运行的用户 ID
-  createdById String
-
-  createdBy User @relation(fields: [createdById], references: [id])
-
-  /// 创建时间
-  createdAt DateTime @default(now())
-
-  /// 最后更新时间
-  updatedAt DateTime @updatedAt
-
-  steps          RunStep[]
-  promotedAssets Asset[]
-
-  @@index([workflowDefinitionId])
-  @@index([projectId, status])
-  @@index([contentObjectId])
-  @@index([createdById])
-  @@map("workflow_run")
-}
-
-/// 节点执行状态 + 中间产物。
-/// 每个节点一行，是断点续跑、单节点重跑、过程可观测的物理基础。
-/// 中间产物默认只活在 output 字段，不进资产库，除非用户手动提升为 Asset。
-model RunStep {
-  /// CUID 主键
-  id String @id @default(cuid())
-
-  /// 所属运行 ID
-  runId String
-
-  run WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
-
-  /// 对应 graphSnapshot 中的节点 id
-  nodeId String
-
-  /// 节点类型（冗余）
-  nodeType String
-
-  /// 状态：pending | running | succeeded | failed | skipped
-  status String @default("pending")
-
-  /// 该节点入参（来自上游输出）
-  input Json?
-
-  /// 中间产物（含 storageKey / 文本 / 引用），运行作用域、自动可见
-  output Json?
-
-  /// 失败原因
-  error String?
-
-  /// 开始时间
-  startedAt DateTime?
-
-  /// 结束时间
-  finishedAt DateTime?
-
-  /// 创建时间
-  createdAt DateTime @default(now())
-
-  /// 最后更新时间
-  updatedAt DateTime @updatedAt
-
-  @@unique([runId, nodeId])
-  @@index([runId])
-  @@map("run_step")
-}
-
-/// 资产库。
-/// 只装两种东西：用户上传的素材 + 被手动提升的运行产物。可被任意工作流消费
-/// （如资产输入节点引用库中素材），是跨集物料连续性的载体。
+/// 资产库(两个产品形态的唯一共享层)。
+/// 只装两种东西:用户上传的素材 + 从画布节点保存的产物。是跨集物料连续性的载体。
 model Asset {
   /// CUID 主键
   id String @id @default(cuid())
@@ -919,21 +700,8 @@ model Asset {
   /// 类型：script | image | audio | video
   kind String
 
-  /// 来源：upload（用户上传）| promoted（从运行提升）
+  /// 来源:upload(用户上传)| canvas(从画布节点保存)
   source String
-
-  /// 关联内容对象 ID，便于按来源/集号查产物
-  contentObjectId String?
-
-  contentObject ContentObject? @relation(fields: [contentObjectId], references: [id])
-
-  /// 提升来源运行 ID（source=promoted 时）
-  promotedFromRunId String?
-
-  promotedFromRun WorkflowRun? @relation(fields: [promotedFromRunId], references: [id])
-
-  /// 提升来源节点 ID（source=promoted 时）
-  promotedFromNodeId String?
 
   /// OSS 对象 key
   storageKey String
@@ -965,6 +733,5 @@ model Asset {
   deletedAt DateTime?
 
   @@index([projectId, kind])
-  @@index([contentObjectId])
   @@map("asset")
 }
