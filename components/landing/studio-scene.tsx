@@ -1,13 +1,15 @@
 "use client"
 
-// 「一人片场」:一个机器人小创作者(RobotExpressive,CC0,自带动画剪辑)在四个工位
-// 之间真实走位干活——滚动 = 镜头横移跟拍:
-//   ①写字台写剧本(Sitting)→ 走 → ②分镜板前排分镜(Idle,板上贴真剧照)
-//   → 走 → ③摄影机后开拍(Idle,面向布景幕)→ 走 → ④剪辑台剪片(Sitting,屏幕亮着剧照)
-// 工位道具 = 已下载的真模型(摄影机/电视)+ 浅色几何搭景(与站点同色系);
-// 分镜板与剪辑屏直接贴 public/frames 的 AI 剧照纹理。
-// bold-landing 用一条全页 ScrollTrigger 把进度写进 sceneState.progress,
-// 这里每帧阻尼推进:角色位移、动画剪辑切换(crossfade)、镜头跟拍全由进度驱动。
+// 「一人片场」v2:一个 EVE 风白色小机器人在四个工位之间自主走位干活。
+//   ①写字台写剧本(坐)→ ②分镜板前排镜(站,板贴真剧照)
+//   → ③现代摄影机后开拍(站,几何拼装机身,正对布景幕)→ ④iMac 前剪辑(坐,屏幕是剪辑界面)
+//
+// 关键交互模型(回应「瞬移/抽搐」):滚动只决定「目标工位」,角色有自己的恒定步速,
+// 自己走过去、到位才切坐/站姿;中途停止滚动他会继续走完,回滚他会转身走回去。
+// 镜头(观众视角)按滚动落在目标工位机位(带构图偏移),角色可能「走入画面」。
+//
+// 模型:RobotExpressive(CC0)重涂 EVE 风(清漆白 + 墨色关节);其余道具全部
+// 几何拼装(现代摄影机 / 三脚架 / iMac / 桌凳 / 分镜板 / 布景幕),统一站点色系。
 
 import { useEffect, useRef } from "react"
 import * as THREE from "three"
@@ -17,38 +19,21 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js"
 
 type Damped = { current: number; target: number }
 
-/// 全页滚动进度(0→1)。bold-landing 的 ScrollTrigger 写 target,tick 阻尼跟随。
+/// 全页滚动进度(0→1),bold-landing 写 target
 export const sceneState: { progress: Damped } = { progress: { current: 0, target: 0 } }
 
-/* ─── 时间轴:进度 → 段(工位驻留 / 行走),与 DOM 章节滚动位置对齐 ───
-   页面纵向份额约:英雄 0–0.13 · 01写剧本 0.13–0.35 · 02排分镜 0.35–0.58 ·
-   03开拍 0.58–0.81 · 04剪辑 0.81–1。off = 角色相对画面中心的落位
-   (正 → 角色偏右,给左侧文案让位;01 章文案在右 → 角色偏左)。 */
-const ST_X = [0, 5.2, 10.6, 17.4] // 写字台 / 分镜板 / 拍摄位 / 剪辑台(离拍摄位远些,布景幕不入画)
-type Seg = {
-  a: number
-  b: number
-  kind: "stay" | "walk"
-  st?: number
-  from?: number
-  to?: number
-  clip?: string
-  rotY?: number
-  off?: number
-  camZ?: number
-  camY?: number
-}
-const SEGS: Seg[] = [
-  { a: 0.0, b: 0.13, kind: "stay", st: 0, clip: "Sitting", rotY: 0.35, off: 2.1, camZ: 7.0, camY: 1.5 },
-  { a: 0.13, b: 0.3, kind: "stay", st: 0, clip: "Sitting", rotY: 0.35, off: -1.8, camZ: 5.6, camY: 1.4 }, // 同一桌,镜头横移重构图
-  { a: 0.3, b: 0.37, kind: "walk", from: 0, to: 1 },
-  { a: 0.37, b: 0.56, kind: "stay", st: 1, clip: "Idle", rotY: -0.5, off: 1.9, camZ: 5.8, camY: 1.6 },
-  { a: 0.56, b: 0.63, kind: "walk", from: 1, to: 2 },
-  { a: 0.63, b: 0.8, kind: "stay", st: 2, clip: "Idle", rotY: -0.25, off: 2.0, camZ: 7.2, camY: 1.6 },
-  { a: 0.8, b: 0.86, kind: "walk", from: 2, to: 3 },
-  { a: 0.86, b: 1.01, kind: "stay", st: 3, clip: "Sitting", rotY: 0.6, off: 1.9, camZ: 6.0, camY: 1.4 },
+/* ─── 时间轴(与 DOM 章节滚动份额对齐):stay=驻留工位,walk=换位区间 ─── */
+const ST_X = [0, 5.2, 10.6, 17.4] // 写字台 / 分镜板 / 拍摄位 / 剪辑台
+type Seg = { a: number; b: number; st: number; clip: string; rotY: number; off: number; camZ: number; camY: number }
+/// 驻留段之间自动视为「换位」;这里只声明驻留段(目标工位 = 当前/下一驻留段的 st)
+const STAYS: Seg[] = [
+  { a: 0.0, b: 0.13, st: 0, clip: "Sitting", rotY: 0.35, off: 2.1, camZ: 7.0, camY: 1.5 },
+  { a: 0.13, b: 0.3, st: 0, clip: "Sitting", rotY: 0.35, off: -1.8, camZ: 5.6, camY: 1.4 },
+  { a: 0.37, b: 0.56, st: 1, clip: "Idle", rotY: -0.5, off: 1.9, camZ: 5.8, camY: 1.6 },
+  { a: 0.63, b: 0.8, st: 2, clip: "Idle", rotY: 2.6, off: 2.0, camZ: 7.2, camY: 1.6 },
+  { a: 0.86, b: 1.01, st: 3, clip: "Sitting", rotY: 0.5, off: 1.9, camZ: 6.0, camY: 1.4 },
 ]
-const smooth = (t: number) => t * t * (3 - 2 * t)
+const WALK_SPEED = 2.6 // 角色自己的步速(世界单位/秒)——滚多快他都按这个速度走
 
 export function StudioScene() {
   const mountRef = useRef<HTMLDivElement>(null)
@@ -72,7 +57,7 @@ export function StudioScene() {
 
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.1, 80)
-    camera.position.set(0, 1.5, 6.2)
+    camera.position.set(0, 1.5, 7)
 
     const pmrem = new THREE.PMREMGenerator(renderer)
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
@@ -89,7 +74,7 @@ export function StudioScene() {
     key.shadow.camera.near = 1
     key.shadow.camera.far = 30
     key.shadow.camera.left = -6
-    key.shadow.camera.right = 22
+    key.shadow.camera.right = 24
     key.shadow.camera.top = 8
     key.shadow.camera.bottom = -4
     const fill = new THREE.DirectionalLight(0xffe9d4, 0.7)
@@ -98,16 +83,15 @@ export function StudioScene() {
     rim.position.set(-2, 6, -6)
     scene.add(key, fill, rim)
 
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 40), new THREE.ShadowMaterial({ opacity: 0.2 }))
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(70, 40), new THREE.ShadowMaterial({ opacity: 0.2 }))
     floor.rotation.x = -Math.PI / 2
     floor.receiveShadow = true
     scene.add(floor)
 
-    let camRigMount: THREE.Group | null = null // ③工位三脚架,摄影机模型异步挂上
-
-    /* ─── 材质小抄(与站点同色系) ─── */
+    /* ─── 材质小抄 ─── */
     const white = new THREE.MeshStandardMaterial({ color: 0xfbfbfb, roughness: 0.55 })
     const ink = new THREE.MeshStandardMaterial({ color: 0x2b2e35, roughness: 0.5, metalness: 0.35 })
+    const alu = new THREE.MeshStandardMaterial({ color: 0xd8dce2, roughness: 0.35, metalness: 0.8 })
     const blue = new THREE.MeshStandardMaterial({ color: 0x3d6fe0, roughness: 0.45 })
     const texLoader = new THREE.TextureLoader()
     const still = (src: string) => {
@@ -125,8 +109,7 @@ export function StudioScene() {
         }
       })
 
-    /* ─── 道具:桌 + 凳(两处复用) ─── */
-    // 桌子放在角色与观众之间(z=0.72),角色在 z=0 落座——不穿模,且观众能看清桌面
+    /* ─── 通用道具 ─── */
     function desk(x: number, rotY = 0, z = 0.72) {
       const g = new THREE.Group()
       const top = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.07, 0.85), white)
@@ -162,8 +145,30 @@ export function StudioScene() {
       scene.add(g)
       return g
     }
+    /// 三脚架:三腿从顶点汇聚(向量对齐,不散架);返回顶部挂载高度
+    function tripod(x: number, z: number, topY = 1.18) {
+      const g = new THREE.Group()
+      const top = new THREE.Vector3(0, topY, 0)
+      const yAxis = new THREE.Vector3(0, 1, 0)
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2 + 0.5
+        const foot = new THREE.Vector3(Math.sin(a) * 0.4, 0, Math.cos(a) * 0.4)
+        const dir = top.clone().sub(foot)
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, dir.length(), 8), ink)
+        leg.position.copy(foot.clone().add(top).multiplyScalar(0.5))
+        leg.quaternion.setFromUnitVectors(yAxis, dir.normalize())
+        g.add(leg)
+      }
+      const head = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.1, 12), alu)
+      head.position.y = topY + 0.05
+      g.add(head)
+      g.position.set(x, 0, z)
+      shadowed(g)
+      scene.add(g)
+      return g
+    }
 
-    /* ── ①写字台:纸页 ── */
+    /* ── ①写字台 ── */
     desk(ST_X[0], 0.12)
     stool(ST_X[0], 0)
     const paper = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.3), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }))
@@ -173,7 +178,7 @@ export function StudioScene() {
     paper.receiveShadow = true
     scene.add(paper)
 
-    /* ── ②分镜板:立板 + 三张真剧照 + 蓝胶带 ── */
+    /* ── ②分镜板(真剧照 + 蓝胶带) ── */
     {
       const g = new THREE.Group()
       const board = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.6, 0.06), white)
@@ -202,9 +207,9 @@ export function StudioScene() {
       scene.add(g)
     }
 
-    /* ── ③拍摄位:真摄影机模型架上三脚架,面向布景幕(真剧照) ── */
+    /* ── ③拍摄位:布景幕 + 现代摄影机(几何拼装,正确架在三脚架上)+ 柔光灯 ── */
     {
-      // 布景幕
+      // 布景幕(拍摄对象)
       const backdrop = new THREE.Group()
       const screen = new THREE.Mesh(
         new THREE.PlaneGeometry(3.0, 1.7),
@@ -221,109 +226,164 @@ export function StudioScene() {
         leg.position.set(lx, 1.275, 0)
         backdrop.add(leg)
       }
-      backdrop.position.set(ST_X[2] + 1.0, 0, -1.75)
-      backdrop.rotation.y = -0.2
+      backdrop.position.set(ST_X[2] + 1.1, 0, -2.7)
+      backdrop.rotation.y = -0.12
       shadowed(backdrop)
       scene.add(backdrop)
 
-      // 三脚架:三条腿从顶点(0,1.08,0)汇聚,脚距 0.42 —— 用向量对齐保证不「散架」
-      const rig = new THREE.Group()
-      const top = new THREE.Vector3(0, 1.08, 0)
-      const yAxis = new THREE.Vector3(0, 1, 0)
-      for (let i = 0; i < 3; i++) {
-        const a = (i / 3) * Math.PI * 2 + 0.5
-        const foot = new THREE.Vector3(Math.sin(a) * 0.42, 0, Math.cos(a) * 0.42)
-        const dir = top.clone().sub(foot)
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, dir.length(), 8), ink)
-        leg.position.copy(foot.clone().add(top).multiplyScalar(0.5))
-        leg.quaternion.setFromUnitVectors(yAxis, dir.normalize())
-        rig.add(leg)
-      }
-      const head = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.1, 12), ink)
-      head.position.y = 1.12
-      rig.add(head)
-      rig.position.set(ST_X[2] + 0.55, 0, -0.4)
-      rig.rotation.y = -0.35
-      shadowed(rig)
-      scene.add(rig)
-      camRigMount = rig // 摄影机模型挂载点
+      // 现代摄影机:哑黑方身 + 镜筒(蓝圈)+ 提手 + 侧翻监视屏(显示它「拍到」的画面)
+      const rig = tripod(ST_X[2] + 0.7, -0.5)
+      const cam = new THREE.Group()
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.24, 0.52), ink)
+      const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.24, 20), ink)
+      lens.rotation.x = Math.PI / 2
+      lens.position.set(0, 0, -0.36)
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.076, 0.012, 10, 24), blue)
+      ring.position.set(0, 0, -0.48)
+      const glass = new THREE.Mesh(
+        new THREE.CircleGeometry(0.062, 20),
+        new THREE.MeshPhysicalMaterial({ color: 0x1a2436, metalness: 0.2, roughness: 0.05, clearcoat: 1 }),
+      )
+      glass.position.set(0, 0, -0.481)
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 0.3), ink)
+      handle.position.set(0, 0.19, -0.02)
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.12, 10), alu)
+      grip.position.set(0, 0.14, 0.16)
+      const monitor = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.3, 0.17),
+        new THREE.MeshBasicMaterial({ map: still("/frames/float-a.jpg") }),
+      )
+      monitor.position.set(0.26, 0.05, 0.1)
+      monitor.rotation.y = 0.9 // 侧翻屏,朝向操作位/观众
+      const monBack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.19, 0.02), ink)
+      monBack.position.set(0.265, 0.05, 0.093)
+      monBack.rotation.y = 0.9
+      cam.add(body, lens, ring, glass, handle, grip, monBack, monitor)
+      cam.position.set(0, 1.35, 0)
+      cam.rotation.y = -0.08 // 正对布景幕(-Z 略偏)
+      shadowed(cam)
+      rig.add(cam)
+
+      // 柔光灯:立杆 + 斜置白色柔光箱(棚拍语汇)
+      const lightStand = tripod(ST_X[2] - 1.3, -1.5, 1.9)
+      const softbox = new THREE.Group()
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.62, 0.16), ink)
+      const face = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.56, 0.56),
+        new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.9 }),
+      )
+      face.position.z = -0.085
+      softbox.add(box, face)
+      softbox.position.set(0, 2.0, 0)
+      softbox.rotation.set(-0.25, Math.PI - 0.4, 0) // 斜照向布景幕
+      shadowed(softbox)
+      lightStand.add(softbox)
     }
 
-    /* ── ④剪辑台:桌 + 双屏(亮着剧照,面向观众)+ 电视(真模型,播出成片) ── */
+    /* ── ④剪辑台:iMac 风一体机(剪辑界面)+ 键盘 ── */
     desk(ST_X[3] + 0.15, -0.12)
     stool(ST_X[3], 0)
     {
-      const mon = (src: string, x: number, ry: number, w = 0.78) => {
-        const g = new THREE.Group()
-        const body = new THREE.Mesh(new THREE.BoxGeometry(w, w * 0.58, 0.045), ink)
-        const screen = new THREE.Mesh(
-          new THREE.PlaneGeometry(w * 0.94, w * 0.52),
-          new THREE.MeshBasicMaterial({ map: still(src) }), // 自发光感:不吃光照,像真在播
-        )
-        screen.position.z = 0.024
-        const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.05, 0.22, 10), ink)
-        stand.position.y = -w * 0.29 - 0.11
-        g.add(body, screen, stand)
-        g.position.set(x, 0.78 + 0.22 + w * 0.29, 0.68) // 立在剪辑桌上,屏幕朝观众
-        g.rotation.y = ry
-        shadowed(g)
-        scene.add(g)
+      // 剪辑界面:canvas 画一张「视频预览 + 时间轴」的 UI,贴成屏幕纹理
+      const cv = document.createElement("canvas")
+      cv.width = 512
+      cv.height = 330
+      const ctx = cv.getContext("2d")
+      const uiTex = new THREE.CanvasTexture(cv)
+      uiTex.colorSpace = THREE.SRGBColorSpace
+      const drawUI = (img?: HTMLImageElement) => {
+        if (!ctx) return
+        ctx.fillStyle = "#15171c"
+        ctx.fillRect(0, 0, 512, 330)
+        // 预览区
+        if (img) ctx.drawImage(img, 96, 18, 320, 180)
+        else {
+          ctx.fillStyle = "#2a2e37"
+          ctx.fillRect(96, 18, 320, 180)
+        }
+        // 左侧素材栏
+        ctx.fillStyle = "#20232b"
+        ctx.fillRect(10, 18, 76, 180)
+        for (let i = 0; i < 4; i++) {
+          ctx.fillStyle = "#343947"
+          ctx.fillRect(16, 26 + i * 44, 64, 36)
+        }
+        // 时间轴:多轨彩条
+        ctx.fillStyle = "#20232b"
+        ctx.fillRect(10, 212, 492, 104)
+        const rows = [
+          ["#3d6fe0", [0, 90, 140, 90, 60]],
+          ["#5a8df0", [40, 60, 100, 150]],
+          ["#8a94a8", [0, 200, 120]],
+        ] as const
+        rows.forEach(([color, blocks], r) => {
+          let x = 18
+          ;(blocks as readonly number[]).forEach((w, i) => {
+            if (i % 2 === 0 && w > 0) {
+              ctx.fillStyle = color as string
+              ctx.fillRect(x, 222 + r * 30, w, 22)
+            }
+            x += w + 6
+          })
+        })
+        // 播放头
+        ctx.fillStyle = "#ffffff"
+        ctx.fillRect(240, 214, 2, 100)
+        uiTex.needsUpdate = true
       }
-      mon("/frames/ep2.jpg", ST_X[3] + 0.02, 0.3)
-      mon("/frames/ep4.jpg", ST_X[3] + 0.8, 0.1, 0.62)
+      drawUI()
+      const img = new Image()
+      img.onload = () => drawUI(img)
+      img.src = "/frames/ep2.jpg"
+
+      const mac = new THREE.Group()
+      const display = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.78, 0.045), alu)
+      const bezel = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 0.72), new THREE.MeshStandardMaterial({ color: 0x10131a, roughness: 0.4 }))
+      bezel.position.z = 0.024
+      const screen = new THREE.Mesh(new THREE.PlaneGeometry(1.04, 0.62), new THREE.MeshBasicMaterial({ map: uiTex }))
+      screen.position.set(0, 0.02, 0.025)
+      const chin = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 0.1), alu)
+      chin.position.set(0, -0.31, 0.0251)
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.34, 0.02), alu)
+      foot.rotation.x = -0.5
+      foot.position.set(0, -0.5, -0.12)
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.02, 0.22), alu)
+      base.position.set(0, -0.63, -0.05)
+      mac.add(display, bezel, screen, chin, foot, base)
+      mac.position.set(ST_X[3] + 0.15, 0.78 + 0.66, 0.68)
+      mac.rotation.y = 0.14 // 微角度,屏幕同时可被观众与角色看到
+      shadowed(mac)
+      scene.add(mac)
+
+      const kb = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.02, 0.17), alu)
+      kb.position.set(ST_X[3] + 0.1, 0.825, 0.5)
+      kb.rotation.y = 0.1
+      kb.castShadow = true
+      scene.add(kb)
     }
 
-    /* ─── 真模型:摄影机(架上三脚架)+ 电视(剪辑台旁,屏幕贴成片) ─── */
-    const loader = new GLTFLoader()
-    loader.setMeshoptDecoder(MeshoptDecoder)
-    let disposed = false
-    const fit = (obj: THREE.Object3D, h: number) => {
-      const box = new THREE.Box3().setFromObject(obj)
-      const size = box.getSize(new THREE.Vector3())
-      obj.scale.setScalar(h / size.y)
-      const b2 = new THREE.Box3().setFromObject(obj)
-      obj.position.set(-(b2.min.x + b2.max.x) / 2, -b2.min.y, -(b2.min.z + b2.max.z) / 2)
-    }
-    loader.loadAsync("/models/video-camera.glb").then((gltf) => {
-      if (disposed || !camRigMount) return
-      const m = gltf.scene
-      fit(m, 0.62)
-      m.position.y = 1.16
-      m.rotation.y = Math.PI // 镜头朝 -Z(对布景幕)
-      shadowed(m)
-      camRigMount.add(m)
-    })
-    loader.loadAsync("/models/television.glb").then((gltf) => {
-      if (disposed) return
-      const g = new THREE.Group()
-      const m = gltf.scene
-      fit(m, 1.05)
-      shadowed(m)
-      g.add(m)
-      // 电视屏上贴成片(尺寸目测对位老电视屏区)
-      const play = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.5), new THREE.MeshBasicMaterial({ map: still("/frames/ep1.jpg") }))
-      play.position.set(-0.06, 0.62, 0.42)
-      g.add(play)
-      g.position.set(ST_X[3] + 2.15, 0, -0.5)
-      g.rotation.y = -0.5
-      scene.add(g)
-    })
-
-    /* ─── 主角机器人 + 动画状态机 ─── */
+    /* ─── 主角:RobotExpressive,EVE 风重涂(清漆白 + 墨关节,面罩保持深色) ─── */
     let robot: THREE.Group | null = null
     let mixer: THREE.AnimationMixer | null = null
     const actions = new Map<string, THREE.AnimationAction>()
     let activeClip = ""
+    const loader = new GLTFLoader()
+    loader.setMeshoptDecoder(MeshoptDecoder)
+    let disposed = false
     loader.loadAsync("/models/robot.glb").then((gltf) => {
       if (disposed) return
       robot = gltf.scene
       const box = new THREE.Box3().setFromObject(robot)
-      robot.scale.setScalar(1.55 / box.getSize(new THREE.Vector3()).y)
-      // 换品牌蓝涂装(原模型主色是玩具黄)
+      robot.scale.setScalar(1.5 / box.getSize(new THREE.Vector3()).y)
+      robot.position.x = ST_X[0]
+      const eveWhite = new THREE.MeshPhysicalMaterial({ color: 0xf5f7fa, roughness: 0.28, metalness: 0.05, clearcoat: 1, clearcoatRoughness: 0.15 })
+      const eveInk = new THREE.MeshStandardMaterial({ color: 0x23262d, roughness: 0.45, metalness: 0.4 })
       robot.traverse((c) => {
         const mesh = c as THREE.Mesh
         const mat = mesh.material as THREE.MeshStandardMaterial | undefined
-        if (mesh.isMesh && mat?.name === "Main") mat.color.set(0x3d6fe0)
+        if (!mesh.isMesh || !mat) return
+        if (mat.name === "Main") mesh.material = eveWhite
+        else if (mat.name === "Grey") mesh.material = eveInk
       })
       shadowed(robot)
       scene.add(robot)
@@ -336,12 +396,12 @@ export function StudioScene() {
       const next = actions.get(name) ?? actions.get("Idle")
       if (!next) return
       const prev = actions.get(activeClip)
-      next.reset().fadeIn(0.25).play()
-      prev?.fadeOut(0.25)
+      next.reset().fadeIn(0.28).play()
+      prev?.fadeOut(0.28)
       activeClip = name
     }
 
-    /* ─── 指针视差 / resize ─── */
+    /* ─── 指针 / resize ─── */
     const mouse = { cx: 0, cy: 0, tx: 0, ty: 0 }
     const onMouse = (e: MouseEvent) => {
       mouse.tx = (e.clientX / window.innerWidth - 0.5) * 2
@@ -356,59 +416,70 @@ export function StudioScene() {
     }
     window.addEventListener("resize", onResize)
 
-    /* ─── tick ─── */
+    /* ─── tick:目标工位 ← 滚动;角色恒速走位;镜头按滚动落机位 ─── */
     const timer = new THREE.Timer()
     let raf = 0
-    let prevX = 0
-    const cam = { x: { current: 0, target: 0 }, z: { current: 6.2, target: 6.2 }, y: { current: 1.5, target: 1.5 } }
+    const cam = { x: { current: ST_X[0] - 2.1, target: ST_X[0] - 2.1 }, z: { current: 7, target: 7 }, y: { current: 1.5, target: 1.5 } } // 初始 = 首帧机位
     const damp = (v: Damped, ease: number, dt: number) => {
       v.current += (v.target - v.current) * (1 - Math.pow(1 - ease, dt * 60))
+    }
+    /// 当前进度对应的「机位段」:驻留段直接用;间隙(换位区)取前后驻留段的插值
+    const poseAt = (p: number) => {
+      for (let i = 0; i < STAYS.length; i++) {
+        const s = STAYS[i]
+        if (p < s.a) {
+          // 在 s 与前一段之间的换位区:机位从前一段平移到 s
+          const prev = STAYS[Math.max(0, i - 1)]
+          const t = smoothT((p - prev.b) / Math.max(s.a - prev.b, 1e-4))
+          return { target: s.st, x: ST_X[prev.st] + (ST_X[s.st] - ST_X[prev.st]) * t, off: prev.off + (s.off - prev.off) * t, camZ: prev.camZ + (s.camZ - prev.camZ) * t, camY: prev.camY + (s.camY - prev.camY) * t, clip: s.clip, rotY: s.rotY }
+        }
+        if (p >= s.a && p < s.b) return { target: s.st, x: ST_X[s.st], off: s.off, camZ: s.camZ, camY: s.camY, clip: s.clip, rotY: s.rotY }
+      }
+      const last = STAYS[STAYS.length - 1]
+      return { target: last.st, x: ST_X[last.st], off: last.off, camZ: last.camZ, camY: last.camY, clip: last.clip, rotY: last.rotY }
+    }
+    const smoothT = (t: number) => {
+      const c = Math.min(Math.max(t, 0), 1)
+      return c * c * (3 - 2 * c)
     }
 
     const tick = () => {
       timer.update()
       const dt = Math.min(timer.getDelta(), 0.1)
-      damp(sceneState.progress, 0.075, dt)
+      damp(sceneState.progress, 0.09, dt)
       const p = reduced ? 0.05 : sceneState.progress.current
+      const pose = poseAt(p)
 
-      // 找当前段 → 角色 x / 剪辑 / 面向 / 镜头(含构图偏移)
-      const seg = SEGS.find((s) => p >= s.a && p < s.b) ?? SEGS[SEGS.length - 1]
-      let rx = 0
-      let rry = 0
-      let off = 0
-      if (seg.kind === "stay") {
-        rx = ST_X[seg.st ?? 0]
-        rry = seg.rotY ?? 0
-        off = seg.off ?? 1.9
-        cam.z.target = seg.camZ ?? 6.2
-        cam.y.target = seg.camY ?? 1.5
-        play(seg.clip ?? "Idle")
-      } else {
-        const t = smooth((p - seg.a) / (seg.b - seg.a))
-        rx = ST_X[seg.from!] + (ST_X[seg.to!] - ST_X[seg.from!]) * t
-        rry = Math.PI / 2 // 行走朝 +X
-        off = 0 // 行走时居中跟拍
-        cam.z.target = 7.8
-        cam.y.target = 1.7
-        play("Walking")
-      }
-
+      // 角色:恒速走向目标工位(与滚动速度解耦——这就是「不瞬移」的关键)
       if (robot) {
-        robot.position.x += (rx - robot.position.x) * (1 - Math.pow(1 - 0.14, dt * 60))
-        const speed = Math.abs(robot.position.x - prevX) / Math.max(dt, 1e-4)
-        prevX = robot.position.x
-        // 行走剪辑速度贴合真实位移;驻留剪辑正常播放
-        const walkAct = actions.get("Walking")
-        if (walkAct && activeClip === "Walking") walkAct.timeScale = THREE.MathUtils.clamp(speed * 0.9, 0.4, 2.6)
-        const targetRy = activeClip === "Walking" ? rry : rry + (reduced ? 0 : Math.sin(timer.getElapsed() * 0.6) * 0.05)
-        robot.rotation.y += (targetRy - robot.rotation.y) * (1 - Math.pow(1 - 0.12, dt * 60))
+        const targetX = ST_X[pose.target]
+        const dx = targetX - robot.position.x
+        const dist = Math.abs(dx)
+        if (dist > 0.04) {
+          const step = Math.sign(dx) * Math.min(dist, WALK_SPEED * dt)
+          robot.position.x += step
+          play("Walking")
+          const walkAct = actions.get("Walking")
+          if (walkAct) walkAct.timeScale = 1.35
+          // 面向行进方向
+          const face = dx > 0 ? Math.PI / 2 : -Math.PI / 2
+          robot.rotation.y += (face - robot.rotation.y) * (1 - Math.pow(1 - 0.16, dt * 60))
+        } else {
+          play(pose.clip)
+          // 驻留:面向工位朝向 + 轻微左右张望(用户点名喜欢的细节)
+          const sway = reduced ? 0 : Math.sin(timer.getElapsed() * 0.6) * 0.07
+          robot.rotation.y += (pose.rotY + sway - robot.rotation.y) * (1 - Math.pow(1 - 0.1, dt * 60))
+        }
       }
       mixer?.update(dt)
 
+      // 镜头:跟滚动(机位),角色自己走进画面
       const f = 1 - Math.pow(1 - 0.06, dt * 60)
       mouse.cx += (mouse.tx - mouse.cx) * f
       mouse.cy += (mouse.ty - mouse.cy) * f
-      cam.x.target = (robot?.position.x ?? 0) - off // off 为负 → 视野中心左移 → 角色落在画面右侧
+      cam.x.target = pose.x - pose.off // 视野中心 = 机位 - off(off>0 → 角色落画面右侧)
+      cam.z.target = pose.camZ
+      cam.y.target = pose.camY
       damp(cam.x, 0.08, dt)
       damp(cam.z, 0.06, dt)
       damp(cam.y, 0.06, dt)
