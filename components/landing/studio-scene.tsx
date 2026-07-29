@@ -32,9 +32,10 @@ type Seg = {
   gag?: { clip: string; every: number; hop?: boolean }
 }
 const STAYS: Seg[] = [
-  // 开场:面向观众挥手,每 5s 蹦一下
-  { a: 0.0, b: 0.13, st: 0, clip: "Wave", rotY: 0.1, off: 2.1, camZ: 7.0, camY: 1.5, gag: { clip: "Jump_Idle", every: 5, hop: true } },
-  { a: 0.13, b: 0.3, st: 0, clip: "Idle", rotY: 0.4, off: -1.8, camZ: 5.6, camY: 1.4 },
+  // 开场:正对观众挥手(桌子在他身后,正面无遮挡),每 6s 轻轻蹦一下
+  { a: 0.0, b: 0.13, st: 0, clip: "Wave", rotY: 0, off: 2.1, camZ: 7.0, camY: 1.5, gag: { clip: "Jump_Idle", every: 6, hop: true } },
+  // 写剧本:转身面向身后的写字台(与结尾 iMac 同款过肩语言)
+  { a: 0.13, b: 0.3, st: 0, clip: "Idle", rotY: 3.05, off: -1.8, camZ: 5.6, camY: 1.5 },
   { a: 0.37, b: 0.56, st: 1, clip: "Idle", rotY: -0.5, off: 1.9, camZ: 5.8, camY: 1.6 },
   { a: 0.63, b: 0.8, st: 2, clip: "Idle", rotY: 2.6, off: 2.0, camZ: 7.2, camY: 1.6 },
   // 结尾:背对观众在 iMac 前,每 6s 摇头(剪辑创作者的自我怀疑);镜头略抬,越过头骨看屏
@@ -160,12 +161,12 @@ export function StudioScene() {
       return g
     }
 
-    /* ── ①写字台(站着写,桌在角色与观众之间) ── */
-    desk(ST_X[0], 0.12)
+    /* ── ①写字台(在角色身后:开场他正对观众无遮挡,写剧本时转身面向桌) ── */
+    desk(ST_X[0], 0.12, -0.7)
     const paper = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.3), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }))
     paper.rotation.x = -Math.PI / 2
     paper.rotation.z = 0.2
-    paper.position.set(ST_X[0] + 0.1, 0.822, 0.72)
+    paper.position.set(ST_X[0] + 0.1, 0.822, -0.7)
     paper.receiveShadow = true
     scene.add(paper)
 
@@ -375,6 +376,8 @@ export function StudioScene() {
       play("Wave")
     })
 
+    /// 各剪辑的播放速度(动作观感的关键):挥手/呼吸都要慢下来才优雅
+    const SPEED: Record<string, number> = { Idle: 0.5, Wave: 0.55, No: 0.75, Jump_Idle: 0.85, Walk: 1.35 }
     /// 播放剪辑;once=true 时播一次并定格(gag 小动作 / 姿势类)
     const play = (name: string, once = false) => {
       if (name === activeClip) return
@@ -388,6 +391,7 @@ export function StudioScene() {
         next.setLoop(THREE.LoopRepeat, Infinity)
         next.clampWhenFinished = false
       }
+      next.timeScale = SPEED[name] ?? 1
       next.reset().fadeIn(0.25).play()
       prev?.fadeOut(0.25)
       activeClip = name
@@ -464,8 +468,6 @@ export function StudioScene() {
           // 恒速行走(与滚动速度解耦)
           robot.position.x += Math.sign(dx) * Math.min(dist, WALK_SPEED * dt)
           play("Walk")
-          const walkAct = actions.get("Walk")
-          if (walkAct) walkAct.timeScale = 1.35
           const face = dx > 0 ? Math.PI / 2 : -Math.PI / 2
           robot.rotation.y += (face - robot.rotation.y) * (1 - Math.pow(1 - 0.16, dt * 60))
           robot.position.y = 0
@@ -482,15 +484,16 @@ export function StudioScene() {
               play(pose.seg.gag.clip, true)
             }
           }
-          // 蹦跳弧线(Jump_Idle 配合手动位移,像开心地蹦一下)
+          // 蹦跳弧线(Jump_Idle 配合手动位移,轻轻一蹦)
           if (gag.active && gag.hop) {
-            gag.hopT += dt / 0.85
-            robot.position.y = Math.sin(Math.min(gag.hopT, 1) * Math.PI) * 0.42
+            gag.hopT += dt / 1.05
+            robot.position.y = Math.sin(Math.min(gag.hopT, 1) * Math.PI) * 0.2
           } else {
             robot.position.y = 0
           }
-          const sway = reduced || gag.active ? 0 : Math.sin(timer.getElapsed() * 0.6) * 0.07
-          robot.rotation.y += (pose.seg.rotY + sway - robot.rotation.y) * (1 - Math.pow(1 - 0.1, dt * 60))
+          // 驻留:缓慢地左右看看(幅度大、频率低——不是急促的呼吸感)
+          const sway = reduced || gag.active ? 0 : Math.sin(timer.getElapsed() * 0.32) * 0.16
+          robot.rotation.y += (pose.seg.rotY + sway - robot.rotation.y) * (1 - Math.pow(1 - 0.08, dt * 60))
         }
       }
       mixer?.update(dt)
