@@ -157,6 +157,8 @@ ScriptNodeState {
 
 ## 6. 生产型管线（Production Pipeline）
 
+> ⚠️ **本节的编排结论已被取代**（2026-07-29）。当时写「用现有 DAG 引擎」——那套拖拽式 DAG 引擎已删除，生产管线改为 **LangGraph + Remotion**。最新设计见 [2026-07-29-production-pipeline-design.md](2026-07-29-production-pipeline-design.md)。下面几条的**产品定位仍然成立**，只有编排选型作废。
+
 - **稳定自动管线**：剧本 → 生图 → 视频 → 发布，无人值守自主跑完。
 - **砍掉分镜步骤**，更关心工具数据 / 文案。
 - 场景：HyperFrame 类营销号、图文视频、矩阵号——市面上大量「不断运行一套 Agent / 工作流」的 AI 账号。
