@@ -21,8 +21,9 @@ function Still({ src, label, className, eager }: { src: string; label?: string; 
       <Image
         src={`/frames/${src}.jpg`}
         alt={label ?? "剧照"}
-        width={640}
-        height={360}
+        width={800}
+        height={446}
+        unoptimized // 文件已离线压缩(800w/~70KB);绕过优化器,避免其缓存吐旧图
         loading={eager ? "eager" : "lazy"}
         className="block aspect-video w-full object-cover"
       />
