@@ -122,14 +122,14 @@ export function BoldLanding() {
         )
       })
 
-      // ── marquee:随滚动横移(两条反向)──
+      // ── marquee:随滚动横移(r = 下滑向左走;l = 向右)──
       gsap.utils.toArray<HTMLElement>("[data-marquee]").forEach((el) => {
         const dir = el.dataset.marquee === "r" ? 1 : -1
         gsap.fromTo(
           el,
-          { xPercent: dir * 6 },
+          { xPercent: dir * 8 },
           {
-            xPercent: dir * -14,
+            xPercent: dir * -22,
             ease: "none",
             scrollTrigger: { trigger: el, start: "top bottom", end: "bottom top", scrub: true },
           },
@@ -313,7 +313,8 @@ export function BoldLanding() {
             <path data-draw d="M0,20 H1200" stroke="oklch(0.205 0 0 / 0.14)" strokeWidth="2" strokeDasharray="14 10" fill="none" />
             <path data-draw d="M0,140 H1200" stroke="oklch(0.205 0 0 / 0.14)" strokeWidth="2" strokeDasharray="14 10" fill="none" />
           </svg>
-          <div data-marquee="l" className="relative z-10 flex w-max items-center gap-5 px-10">
+          {/* 下滑 → 带子向左走,把后面的 EP 送进视野 */}
+          <div data-marquee="r" className="relative z-10 flex w-max items-center gap-5 px-10">
             {["ep1", "ep2", "ep3", "ep4", "ep5", "ep6", "ep7"].map((src, i) => (
               <div key={src} className="w-48 shrink-0 sm:w-56">
                 <Still src={src} label={`EP${i + 1} · 已发布`} />

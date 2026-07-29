@@ -34,8 +34,8 @@ type Seg = {
 const STAYS: Seg[] = [
   // 开场:正对观众挥手(桌子在他身后,正面无遮挡),每 6s 轻轻蹦一下
   { a: 0.0, b: 0.13, st: 0, clip: "Wave", rotY: 0, off: 2.1, camZ: 7.0, camY: 1.5, gag: { clip: "Jump_Idle", every: 6, hop: true } },
-  // 写剧本:转身面向身后的写字台(与结尾 iMac 同款过肩语言)
-  { a: 0.13, b: 0.3, st: 0, clip: "Idle", rotY: 3.05, off: -1.8, camZ: 5.6, camY: 1.5 },
+  // 写剧本:保持正向面对观众(桌在身后作陈设)
+  { a: 0.13, b: 0.3, st: 0, clip: "Idle", rotY: 0.2, off: -1.8, camZ: 5.6, camY: 1.5 },
   { a: 0.37, b: 0.56, st: 1, clip: "Idle", rotY: -0.5, off: 1.9, camZ: 5.8, camY: 1.6 },
   { a: 0.63, b: 0.8, st: 2, clip: "Idle", rotY: 2.6, off: 2.0, camZ: 7.2, camY: 1.6 },
   // 结尾:背对观众在 iMac 前,每 6s 摇头(剪辑创作者的自我怀疑);镜头略抬,越过头骨看屏
@@ -509,6 +509,14 @@ export function StudioScene() {
       damp(cam.y, 0.06, dt)
       camera.position.set(cam.x.current + mouse.cx * 0.3, cam.y.current - mouse.cy * 0.15, cam.z.current)
       camera.lookAt(cam.x.current, 1.05, 0)
+
+      // footer 临近时整个 3D 场景淡出退场(fixed 画布不该被页脚「盖脸」)
+      const footer = document.querySelector("footer")
+      if (footer) {
+        const top = footer.getBoundingClientRect().top
+        const fade = Math.min(Math.max((window.innerHeight - top) / (window.innerHeight * 0.45), 0), 1)
+        mount.style.opacity = String(1 - fade)
+      }
 
       renderer.render(scene, camera)
       raf = requestAnimationFrame(tick)
