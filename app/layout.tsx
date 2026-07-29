@@ -11,10 +11,9 @@ import './globals.css'
 // 中日韩字形由系统栈兜底（PingFang / Songti）。
 
 export const metadata: Metadata = {
-  title: 'Inspira · 想法是最重要的东西',
+  title: 'OpenTV · 把想法做成成片',
   description:
-    'Inspira:说个想法,剩下的交给它。和 Agent 聊出灵感,Agentic Workflow 自动做成片——一句话,变成一条条能直接发布的短视频。',
-  generator: 'v0.app',
+    'OpenTV:一块无限画布配一个懂创作的 Agent 精雕精品,一套工作流 Agent 无人值守跑量产。说一个想法,做成一整季短片。',
   icons: {
     icon: [
       { url: '/icon-light-32x32.png', media: '(prefers-color-scheme: light)' },

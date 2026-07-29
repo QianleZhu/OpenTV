@@ -234,6 +234,69 @@
   }
 }
 
+/* ─────────────────────────────────────────────────────────────
+   OpenTV 落地页 —— 深色影院感,局部作用域(.ov)。
+   刻意独立于 app 的浅色单色系统:落地页走自己的大胆识别,
+   不改全局 token。深冷近黑底 + 一枚电光青蓝主强调 + 极少量暖铜呼应金属高光。
+   ───────────────────────────────────────────────────────────── */
+.ov {
+  --ov-bg: oklch(0.15 0.014 264);
+  --ov-bg-deep: oklch(0.11 0.012 264);
+  --ov-panel: oklch(0.19 0.016 264);
+  --ov-line: oklch(1 0 0 / 0.08);
+  --ov-line-strong: oklch(1 0 0 / 0.16);
+  --ov-text: oklch(0.97 0.004 264);
+  --ov-muted: oklch(0.74 0.02 264);
+  --ov-faint: oklch(0.55 0.02 264);
+  --ov-accent: oklch(0.76 0.14 216);   /* 电光青蓝(主强调) */
+  --ov-accent-ink: oklch(0.16 0.03 240);
+  --ov-warm: oklch(0.82 0.12 74);      /* 暖铜:只点金属高光,极少量 */
+
+  color-scheme: dark;
+  background-color: var(--ov-bg);
+  color: var(--ov-text);
+  font-feature-settings: "liga" 1, "calt" 1, "ss01" 1;
+}
+.ov ::selection {
+  background-color: var(--ov-accent);
+  color: var(--ov-accent-ink);
+}
+
+@layer utilities {
+  /* 等宽小标签(眉题):字距拉开、字号小、青蓝色 */
+  .ov-eyebrow {
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    letter-spacing: 0.28em;
+    text-transform: uppercase;
+    color: var(--ov-accent);
+  }
+  /* 影院暗角:四周压暗,中心通透 */
+  .ov-vignette::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(120% 90% at 50% 32%, transparent 40%, oklch(0.08 0.01 264 / 0.7) 100%);
+  }
+  /* 细颗粒:高级质感的关键(替代廉价粒子),极低透明度叠加 */
+  .ov-grain {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.05;
+    mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  /* 细分割线渐隐(从中心向两端淡出) */
+  .ov-rule {
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--ov-line-strong), transparent);
+  }
+  /* 注:渐变字不要走 CSS 类——Tailwind v4/LightningCSS 会把 background-clip:text 剥掉
+     (实测 computed 为 border-box)。需要渐变字时用 React 内联样式(见 stage.tsx GradText)。 */
+}
+
 /* ─── React Flow 工作流画布覆写 ─── */
 .react-flow__edge.selected .react-flow__edge-path {
   stroke: var(--vermilion) !important;
