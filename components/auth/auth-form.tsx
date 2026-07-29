@@ -23,6 +23,9 @@ const ERR_CN: Record<string, string> = {
   INVALID_EMAIL_OR_PASSWORD: "邮箱或密码不正确",
   USER_ALREADY_EXISTS: "该邮箱已注册，请直接登录",
   PASSWORD_TOO_SHORT: "密码至少 8 位",
+  // 验证码只用于登录已有账号（服务端 disableSignUp），陌生邮箱会拿到 INVALID_OTP
+  INVALID_OTP: "验证码不正确或已过期；若还没有账号，请先用邀请码注册",
+  USER_NOT_FOUND: "该邮箱还没有账号，请先用邀请码注册",
 }
 function toCN(code?: string, msg?: string) {
   return (code && ERR_CN[code]) || msg || "出错了，请重试"
@@ -71,13 +74,21 @@ function redirectTarget() {
   )
 }
 
-export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
+export function AuthForm({
+  defaultMode = "register",
+  inviteRequired = false,
+}: {
+  defaultMode?: Mode
+  /** 服务端是否开着邀请码门禁（由页面读 env 传进来，真正的校验在服务端） */
+  inviteRequired?: boolean
+}) {
   const [mode, setMode] = useState<Mode>(defaultMode)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [name, setName] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
+  const [inviteCode, setInviteCode] = useState("")
   // 邮箱验证码（OTP）免密登录/注册
   const [method, setMethod] = useState<"password" | "otp">("password")
   const [otpSent, setOtpSent] = useState(false)
@@ -106,7 +117,13 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
     try {
       if (mode === "register") {
         // 创建未验证账号并发出验证码 → 进入第二步输码
-        const { error } = await authClient.signUp.email({ name, email, password })
+        // 邀请码走请求头（不进 body，也就不会被当成用户字段落库）；校验在服务端钩子里
+        const { error } = await authClient.signUp.email({
+          name,
+          email,
+          password,
+          fetchOptions: { headers: { "x-invite-code": inviteCode.trim() } },
+        })
         if (error) throw error
         setPendingVerify(true)
         setCooldown(60)
@@ -348,6 +365,20 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
                 onChange={setPassword}
                 minLength={8}
               />
+              {mode === "register" && inviteRequired && (
+                <div>
+                  <Field
+                    label="邀请码"
+                    placeholder="OPENTV-XXXX-XXXX"
+                    autoComplete="off"
+                    value={inviteCode}
+                    onChange={setInviteCode}
+                  />
+                  <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                    目前是内测,注册需要邀请码。没有的话找我们要一个。
+                  </p>
+                </div>
+              )}
 
               {error && <p className="-mt-2 text-sm text-vermilion">{error}</p>}
 
@@ -368,8 +399,12 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
               </form>
             )
           ) : (
-            /* 邮箱验证码（免密）：发码 → 输码 → 登录/注册 */
+            /* 邮箱验证码（免密）：发码 → 输码 → 登录已有账号 */
             <form onSubmit={verifyCode} className="mt-8 flex flex-col gap-6">
+              <p className="-mb-1 text-xs leading-relaxed text-muted-foreground">
+                验证码用于登录已有账号;新账号请用「邮箱 + 密码
+                {inviteRequired ? " + 邀请码" : ""}」注册。
+              </p>
               <Field
                 label="邮箱"
                 type="email"
@@ -454,9 +489,7 @@ export function AuthForm({ defaultMode = "register" }: { defaultMode?: Mode }) {
             onClick={() => switchMethod(method === "password")}
             className="mt-4 text-xs text-muted-foreground transition-colors hover:text-ink"
           >
-            {method === "password"
-              ? "用邮箱验证码登录 / 注册 →"
-              : "← 改用密码"}
+            {method === "password" ? "用邮箱验证码登录 →" : "← 改用密码"}
           </button>
 
           <div className="mt-6 flex items-center gap-4 text-xs text-muted-foreground">

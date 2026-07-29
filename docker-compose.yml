@@ -1,0 +1,64 @@
+# OpenTV 单机部署:应用 + PostgreSQL + Redis。
+#
+#   cp .env.example .env   # 填 BETTER_AUTH_SECRET / INVITE_CODES / EVOLINK_API_KEY / OSS_*
+#   docker compose up -d --build
+#
+# 注意:数据库和 Redis 的地址由本文件 environment 覆盖(compose 里 environment 优先于
+# env_file),所以 .env 里那份 localhost 的连接串不用改,本地开发照旧能用。
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: opentv
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d opentv"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # appendonly:限流计数和会话缓存重启后不丢
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      args:
+        # 拉不动 Docker Hub 时换加速源:NODE_IMAGE=docker.1ms.run/library/node:22-bookworm-slim
+        NODE_IMAGE: ${NODE_IMAGE:-node:22-bookworm-slim}
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      # 容器内互访用服务名,不是 localhost
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/opentv?schema=public
+      REDIS_URL: redis://redis:6379
+      REDIS_PREFIX: opentv:production
+      # 换成你的对外地址(带域名和协议),否则登录 cookie/回调会对不上
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
+    ports:
+      - "${PORT:-3000}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  redisdata:

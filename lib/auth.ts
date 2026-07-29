@@ -12,6 +12,7 @@ import {
 } from "./auth-security"
 import { prisma } from "./db"
 import { sendOtpEmail } from "./email"
+import { inviteRejectionMessage, inviteRequired, verifyInviteCode } from "./invite"
 import { redisSecondaryStorage } from "./redis"
 import { publicUrl } from "./storage/url"
 import {
@@ -45,6 +46,27 @@ if (process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET) {
 
 function invalidProfileField(message: string) {
   return APIError.fromStatus("BAD_REQUEST", { message })
+}
+
+/** 请求里带的邀请码:优先请求体 inviteCode,其次 x-invite-code 头(前端走的是头) */
+type InviteCarrier = { body?: unknown; headers?: Headers | null } | null | undefined
+
+function inviteCodeFrom(context: InviteCarrier) {
+  const body = context?.body
+  if (body && typeof body === "object" && "inviteCode" in body) {
+    const value = (body as Record<string, unknown>).inviteCode
+    if (typeof value === "string") return value
+  }
+  return context?.headers?.get("x-invite-code") ?? undefined
+}
+
+/**
+ * 邀请码门禁:请求必须带一个有效邀请码,否则不许建号。
+ * 生成能力(Evolink)是花钱的,所以线上不接受自助注册。详见 lib/invite.ts。
+ */
+function assertInvited(context: InviteCarrier) {
+  if (verifyInviteCode(inviteCodeFrom(context))) return
+  throw APIError.fromStatus("FORBIDDEN", { message: inviteRejectionMessage() })
 }
 
 function normalizedName(value: unknown) {
@@ -112,9 +134,12 @@ export const auth = betterAuth({
   databaseHooks: {
     user: {
       create: {
-        before: async (user) => ({
-          data: { ...user, name: normalizedName(user.name) },
-        }),
+        before: async (user, context) => {
+          // 建号的唯一咽喉:不管走哪条路(密码注册 / 邮箱验证码 / 社交登录),
+          // 都必须带有效邀请码。以后哪天配上 Google/GitHub 登录，也不会顺手把注册放开。
+          if (inviteRequired()) assertInvited(context)
+          return { data: { ...user, name: normalizedName(user.name) } }
+        },
         after: async (user) => {
           await provisionPersonalUserWithRollback(
             user,
@@ -136,6 +161,11 @@ export const auth = betterAuth({
 
   hooks: {
     before: createAuthMiddleware(async (context) => {
+      // 密码注册:先看邀请码，再谈算密码哈希和发验证码邮件（省钱也省得被刷）
+      if (context.path === "/sign-up/email" && inviteRequired()) {
+        assertInvited(context)
+      }
+
       if (isEmailOtpSendPath(context.path)) {
         const email =
           context.body && typeof context.body === "object" && "email" in context.body
@@ -187,6 +217,9 @@ export const auth = betterAuth({
     emailOTP({
       // 密码注册后也发一封验证码邮件
       sendVerificationOnSignUp: true,
+      // 验证码只能登录已有账号，不能顺带注册：注册统一走「邮箱+密码+邀请码」。
+      // 顺带的好处:陌生邮箱来要码时直接静默返回，不发信、也不泄漏邮箱是否注册过。
+      disableSignUp: true,
       otpLength: 6,
       expiresIn: 600, // 10 分钟
       allowedAttempts: 3, // 验证码最多试 3 次，超出作废，防止暴力猜码

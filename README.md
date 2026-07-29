@@ -1,0 +1,210 @@
+# OpenTV
+
+> 说一个想法,开拍一整季。
+
+一块无限画布配一个懂创作的 Agent 精雕精品,一套工作流无人值守跑量产 —— 把一句话做成一部持续更新的短剧。
+
+![OpenTV 落地页](docs/images/landing.png)
+
+---
+
+## 这是什么
+
+OpenTV 是**规划 + 生产**连续型短视频内容的工具。一个项目 **就是一块无限画布**:
+你把想法/剧本丢进来,在画布上用**节点**(脚本、图片、视频、音频…)推进创作,右侧的
+**Agent** 作为副驾帮你建节点、改内容、答疑优化。
+
+两种产品形态,刻意分开做:
+
+| 形态 | 取向 | 状态 |
+| --- | --- | --- |
+| **创作画布** — 无限画布 + 节点 + 侧边 Agent | 质量 > 效率,人在环内 | **在建,可用** |
+| **生产管线** — 剧本→生图→视频→发布 自动跑 | 效率 > 质量,无人值守 | 设计已定稿,尚未开工 |
+
+**已经是真的**:登录注册(邮箱验证码 + 邀请码门禁)、个人资料、无限画布、统一节点系统、
+侧边 Agent(真流式对话、节点引用、「/」技巧引用)、脚本节点的 LangGraph 分镜管线、
+Evolink 真实出图/出片、素材库、关键帧抽取、Remotion 合成渲染。
+**还是假数据**:市场页与账单页(`lib/*-data.ts`)。
+
+完整清单见 [docs/features-and-todo.md](docs/features-and-todo.md),架构见
+[docs/specs/2026-07-24-canvas-dual-form-architecture.md](docs/specs/2026-07-24-canvas-dual-form-architecture.md)。
+
+## 技术栈
+
+- **前端**:Next.js 16(App Router / Turbopack)· React 19 · TypeScript · Tailwind CSS v4 ·
+  shadcn + Base UI · Motion · GSAP · three.js(落地页 3D)
+- **画布 / AI**:@xyflow/react(React Flow v12)· AI SDK v7 · @langchain/langgraph(脚本节点编排)·
+  Remotion(合成渲染,独立子进程)· ffmpeg-static(抽帧)· 模型走 **Evolink** 中转
+- **服务端**:better-auth(会话/邮箱验证码/组织)· Prisma + PostgreSQL · Redis(限流 + 会话缓存)·
+  阿里云 OSS(S3 兼容协议)· Resend(验证码邮件)
+
+## 目录速览
+
+```
+app/            页面与 API 路由(canvas/[projectId] 是全屏工作台;(app) 是带侧边栏的应用外壳)
+components/     canvas/ 画布与节点 · landing/ 落地页 · auth/ 登录注册 · ui/ 基础组件
+lib/            script/ 脚本节点引擎 · ai/ Evolink 与模型注册表 · agent/ 侧边 Agent ·
+                media/ 抽帧 · video/ Remotion 渲染入口 · assets/ 素材库 · invite.ts 邀请码门禁
+prisma/         数据库 schema 与迁移
+remotion/       Remotion 合成(子进程渲染,不进 Next 打包图)
+docs/           设计文档与功能清单
+```
+
+---
+
+## 本地开发
+
+### 1. 需要什么
+
+- **Node.js 22+** 和 **npm**(本项目只用 npm,锁文件是 `package-lock.json`)
+- **PostgreSQL 16** 和 **Redis 7**(用 Docker 起最省事,见下)
+- 几个外部服务的密钥:**Evolink**(出图/出片)、**阿里云 OSS**(存素材)、
+  **Resend**(发注册验证码邮件;本地可不配,验证码会打印在终端里)
+
+### 2. 起数据库和 Redis
+
+```bash
+docker run -d --name opentv-db   -p 5432:5432 \
+  -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=opentv postgres:16
+docker run -d --name opentv-redis -p 6379:6379 redis:7-alpine
+```
+
+### 3. 配环境变量
+
+```bash
+cp .env.example .env
+```
+
+`.env` 里至少要填这几项:
+
+| 变量 | 说明 |
+| --- | --- |
+| `DATABASE_URL` | 上面那个库,如 `postgresql://postgres:postgres@localhost:5432/opentv?schema=public` |
+| `REDIS_URL` | 如 `redis://localhost:6379` |
+| `BETTER_AUTH_SECRET` | 会话签名密钥,用 `openssl rand -base64 32` 生成 |
+| `BETTER_AUTH_URL` | 本地 `http://localhost:3000`;线上填你的对外地址 |
+| `INVITE_CODES` | 注册邀请码(见下节)。本地留空则注册免填 |
+| `EVOLINK_API_KEY` | 生成图片/视频/文案。不填则相关节点不能真跑 |
+| `OSS_*` | 阿里云 OSS 的 region / key / bucket,生成的素材传这里 |
+| `RESEND_API_KEY` | 发验证码邮件。**本地可留空**(打印到终端);**生产必填**,否则启动报错 |
+
+### 4. 装依赖、建表、跑起来
+
+```bash
+npm install
+npx prisma migrate deploy     # 按 prisma/migrations 建表
+npm run dev                   # → http://localhost:3000
+```
+
+注册时验证码会打印在跑 `npm run dev` 的终端里(没配 Resend 的情况下)。
+
+### 5. 改代码之后
+
+```bash
+npm run lint        # eslint
+npm run typecheck   # TypeScript(生产构建会因类型错误失败,先过这个)
+npm test            # vitest
+npm run build       # 生产构建(⚠️ 别在 npm run dev 还开着的时候跑,两者共用 .next)
+```
+
+改了 `prisma/schema.prisma` 一定要配一个迁移:`npx prisma migrate dev --name <名字>`。
+
+---
+
+## 注册需要邀请码
+
+生成能力是花钱的(每个新账号都能调用 Evolink),所以**线上不接受自助注册**:
+建号必须带一个服务端认可的邀请码。
+
+**配置**:`.env` 的 `INVITE_CODES`,逗号分隔可配多个(发给不同的人,便于单独作废):
+
+```dotenv
+INVITE_CODES="OPENTV-ZS4V-D7GR,OPENTV-GKQQ-N7RM"
+```
+
+**生成一个新码**:
+
+```bash
+node -e "const{randomInt}=require('crypto');const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';const g=n=>Array.from({length:n},()=>A[randomInt(A.length)]).join('');console.log('OPENTV-'+g(4)+'-'+g(4))"
+```
+
+**作废**:把那串从 `INVITE_CODES` 里删掉并重启服务(已注册的账号不受影响)。
+
+门禁的三条规则(实现在 [lib/invite.ts](lib/invite.ts) 与
+[lib/auth.ts](lib/auth.ts) 的 `databaseHooks.user.create.before`):
+
+1. **建号的唯一咽喉在服务端**:不管走哪条路(密码注册 / 邮箱验证码 / 以后接的社交登录),
+   新建用户都要过邀请码校验 —— 不是靠前端藏个输入框。
+2. **生产环境 fail closed**:`NODE_ENV=production` 时即使忘配 `INVITE_CODES`,
+   也不会对全网敞开,而是一律拒绝注册(页面提示「本站暂未开放注册」)。
+3. **验证码只能登录已有账号**,不能顺带注册;陌生邮箱来要码会静默返回,
+   既不发信(不花钱)也不泄漏该邮箱是否注册过。
+
+校验忽略大小写、空格和连字符,所以 `opentv zs4v d7gr` 也能过。
+
+---
+
+## Docker 部署
+
+镜像里包含 Next 生产构建、Prisma 迁移工具,以及 Remotion 渲染要用的无头 Chrome 依赖。
+`docker-compose.yml` 一起拉起 **应用 + PostgreSQL + Redis**。
+
+### 1. 服务器上准备
+
+需要 Docker 24+ 和 Docker Compose v2。把代码拉到服务器,然后:
+
+```bash
+cp .env.example .env
+# 必填:BETTER_AUTH_SECRET / BETTER_AUTH_URL(你的对外地址) / INVITE_CODES
+#       EVOLINK_API_KEY / OSS_* / RESEND_API_KEY
+vim .env
+```
+
+> `.env` 里的 `DATABASE_URL` 和 `REDIS_URL` **不用改**:compose 会用容器网络里的
+> `db` / `redis` 覆盖它们(compose 的 `environment` 优先于 `env_file`),所以同一份
+> `.env` 本地开发也能继续用。数据库密码可用 `POSTGRES_PASSWORD` 覆盖默认的 `postgres`。
+
+### 2. 启动
+
+```bash
+docker compose up -d --build
+docker compose logs -f app        # 看启动日志(会先跑 prisma migrate deploy 再起服务)
+```
+
+好了之后访问 `http://服务器地址:3000`,用邀请码注册第一个账号。
+
+### 3. 更新版本
+
+```bash
+git pull
+docker compose up -d --build      # 重建镜像;容器启动时自动应用新迁移
+```
+
+### 4. 常用运维
+
+```bash
+docker compose ps                                   # 看状态(app 带健康检查)
+docker compose logs -f app                          # 应用日志
+docker compose exec app node ./node_modules/prisma/build/index.js migrate status
+docker compose exec db pg_dump -U postgres opentv > backup-$(date +%F).sql   # 备份
+docker compose down                                 # 停(数据在 volume 里,不会丢)
+```
+
+### 5. 几个坑
+
+- **HTTPS**:容器只听 3000 的 HTTP,线上前面套一层 Nginx/Caddy 做 TLS 和反代,
+  并把 `BETTER_AUTH_URL` 设成 `https://你的域名` —— 否则登录 cookie 和邮件里的回调地址会对不上。
+- **Mac 上给 x86 服务器打包**:本机是 arm64,要显式指定平台
+  `docker build --platform linux/amd64 -t opentv:latest .`(或者直接在服务器上 build)。
+- **拉不动 Docker Hub**:基础镜像做成了构建参数,可以换加速源
+  `docker build --build-arg NODE_IMAGE=docker.1ms.run/library/node:22-bookworm-slim .`,
+  compose 里则是 `NODE_IMAGE=... docker compose up -d --build`。
+- **别把社交登录随手打开**:配了 `GOOGLE_*` / `GITHUB_*` 之后,那两个入口的**新账号**
+  仍然会被邀请码门禁挡住(报错在 OAuth 回调页,提示不如表单里友好),已有账号登录不受影响。
+- **镜像不小**(含 Remotion 的无头 Chrome 和 ffmpeg),首次构建按网速可能要十几分钟。
+
+---
+
+## 许可
+
+私有项目,暂未开源许可。落地页用到的 3D 模型来自 [Quaternius](https://quaternius.com)(CC0)。

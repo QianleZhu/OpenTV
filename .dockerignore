@@ -1,0 +1,33 @@
+# 构建上下文越小越快。node_modules 在镜像里重装(要 linux 版二进制),
+# .next 也要在镜像里重建(千万别把本机的 .next 拷进去:会污染构建、也会踩到宿主 dev server)
+node_modules
+.next
+out
+build
+coverage
+
+.git
+.gitignore
+.github
+
+.env
+.env.*.local
+!.env.example
+
+# 本机产物 / 编辑器 / 系统垃圾
+*.tsbuildinfo
+.DS_Store
+.idea
+.vscode
+*.swp
+*.log
+npm-debug.log*
+
+# 文档、设计稿、agent 配置:不参与运行
+docs
+.claude
+AGENTS.md
+CLAUDE.md
+
+# 版权音乐等本地素材
+*.m4a

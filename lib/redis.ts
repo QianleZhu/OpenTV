@@ -3,9 +3,12 @@ import { createRedisSecondaryStorage } from "./redis-storage"
 
 const url = process.env.REDIS_URL || "redis://localhost:6379"
 
-// Singleton — reuse across hot-reloads in dev
+// Singleton — reuse across hot-reloads in dev。
+// lazyConnect:第一条命令时才建连。这样 `next build` 这种「只 import 不发命令」的场景
+// (Docker 构建、CI 里都没有 Redis)不会在模块加载时就去连一个不存在的服务;
+// 运行时行为不变——命令会排队直到连上。
 const globalForRedis = globalThis as unknown as { redis?: Redis }
-export const redis = globalForRedis.redis ?? new Redis(url, { lazyConnect: false })
+export const redis = globalForRedis.redis ?? new Redis(url, { lazyConnect: true })
 if (process.env.NODE_ENV !== "production") globalForRedis.redis = redis
 
 const prefix =
