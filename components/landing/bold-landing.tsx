@@ -6,65 +6,26 @@
 // 层级:描边巨号 z-0 → 3D 模型 z-10 → 内容 z-20(模型「穿」在图层之间)。
 
 import { useEffect, useRef } from "react"
+import Image from "next/image"
 import Link from "next/link"
 import { gsap } from "gsap"
 import { ScrollTrigger } from "gsap/ScrollTrigger"
 import { ArrowRight } from "lucide-react"
-import { sceneState } from "./camera-scene"
+import { sceneState } from "./studio-scene"
 
-/* ─────────────── canvas 2D:生成式分镜画(不是贴图库存图) ─────────────── */
+/* ─────────────── 剧照:public/frames 下的真实 AI 剧照(占位素材,后续可整套替换) ─────────────── */
 
-function paintFrame(cv: HTMLCanvasElement, seed: number) {
-  const ctx = cv.getContext("2d")
-  if (!ctx) return
-  const W = (cv.width = 320)
-  const H = (cv.height = 180)
-  const rnd = (n: number) => {
-    // 决定性伪随机(seed 固定 → 每次渲染一致)
-    const x = Math.sin(seed * 127.1 + n * 311.7) * 43758.5453
-    return x - Math.floor(x)
-  }
-  // 天光渐变(每帧色相略移,像同一部片的不同镜头)
-  const hue = 215 + rnd(1) * 30 - 15
-  const g = ctx.createLinearGradient(0, 0, 0, H)
-  g.addColorStop(0, `hsl(${hue} 34% ${88 - rnd(2) * 6}%)`)
-  g.addColorStop(1, `hsl(${hue + 12} 22% ${72 - rnd(3) * 8}%)`)
-  ctx.fillStyle = g
-  ctx.fillRect(0, 0, W, H)
-  // 远山/结构剪影(两层)
-  for (let layer = 0; layer < 2; layer++) {
-    ctx.fillStyle = `hsl(${hue + 6} ${16 - layer * 6}% ${46 + layer * 16}% / ${0.5 - layer * 0.15})`
-    ctx.beginPath()
-    ctx.moveTo(0, H)
-    const base = H * (0.52 + layer * 0.18)
-    for (let x = 0; x <= W; x += 16) {
-      ctx.lineTo(x, base + Math.sin(x * 0.02 + seed + layer * 9) * 16 - rnd(x + layer) * 10)
-    }
-    ctx.lineTo(W, H)
-    ctx.closePath()
-    ctx.fill()
-  }
-  // 一枚主体(日/球/包裹的抽象)
-  ctx.fillStyle = `hsl(${hue - 24} 46% 78% / 0.9)`
-  ctx.beginPath()
-  ctx.arc(W * (0.25 + rnd(7) * 0.5), H * (0.22 + rnd(8) * 0.2), 12 + rnd(9) * 10, 0, Math.PI * 2)
-  ctx.fill()
-  // 暗角
-  const v = ctx.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, W * 0.75)
-  v.addColorStop(0, "rgba(0,0,0,0)")
-  v.addColorStop(1, "rgba(20,24,34,0.24)")
-  ctx.fillStyle = v
-  ctx.fillRect(0, 0, W, H)
-}
-
-function FrameThumb({ seed, label, className }: { seed: number; label?: string; className?: string }) {
-  const ref = useRef<HTMLCanvasElement>(null)
-  useEffect(() => {
-    if (ref.current) paintFrame(ref.current, seed)
-  }, [seed])
+function Still({ src, label, className, eager }: { src: string; label?: string; className?: string; eager?: boolean }) {
   return (
     <figure className={`overflow-hidden rounded-xl border border-border bg-card shadow-md ${className ?? ""}`}>
-      <canvas ref={ref} className="block aspect-video w-full" />
+      <Image
+        src={`/frames/${src}.jpg`}
+        alt={label ?? "剧照"}
+        width={640}
+        height={360}
+        loading={eager ? "eager" : "lazy"}
+        className="block aspect-video w-full object-cover"
+      />
       {label && (
         <figcaption className="flex items-center justify-between px-2.5 py-1.5 font-mono text-[10px] text-muted-foreground">
           <span>{label}</span>
@@ -72,6 +33,21 @@ function FrameThumb({ seed, label, className }: { seed: number; label?: string; 
         </figcaption>
       )}
     </figure>
+  )
+}
+
+/* ─────────────── OpenTV 巨字水印:描边字标,随滚动视差 ─────────────── */
+
+function GhostWord({ className, speed }: { className?: string; speed: string }) {
+  return (
+    <div
+      data-speed={speed}
+      aria-hidden
+      className={`pointer-events-none select-none whitespace-nowrap font-semibold tracking-tight ${className ?? ""}`}
+      style={{ WebkitTextStroke: "1.5px oklch(0.205 0 0 / 0.09)", color: "transparent" }}
+    >
+      OpenTV
+    </div>
   )
 }
 
@@ -120,25 +96,16 @@ export function BoldLanding() {
         { opacity: 1, y: 0, duration: 1, stagger: 0.12, ease: "power3.out", delay: 0.15 },
       )
 
-      // ── 3D 走位:每章进入视口时,把模型/相机 tween 到新机位(scrub,离开回滚)──
-      const move = (trigger: string, to: Partial<Record<keyof typeof sceneState, number>>) => {
-        const targets: Record<string, number> = {}
-        for (const [k, v] of Object.entries(to)) targets[k] = v as number
-        const proxy: Record<string, number> = {}
-        for (const k of Object.keys(targets)) proxy[k] = sceneState[k as keyof typeof sceneState].target
-        gsap.to(proxy, {
-          ...targets,
-          ease: "none",
-          scrollTrigger: { trigger, start: "top 85%", end: "top 25%", scrub: 0.4 },
-          onUpdate: () => {
-            for (const k of Object.keys(targets)) sceneState[k as keyof typeof sceneState].target = proxy[k]
-          },
-        })
-      }
-      move("#ch-canvas", { posX: -1.9, rotY: -0.75, camZ: 6.2, camY: 1.5 })
-      move("#ch-agent", { posX: 3.1, rotY: 1.9, camZ: 5.0, camY: 1.7 }) // 硬右出血特写,让出中左给对白
-      move("#ch-auto", { posX: 0, rotY: 5.6, camZ: 10.5, camY: 1.9 })
-      move("#ch-cta", { posX: 0, rotY: 6.9, camZ: 4.0, camY: 1.15 })
+      // ── 3D 主线:全页一条进度(0→1)喂给片场——机器人写剧本→走→排分镜→走→开拍→走→剪辑
+      ScrollTrigger.create({
+        trigger: root,
+        start: "top top",
+        end: "bottom bottom",
+        scrub: true,
+        onUpdate: (self) => {
+          sceneState.progress.target = self.progress
+        },
+      })
 
       // ── 多速视差:data-speed(1=正常;<1 慢/漂后;>1 快/冲前)──
       gsap.utils.toArray<HTMLElement>("[data-speed]").forEach((el) => {
@@ -235,12 +202,15 @@ export function BoldLanding() {
           </div>
         </div>
 
-        {/* 漂浮分镜(canvas 生成,速度各异 → 视差撕开纵深) */}
+        {/* OpenTV 巨字水印:垫在 3D 后面,自己一档视差速度 */}
+        <GhostWord speed="0.7" className="absolute -top-[3%] right-[-5%] z-0 text-[19vw] leading-none" />
+
+        {/* 漂浮剧照(真实 AI 剧照,速度各异 → 视差撕开纵深) */}
         <div data-speed="0.55" className="absolute right-[4%] top-[16%] z-0 w-40 rotate-6 opacity-90 sm:w-48">
-          <FrameThumb seed={11} label="EP1 · 01 远景" />
+          <Still src="float-a" label="EP1 · 01 远景" eager />
         </div>
-        <div data-speed="1.5" className="absolute bottom-[20%] right-[26%] z-20 w-36 -rotate-3 sm:w-44">
-          <FrameThumb seed={23} label="EP1 · 03 特写" />
+        <div data-speed="1.5" className="absolute bottom-[16%] right-[44%] z-20 w-36 -rotate-3 sm:w-44">
+          <Still src="float-b" label="EP1 · 03 特写" eager />
         </div>
 
         {/* 底部斜切 marquee(描边巨字) */}
@@ -260,28 +230,28 @@ export function BoldLanding() {
         <div className="relative z-20 mx-auto grid w-full max-w-7xl gap-14 lg:grid-cols-2">
           <div className="lg:col-start-2">
             <p data-reveal className={EYEBROW}>
-              01 — 画布
+              01 — 写剧本
             </p>
             <h2 data-reveal className={`${H_BIG} mt-5 text-[clamp(2.4rem,5.5vw,4.6rem)]`}>
-              每一帧,
+              一句话,
               <br />
-              都过你的眼。
+              长成一集剧本。
             </h2>
             <p data-reveal className="mt-6 max-w-md text-pretty text-base leading-relaxed text-muted-foreground sm:text-lg">
-              想法拖进画布就开始长:剧本、分镜、画面、成片,全摆在你面前;
-              连着的线,就是它们的来龙去脉。不满意哪一格,点它,改到你满意。
+              想法丢进画布,它就坐下来写:人物、世界观、这一集的钩子——
+              写完摆在你面前,改哪句,点哪句。
             </p>
           </div>
         </div>
-        {/* 多速分镜群(撕开三层纵深) */}
+        {/* 多速剧照群(撕开三层纵深) */}
         <div data-speed="0.5" className="absolute left-[6%] top-[18%] z-0 w-44 -rotate-6 sm:w-56">
-          <FrameThumb seed={31} label="EP2 · 01" />
+          <Still src="sc1" label="EP2 · 01" />
         </div>
         <div data-speed="1.35" className="absolute bottom-[10%] left-[20%] z-20 w-40 rotate-3 sm:w-52">
-          <FrameThumb seed={47} label="EP2 · 02" />
+          <Still src="sc2" label="EP2 · 02" />
         </div>
         <div data-speed="1.7" className="absolute bottom-[4%] right-[3%] z-0 hidden w-40 -rotate-2 lg:block">
-          <FrameThumb seed={53} label="EP2 · 04" />
+          <Still src="sc3" label="EP2 · 04" />
         </div>
       </section>
 
@@ -290,7 +260,7 @@ export function BoldLanding() {
         <GhostNumeral n="02" className="absolute right-[28%] top-0 z-0 w-[42vw]" />
         <div className="relative z-20 mx-auto w-full max-w-7xl">
           <p data-reveal className={EYEBROW}>
-            02 — 你的创作搭档
+            02 — 排分镜
           </p>
           {/* 对白式排版:你的话实心右对齐,它的答描边左对齐 */}
           <div className="mt-10 flex flex-col gap-12">
@@ -318,13 +288,14 @@ export function BoldLanding() {
       {/* ════════ 03 自动更新:模型退远,胶片带横穿 ════════ */}
       <section id="ch-auto" className="relative overflow-hidden py-[20vh]">
         <GhostNumeral n="03" className="absolute left-[8%] top-[2%] z-0 w-[40vw]" />
+        <GhostWord speed="0.85" className="absolute right-[-4%] top-[36%] z-0 text-[17vw] leading-none" />
         <div className="relative z-20 mx-auto w-full max-w-7xl px-6 sm:px-12">
           <p data-reveal className={EYEBROW}>
-            03 — 自动更新
+            03 — 开拍 · 自动更新
           </p>
           <div className="mt-5 flex flex-wrap items-end justify-between gap-6">
             <h2 data-reveal className={`${H_BIG} text-[clamp(2.4rem,5.5vw,4.6rem)]`}>
-              到点,自己更新。
+              到点,自己开拍。
             </h2>
             <p data-reveal className="mb-3 rounded-full border border-border bg-card px-4 py-1.5 font-mono text-xs text-muted-foreground shadow-sm">
               每天 09:00 · 已连更 34 天
@@ -342,9 +313,9 @@ export function BoldLanding() {
             <path data-draw d="M0,140 H1200" stroke="oklch(0.205 0 0 / 0.14)" strokeWidth="2" strokeDasharray="14 10" fill="none" />
           </svg>
           <div data-marquee="l" className="relative z-10 flex w-max items-center gap-5 px-10">
-            {[61, 67, 71, 73, 79, 83, 89].map((seed, i) => (
-              <div key={seed} className="w-48 shrink-0 sm:w-56">
-                <FrameThumb seed={seed} label={`EP${i + 1} · 已发布`} />
+            {["ep1", "ep2", "ep3", "ep4", "ep5", "ep6", "ep7"].map((src, i) => (
+              <div key={src} className="w-48 shrink-0 sm:w-56">
+                <Still src={src} label={`EP${i + 1} · 已发布`} />
               </div>
             ))}
             <div className="w-48 shrink-0 sm:w-56">
@@ -361,7 +332,7 @@ export function BoldLanding() {
         <div className="relative z-20 mx-auto w-full max-w-7xl">
           <div className="max-w-2xl">
             <p data-reveal className={EYEBROW}>
-              04 — 一直讲下去
+              04 — 剪辑 · 播出
             </p>
             <h2 data-reveal className={`${H_BIG} mt-5 text-[clamp(2.4rem,5.5vw,4.6rem)]`}>
               主角不换脸,
@@ -373,15 +344,18 @@ export function BoldLanding() {
             </p>
           </div>
         </div>
-        {/* 同一主角贯穿三集(速度不同 → 漂浮) */}
-        <div data-speed="1.4" className="absolute right-[8%] top-[14%] z-20 hidden w-44 rotate-3 lg:block">
-          <FrameThumb seed={101} label="第 1 集 · 阿驰" />
+        {/* OpenTV 巨字压轴(电视登场的那一章,品牌和「播出」同框) */}
+        <GhostWord speed="1.12" className="absolute bottom-[-4%] left-[-3%] z-0 text-[21vw] leading-none" />
+
+        {/* 同一主角贯穿三集(速度不同 → 漂浮;避开中右侧的 3D 剪辑台) */}
+        <div data-speed="1.35" className="absolute right-[3%] top-[10%] z-20 hidden w-44 rotate-3 lg:block">
+          <Still src="char1" label="第 1 集 · 阿驰" />
         </div>
-        <div data-speed="0.7" className="absolute bottom-[24%] right-[22%] z-0 hidden w-40 -rotate-6 lg:block">
-          <FrameThumb seed={103} label="第 4 集 · 阿驰" />
+        <div data-speed="0.75" className="absolute right-[2%] top-[46%] z-0 hidden w-40 -rotate-3 lg:block">
+          <Still src="char4" label="第 4 集 · 阿驰" />
         </div>
-        <div data-speed="1.15" className="absolute bottom-[8%] right-[4%] z-20 hidden w-48 rotate-2 lg:block">
-          <FrameThumb seed={107} label="第 9 集 · 阿驰" />
+        <div data-speed="1.15" className="absolute bottom-[5%] right-[40%] z-20 hidden w-48 rotate-2 lg:block">
+          <Still src="char9" label="第 9 集 · 阿驰" />
         </div>
       </section>
     </div>
