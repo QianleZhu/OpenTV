@@ -325,6 +325,9 @@ GitHub Actions(免费 runner,x86)
 
 流程定义在 [.github/workflows/deploy.yml](.github/workflows/deploy.yml)。
 
+📋 **第一次上线照着这份一步步敲:[docs/deploy-runbook.md](docs/deploy-runbook.md)**
+(开通镜像仓库 → 服务器打底 → 手动跑通一次 → 接 CI → 上域名 HTTPS → 日常运维 + 排错表)
+
 ### 1. 选镜像仓库
 
 服务器在腾讯云 → 用**腾讯云容器镜像服务 TCR 个人版**(免费):拉取走内网,快且不计流量。
