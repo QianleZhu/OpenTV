@@ -60,6 +60,11 @@ services:
       # 容器内固定听 3000。别让 .env 里的 PORT 漏进来——那会让服务听一个端口、
       # 而下面的映射指向另一个端口,直接连不上。对外端口用 APP_PORT 调。
       PORT: 3000
+      # Remotion 渲染并发。实测(真实视频 3×1080p / 360 帧)峰值:
+      #   并发1 = 1536MB / 39s;并发2 = 2106MB / 24s;并发4 = 2631MB / 16s
+      # 4GB 机器上 2 是甜点(+基线 0.5GB = 2.6GB,留 1.4GB 余量)。
+      # ⚠️ 2GB 机器必须设成 1,而且真实合成仍会撑到 2.0GB——见 README「机器规格」。
+      REMOTION_CONCURRENCY: ${REMOTION_CONCURRENCY:-2}
     ports:
       - "${APP_PORT:-3000}:3000"
     depends_on:
