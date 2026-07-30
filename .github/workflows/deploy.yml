@@ -64,8 +64,13 @@ jobs:
             NODE_IMAGE=node:22-bookworm-slim
             NPM_REGISTRY=https://registry.npmjs.org
             APT_MIRROR=
+          # mode=min:只缓存最终镜像用得上的层。mode=max 会把 apt(1.9G)和 node_modules
+          # 全塞进 GHA 缓存,实测单是「导出缓存」就 339 秒——对我们这种一天几次的部署不值。
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: type=gha,mode=min
+          # 不生成 provenance/sbom 附件:少两个 manifest,跨境推送少一点往返
+          provenance: false
+          sbom: false
 
   deploy:
     needs: build
