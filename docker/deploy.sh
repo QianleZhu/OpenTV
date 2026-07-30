@@ -64,13 +64,26 @@ for i in $(seq 1 50); do
 done
 
 say "清理"
-# 回滚标签只留最近 5 个:每个镜像约 4.3GB,系统盘只有 40G
+# 回滚标签只留最近 2 个(当前 + 上一版)。每个镜像 4.27GB 且几乎不共享层,
+# 之前留 5 个直接把 40G 的盘吃到 79%——实际也只会回滚到上一版。
 docker images --format '{{.Repository}}:{{.Tag}} {{.CreatedAt}}' opentv-app \
-  | grep -v ':local ' | sort -k2 -r | tail -n +6 | cut -d' ' -f1 \
+  | grep -v ':local ' | sort -k2 -r | tail -n +3 | cut -d' ' -f1 \
   | xargs -r -n1 docker rmi -f 2>/dev/null || true
-# 悬空层 + 一周前的构建缓存(近期缓存要留着,下次构建靠它跳过 npm ci 和 apt)
 docker image prune -f >/dev/null
-docker builder prune -f --filter until=168h >/dev/null
+
+# 构建缓存按**大小**封顶,而不是按时间。按时间(until=48h)在我们这种一天推几次的节奏下
+# 等于没清:实测一天就攒到 16.69GB,而全是当天的、一条都不满 48 小时。
+# 保留 8GB 足够留住 npm ci / apt / Chrome 这几个大层(它们才是省时间的关键),
+# 多出来的按 LRU 丢掉。
+docker builder prune -f --keep-storage 8GB >/dev/null
+
+# 兜底:清完还超过 85% 就把构建缓存全丢掉。下次构建会退化成冷构建(约 19 分钟),
+# 但磁盘满会让构建直接报 `input/output error`,那更难查(本机上踩过两次)。
+used=$(df --output=pcent / | tail -1 | tr -dc '0-9')
+if [ "${used:-0}" -gt 85 ]; then
+  echo "!! 磁盘用到 ${used}%,清空全部构建缓存(下次构建会变慢)"
+  docker builder prune -af >/dev/null
+fi
 
 docker compose ps --format '{{.Service}} {{.Status}}'
 df -h / | tail -1

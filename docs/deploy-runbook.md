@@ -443,12 +443,18 @@ docker compose exec app node ./node_modules/prisma/build/index.js migrate status
 CI 每次部署后会自动清:悬空层 + 一周前的构建缓存 + 只留最近 5 个回滚标签。
 
 ```bash
-docker system df                      # 看镜像/缓存各占多少
-docker builder prune -f               # 手动清全部构建缓存(下次构建会变慢,但不会坏)
-docker system prune -af               # 核选项:会删掉所有未使用镜像(含回滚标签)
+docker system df                          # 看镜像/缓存各占多少
+docker builder prune -f --keep-storage 8GB # 把构建缓存收到 8GB(部署脚本每次都会做)
+docker builder prune -f                   # 清全部构建缓存(下次构建退化成冷构建)
+docker system prune -af                   # 核选项:删掉所有未使用镜像(含回滚标签)
 ```
 
-盘要满了(`df -h /` 超过 85%)先清构建缓存,那是最大头且最安全的。
+盘要满了先清构建缓存,那是最大头且最安全的。
+
+**踩过的坑**:一开始按时间清(`until=168h` / `48h`),在一天推几次的节奏下等于没清 ——
+实测一天就攒到 16.69GB,而全是当天的、一条都不满 48 小时,`prune` 报
+`Total reclaimed space: 0B`。加上当时回滚标签留 5 个(每个 4.27GB),40G 的盘直接到 79%。
+现在改成:回滚标签留 2 个 + 构建缓存按大小封顶 8GB + 超 85% 兜底清空。
 
 ---
 

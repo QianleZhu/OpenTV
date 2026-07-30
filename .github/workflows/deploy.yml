@@ -101,7 +101,13 @@ jobs:
         run: |
           # --delete:服务器上的目录始终等于这次的代码,不留上一版的残骸。
           # .env 必须排除——它是线上配置,不进 git,删了就起不来了。
-          rsync -az --delete --stats \
+          #
+          # --checksum 是必须的:actions/checkout 每次都是全新 checkout,所有文件的 mtime
+          # 都是新的,rsync 默认的「size + mtime」快速判断会认为整棵树都变了 → 每次白传 33MB,
+          # 而且服务器上文件 mtime 一变,Docker 的 COPY 层缓存也跟着失效(实测:
+          # COPY package.json 没命中 → npm ci 重跑 169s → 无头 Chrome 又下一遍 52s)。
+          # 改成按内容比对,只有真改过的文件才传、才让缓存失效。
+          rsync -az --checksum --delete --stats \
             --exclude '.git' \
             --exclude '.env' \
             --exclude '.env.bak*' \
