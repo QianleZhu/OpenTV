@@ -7,12 +7,17 @@
 ```
 你 merge dev → main
       ↓
-GitHub Actions(墙外、x86)构建镜像 → 推腾讯云 TCR
+GitHub Actions(x86 runner,原生构建)构建镜像 → 推腾讯云 TCR
       ↓ SSH
 服务器 docker compose pull + up -d(容器启动自动跑数据库迁移)
 ```
 
-服务器上**不放代码**,只放三个文件:`docker-compose.yml`、`.env`、(可选)`.feishu.env`。
+两条省事的原则,后面每一步都建立在它们之上:
+
+- **服务器上不放代码**,只放三个文件:`docker-compose.yml`、`.env`、(可选)`.feishu.env`
+- **本机不构建镜像**。Mac 是 arm64、服务器是 x86,跨架构构建要走 QEMU:实测 `npm ci`
+  从 24 秒变 200 多秒,构建缓存能涨到 18GB(已经因此撞过一次 `input/output error`)。
+  交给 GitHub 的 x86 runner——原生、免费、不占你的盘。
 
 ---
 
@@ -134,71 +139,29 @@ BETTER_AUTH_URL="http://111.231.166.169:3000"   # 已改好
 APT_MIRROR="mirrors.tencentyun.com"             # 已改好
 REMOTION_CONCURRENCY="2"                        # 已改好
 POSTGRES_PASSWORD="换成一串强密码"                # ← 上服务器后改
-APP_IMAGE="ccr.ccs.tencentyun.com/opentv/app:bootstrap"   # ← 下一阶段用
 ```
 
 `DATABASE_URL` / `REDIS_URL` **不用改** —— compose 会用容器网络里的 `db` / `redis` 覆盖它们。
 
-**在服务器上**补两行:
+**在服务器上**改一处:
 
 ```bash
 cd /opt/opentv
-nano .env       # 改 POSTGRES_PASSWORD,加 APP_IMAGE
+nano .env       # 把 POSTGRES_PASSWORD 改成强密码
 ```
+
+`APP_IMAGE` 不用你填 —— 每次部署 CI 会把它改写成这次 commit 的镜像标签。
 
 ---
 
-## 阶段 4 · 先手动上线一次(证明能跑,再接 CI)
+## 阶段 4 · 配 GitHub Secrets
 
-别一上来就指望 CI:先手动走通一遍,出问题范围小得多。
+**不要在 Mac 上构建镜像。** 你的服务器是 x86、Mac 是 arm64,跨架构构建要走 QEMU 模拟:
+实测 `npm ci` 从 24 秒变成 200 多秒(慢 8 倍),还会多出一整套 amd64 的层把磁盘吃穿
+(我们已经因此撞过一次 `input/output error`)。GitHub 的 runner 本身就是 x86,
+原生构建、免费、不占你的盘——**首个镜像也交给它**。
 
-### 4.1 本机构建并推镜像
-
-```bash
-# 注意 --platform:你的 Mac 是 arm64,服务器是 x86,不指定会推错架构的镜像
-docker build --platform linux/amd64 -t ccr.ccs.tencentyun.com/opentv/app:bootstrap .
-docker push ccr.ccs.tencentyun.com/opentv/app:bootstrap
-```
-
-第一次构建约 5-15 分钟(取决于网速)。
-
-### 4.2 服务器拉起来
-
-```bash
-cd /opt/opentv
-docker login ccr.ccs.tencentyun.com -u <你的UIN>
-docker compose pull
-docker compose up -d
-docker compose ps          # 三个服务都该是 Up,app 带 (healthy)
-docker compose logs -f app # 该看到「应用数据库迁移」→「启动 OpenTV」→ Ready
-```
-
-**确认**:
-
-```bash
-curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3000/     # 200
-```
-
-浏览器打开 `http://111.231.166.169:3000` —— 落地页出来就成了。
-
-### 4.3 注册第一个账号(有个坑)
-
-注册要邮箱验证码,而 Resend 现在用的是**沙箱发件地址**,它**只能发到你自己 Resend 账号的邮箱**。
-所以:**第一个账号就用你 Resend 账号的邮箱注册**,邀请码用 `.env` 里 `INVITE_CODES` 的值。
-
-想让别人也能注册 → Resend 后台验证一个你自己的域名,然后把 `.env` 的
-`EMAIL_FROM` 改成 `OpenTV <noreply@你的域名>`。
-
-### 4.4 填 AI 密钥
-
-登录后到「设置 → AI 服务」把 Evolink 的 key 填进去(线上不再从 .env 读密钥)。
-填完点「测试连通」,弹「连通正常」才算好。
-
----
-
-## 阶段 5 · 接上自动部署
-
-### 5.1 给 CI 单独生成一把 SSH 密钥
+### 4.1 给 CI 单独生成一把 SSH 密钥
 
 别把你自己的私钥给 CI。**本机**执行:
 
@@ -209,7 +172,7 @@ ssh -i ~/.ssh/opentv_ci ubuntu@111.231.166.169 "echo CI 密钥可用"   # 确认
 cat ~/.ssh/opentv_ci        # 全文(含 BEGIN/END 两行)贴进下面的 SSH_KEY
 ```
 
-### 5.2 配 GitHub Secrets
+### 4.2 填 Secrets
 
 仓库 → Settings → Secrets and variables → Actions → New repository secret:
 
@@ -225,7 +188,18 @@ cat ~/.ssh/opentv_ci        # 全文(含 BEGIN/END 两行)贴进下面的 SSH_KE
 | `DEPLOY_DIR` | `/opt/opentv` |
 | `SSH_PORT` | 可选,默认 22 |
 
-### 5.3 试一次
+### 4.3 服务器上先 docker login 一次
+
+CI 每次会自己登录,但你手动排查时也会用到:
+
+```bash
+ssh ubuntu@111.231.166.169
+docker login ccr.ccs.tencentyun.com -u <你的UIN>
+```
+
+---
+
+## 阶段 5 · 第一次上线(让 CI 干)
 
 ```bash
 git checkout main
@@ -233,23 +207,71 @@ git merge dev
 git push
 ```
 
-去仓库的 **Actions** 页看 `deploy` 这条流水线:`build` 绿了之后 `deploy` 会 SSH 上去
-`pull` + `up -d`,并**等健康检查转绿**才算成功(90 秒不绿就打印容器日志并判失败)。
+去仓库 **Actions** 页看 `deploy`:
 
-以后上线就只有这三行。数据库迁移在容器启动时自动跑,不用手动执行。
+1. `build` —— 在 x86 runner 上构建并推两个标签(`latest` + `<commit 前 12 位>`),约 5-10 分钟
+2. `deploy` —— SSH 到服务器:改写 `.env` 的 `APP_IMAGE` → `docker compose pull app`
+   → `up -d` → **轮询健康检查,转绿才算成功**(90 秒不绿就打印容器日志并判失败)
 
-### 5.4 回滚
+数据库迁移在容器启动时自动跑(entrypoint 里先 `prisma migrate deploy` 再起服务),不用手动执行。
 
-每次镜像都打两个标签:`latest` 和 `<commit 前 12 位>`。要回退:
+**确认**:
 
 ```bash
-# 服务器上
+ssh ubuntu@111.231.166.169 'cd /opt/opentv && docker compose ps'
+# 三个服务都 Up,app 带 (healthy)
+curl -s -o /dev/null -w "%{http_code}\n" http://111.231.166.169:3000/    # 200
+```
+
+浏览器打开 `http://111.231.166.169:3000` —— 落地页出来就成了。
+
+> **CI 挂了怎么办**:`build` 步失败多半是镜像仓库登录(用户名要 UIN、密码是访问凭证);
+> `deploy` 步失败多半是 `SSH_KEY` 少贴了 BEGIN/END 行,或服务器 `/opt/opentv` 里
+> 还没有 `docker-compose.yml` / `.env`(见阶段 3)。
+
+### 5.1 注册第一个账号(有个坑)
+
+注册要邮箱验证码,而 Resend 现在用的是**沙箱发件地址**,它**只能发到你自己 Resend 账号的邮箱**。
+所以:**第一个账号就用你 Resend 账号的邮箱注册**,邀请码用 `.env` 里 `INVITE_CODES` 的值。
+
+想让别人也能注册 → Resend 后台验证一个你自己的域名,然后把 `.env` 的
+`EMAIL_FROM` 改成 `OpenTV <noreply@你的域名>`。
+
+### 5.2 填 AI 密钥
+
+登录后到「设置 → AI 服务」把 Evolink 的 key 填进去(线上不再从 .env 读密钥)。
+填完点「测试连通」,弹「连通正常」才算好。
+
+### 5.3 以后的每次上线与回滚
+
+上线就三行:`git checkout main && git merge dev && git push`。
+
+回滚(每次镜像都带 commit 标签,就是为了这个):
+
+```bash
+ssh ubuntu@111.231.166.169
 cd /opt/opentv
-nano .env                         # APP_IMAGE 改成上一个 commit 的标签
+nano .env                    # APP_IMAGE 改成上一个 commit 的标签
 docker compose up -d app
 ```
 
-或在 Actions 页面手动触发 `deploy`(workflow_dispatch)跑旧 commit。
+或在 Actions 页手动触发 `deploy`(workflow_dispatch)跑旧 commit。
+
+<details>
+<summary>万一你必须本地构建(不推荐,展开看代价)</summary>
+
+```bash
+docker build --platform linux/amd64 -t ccr.ccs.tencentyun.com/opentv/app:manual .
+docker push ccr.ccs.tencentyun.com/opentv/app:manual
+```
+
+代价(实测):QEMU 模拟下 `npm ci` 约 200 秒/次(共两次),整体 20-30 分钟;
+构建缓存能涨到 18GB 左右。开始前先确认 Mac 至少有 **25GB 空闲**,否则会在
+`COPY --from=deps` 这类大拷贝步骤上报 `input/output error`(那不是代码问题,是磁盘满)。
+撞上了就:`docker builder prune -af && docker image prune -af`,必要时重启 Docker Desktop
+让 `Docker.raw` 收缩。
+
+</details>
 
 ---
 
