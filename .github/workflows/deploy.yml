@@ -42,6 +42,11 @@ jobs:
   check:
     name: 检查
     runs-on: ubuntu-latest
+    env:
+      # prisma validate / generate 会解析 schema 里的 env("DATABASE_URL"),变量不存在就直接
+      # 报 P1012。它们只解析、不连接,所以给个假值即可 —— 这里没有也不需要真数据库。
+      # (本地跑这些命令不会红,因为有 .env 兜着;第一次 CI 就是这样红的。)
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci?schema=public
     steps:
       - uses: actions/checkout@v4
 
