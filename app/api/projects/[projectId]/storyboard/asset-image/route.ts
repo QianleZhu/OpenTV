@@ -2,21 +2,14 @@
 // 转存 OSS → 写回该资产 imageUrl(服务端权威,离开也不丢)→ 返回 imageUrl。
 // 生成较慢(生图 + 轮询),放长超时。
 
-import { NextRequest, NextResponse } from "next/server"
-import { requireProjectAccess } from "@/lib/projects/access"
+import { NextResponse } from "next/server"
+import { withProjectAi } from "@/lib/credentials/route"
 import { generateAssetImage } from "@/lib/script/asset-image"
 import { patchAsset } from "@/lib/script/store"
 
 export const maxDuration = 300
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ projectId: string }> },
-) {
-  const { projectId } = await params
-  const gate = await requireProjectAccess(request, projectId)
-  if (!gate.ok) return gate.response
-
+export const POST = withProjectAi(async (request, { projectId }) => {
   const body = (await request.json().catch(() => null)) as
     | { nodeId?: string; assetId?: string; prompt?: string; model?: string; imageUrls?: string[] }
     | null
@@ -38,4 +31,4 @@ export async function POST(
     console.error("[asset-image] 生成失败", e)
     return NextResponse.json({ error: e instanceof Error ? e.message : "生成失败,请重试" }, { status: 500 })
   }
-}
+})

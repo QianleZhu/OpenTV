@@ -2,9 +2,9 @@
 // 生成后服务端写回该分镜(patchShot,并发安全)→ 返回两段提示词。
 // 技巧:body.skills(compose 步技巧 id)缺省时回落「默认风格(预置优先)」的 compose 捆绑。
 
-import { NextRequest, NextResponse } from "next/server"
+import { NextResponse } from "next/server"
 import { prisma } from "@/lib/db"
-import { requireProjectAccess } from "@/lib/projects/access"
+import { withProjectAi } from "@/lib/credentials/route"
 import { resolveActiveOrganization } from "@/lib/active-org"
 import { getPromptSkill } from "@/lib/skills/store"
 import { ensureOrgPresets, getDefaultStyleSkillIds } from "@/lib/script/styles/store"
@@ -13,15 +13,7 @@ import { composeShotPrompts } from "@/lib/script/compose"
 
 export const maxDuration = 300
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ projectId: string }> },
-) {
-  const { projectId } = await params
-  const gate = await requireProjectAccess(request, projectId)
-  if (!gate.ok) return gate.response
-  const { session } = gate
-
+export const POST = withProjectAi(async (request, { projectId, session }) => {
   const body = (await request.json().catch(() => null)) as
     | { nodeId?: string; shotId?: string; model?: string; skills?: string[] }
     | null
@@ -71,4 +63,4 @@ export async function POST(
     console.error("[compose] 合成失败", e)
     return NextResponse.json({ error: e instanceof Error ? e.message : "合成失败,请重试" }, { status: 500 })
   }
-}
+})

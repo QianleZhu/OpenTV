@@ -1,21 +1,14 @@
 // POST = 生成某个分镜的「分镜视频」:Seedance 参考图生视频(@资产名→@图片N + duration 下发)
 // → 转存 OSS → patchShot 写回 videoUrl。生成慢(排队+渲染),超时放最长。
 
-import { NextRequest, NextResponse } from "next/server"
-import { requireProjectAccess } from "@/lib/projects/access"
+import { NextResponse } from "next/server"
+import { withProjectAi } from "@/lib/credentials/route"
 import { generateShotVideo } from "@/lib/script/video"
 import { getStoryboard, patchShot } from "@/lib/script/store"
 
 export const maxDuration = 1200 // 生视频超时 20 分钟
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ projectId: string }> },
-) {
-  const { projectId } = await params
-  const gate = await requireProjectAccess(request, projectId)
-  if (!gate.ok) return gate.response
-
+export const POST = withProjectAi(async (request, { projectId }) => {
   const body = (await request.json().catch(() => null)) as
     | {
         nodeId?: string
@@ -51,4 +44,4 @@ export async function POST(
     console.error("[shot-video] 生成失败", e)
     return NextResponse.json({ error: e instanceof Error ? e.message : "生成失败,请重试" }, { status: 500 })
   }
-}
+})

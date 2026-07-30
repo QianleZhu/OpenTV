@@ -12,30 +12,37 @@ import { createDeepSeek } from "@ai-sdk/deepseek"
 import { createAnthropic } from "@ai-sdk/anthropic"
 import { createGoogleGenerativeAI } from "@ai-sdk/google"
 import type { LanguageModel } from "ai"
+import { requireAiCredentials } from "../credentials"
 import { getEvolinkClient, isEvolinkConfigured } from "../evolink"
 import type { ChatModelSpec, ProviderAdapter } from "./types"
 
 const DEFAULT_CHAT_MODEL = "gpt-5.1-chat"
 const THINKING_BUDGET = 2048
 
-function chatBaseUrl() {
-  return (process.env.EVOLINK_CHAT_BASE_URL || "https://direct.evolink.ai").replace(/\/$/, "")
-}
-
-function apiKey() {
-  return process.env.EVOLINK_API_KEY ?? ""
+/// 凭证来自请求上下文(组织的配置表),不读 .env——见 lib/ai/credentials.ts。
+/// 【构造时就取走】:流式回复的 HTTP 请求可能在路由 handler 返回之后才真正发出,
+/// 那时请求上下文已经不在了。所以模型对象在创建时把 key/基址闭包持有,别在 fetch 里现取。
+function chatConfig() {
+  const credentials = requireAiCredentials()
+  return {
+    apiKey: credentials.apiKey,
+    baseUrl: (credentials.chatBaseUrl || "https://direct.evolink.ai").replace(/\/$/, ""),
+  }
 }
 
 /// 自定义 fetch:强制 Bearer 鉴权(删掉各 SDK 默认的 x-api-key/x-goog-api-key/?key),
 /// 并可选地把 thinking 相关字段深合并进请求体(各族形状不同)。
-function evolinkFetch(mergeBody?: (body: Record<string, unknown>) => Record<string, unknown>): typeof fetch {
+function evolinkFetch(
+  apiKey: string,
+  mergeBody?: (body: Record<string, unknown>) => Record<string, unknown>,
+): typeof fetch {
   return (async (url, init) => {
     const u = new URL(typeof url === "string" ? url : (url as URL).toString())
     u.searchParams.delete("key")
     const headers = new Headers(init?.headers)
     headers.delete("x-api-key")
     headers.delete("x-goog-api-key")
-    headers.set("Authorization", `Bearer ${apiKey()}`)
+    headers.set("Authorization", `Bearer ${apiKey}`)
     let body = init?.body
     if (mergeBody && typeof body === "string") {
       try {
@@ -53,7 +60,8 @@ function evolinkFetch(mergeBody?: (body: Record<string, unknown>) => Record<stri
 function openaiModel(id: string, thinking?: "enabled" | "disabled"): LanguageModel {
   // DeepSeek 系:thinking 扩展字段注入顶层;GPT 无此字段但注入无害(默认模型兜底 GPT)
   const merge = thinking ? (b: Record<string, unknown>) => ({ ...b, thinking: { type: thinking } }) : undefined
-  return createDeepSeek({ baseURL: `${chatBaseUrl()}/v1`, apiKey: apiKey(), fetch: evolinkFetch(merge) })(
+  const { apiKey, baseUrl } = chatConfig()
+  return createDeepSeek({ baseURL: `${baseUrl}/v1`, apiKey, fetch: evolinkFetch(apiKey, merge) })(
     id || DEFAULT_CHAT_MODEL,
   )
 }
@@ -64,7 +72,8 @@ function anthropicModel(id: string, thinking?: "enabled" | "disabled"): Language
     thinking === "enabled"
       ? (b: Record<string, unknown>) => ({ ...b, thinking: { type: "enabled", budget_tokens: THINKING_BUDGET } })
       : undefined
-  return createAnthropic({ baseURL: `${chatBaseUrl()}/v1`, apiKey: "unused", fetch: evolinkFetch(merge) })(id)
+  const { apiKey, baseUrl } = chatConfig()
+  return createAnthropic({ baseURL: `${baseUrl}/v1`, apiKey: "unused", fetch: evolinkFetch(apiKey, merge) })(id)
 }
 
 function googleModel(id: string, thinking?: "enabled" | "disabled"): LanguageModel {
@@ -75,7 +84,12 @@ function googleModel(id: string, thinking?: "enabled" | "disabled"): LanguageMod
       : thinking === "disabled"
         ? (b: Record<string, unknown>) => mergeGenConfig(b, { thinkingBudget: 0 })
         : undefined
-  return createGoogleGenerativeAI({ baseURL: `${chatBaseUrl()}/v1beta`, apiKey: "unused", fetch: evolinkFetch(merge) })(id)
+  const { apiKey, baseUrl } = chatConfig()
+  return createGoogleGenerativeAI({
+    baseURL: `${baseUrl}/v1beta`,
+    apiKey: "unused",
+    fetch: evolinkFetch(apiKey, merge),
+  })(id)
 }
 
 /// 深合并 generationConfig.thinkingConfig(Gemini 原生请求体结构)

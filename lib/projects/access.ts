@@ -16,7 +16,8 @@ export async function findAccessibleProject(projectId: string, userId: string) {
         members: { some: { userId, deletedAt: null } },
       },
     },
-    select: { id: true },
+    // organizationId:AI 路由要用它取该组织的服务密钥(lib/credentials/store.ts)
+    select: { id: true, organizationId: true },
   })
 }
 

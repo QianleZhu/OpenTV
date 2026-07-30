@@ -1,22 +1,15 @@
 // POST = 生成某个分镜的「分镜图」:imagePrompt(@资产名→@图片N 锚定)+ 资产图作参考(img2img 锁形象)
 // → 生图 → 转存 OSS → patchShot 写回 frameUrl。
 
-import { NextRequest, NextResponse } from "next/server"
-import { requireProjectAccess } from "@/lib/projects/access"
+import { NextResponse } from "next/server"
+import { withProjectAi } from "@/lib/credentials/route"
 import { generateAssetImage } from "@/lib/script/asset-image"
 import { anchorPrompt, collectAssetRefs, refUrls } from "@/lib/script/refs"
 import { getStoryboard, patchShot } from "@/lib/script/store"
 
 export const maxDuration = 300
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ projectId: string }> },
-) {
-  const { projectId } = await params
-  const gate = await requireProjectAccess(request, projectId)
-  if (!gate.ok) return gate.response
-
+export const POST = withProjectAi(async (request, { projectId }) => {
   const body = (await request.json().catch(() => null)) as
     | { nodeId?: string; shotId?: string; model?: string; size?: string; resolution?: string }
     | null
@@ -45,4 +38,4 @@ export async function POST(
     console.error("[frame] 生成失败", e)
     return NextResponse.json({ error: e instanceof Error ? e.message : "生成失败,请重试" }, { status: 500 })
   }
-}
+})

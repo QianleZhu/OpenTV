@@ -181,10 +181,11 @@ describe("pollTask", () => {
 })
 
 describe("createEvolinkClient", () => {
-  it("requires an api key", () => {
+  it("requires an api key and points the user at the settings page", () => {
+    // key 现在来自组织的配置表(不再是 .env),所以报错要指路到设置页
     expect(() =>
       createEvolinkClient({ apiKey: "", fetchImpl: vi.fn() as unknown as EvolinkFetch }),
-    ).toThrow("EVOLINK_API_KEY")
+    ).toThrow("设置 → AI 服务")
   })
 
   it("falls back to defaults when baseUrl/chatModel are empty strings (.env placeholders)", async () => {

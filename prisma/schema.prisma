@@ -217,8 +217,51 @@ model Organization {
   auditLogs   AuditLog[]
   promptSkills PromptSkill[]
   styles      Style[]
+  providerCredentials ProviderCredential[]
 
   @@map("organization")
+}
+
+/// 组织级的第三方服务凭证(目前只有 Evolink)。
+/// 由用户在设置页自己填 key —— 不再走 .env,每个组织用自己的额度、自己付费。
+/// key 用 AES-256-GCM 加密后落库(lib/crypto/secret.ts),明文只在服务端内存里出现;
+/// 接口一律只回显掩码(apiKeyHint),任何情况下不把明文发回浏览器。
+model ProviderCredential {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属组织
+  organizationId String
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  /// 供应商标识:evolink(以后接别家服务时加新值)
+  provider String
+
+  /// 加密后的 API key,格式 v1.<iv>.<tag>.<密文>(均为 base64url)
+  apiKeyCipher String
+
+  /// 明文尾 4 位,仅用于页面回显「sk-…AB12」,不足以复原密钥
+  apiKeyHint String @default("")
+
+  /// 可选覆盖:图像/视频/任务基址(默认 https://api.evolink.ai)
+  baseUrl String?
+
+  /// 可选覆盖:文本模型基址(默认 https://direct.evolink.ai)
+  chatBaseUrl String?
+
+  /// 可选覆盖:默认文本模型
+  chatModel String?
+
+  /// 最后一次填写/修改的人
+  updatedById String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  /// 一个组织每家供应商只有一份凭证
+  @@unique([organizationId, provider])
+  @@map("provider_credential")
 }
 
 /// 组织成员关系。

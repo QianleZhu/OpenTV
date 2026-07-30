@@ -197,6 +197,16 @@ docs/specs/               design specs (canvas dual-form is the current architec
   Prisma migration. Saves are **optimistic-locked** (baseVersion = `updatedAt` → 409 on
   conflict); don't clobber. Project access is guarded by `lib/projects/access.ts` in every
   project route.
+- **AI provider keys live in the DB, per organization — never in `.env`.** Users fill their
+  own Evolink key at 「设置 → AI 服务」; it is AES-256-GCM encrypted (`lib/crypto/secret.ts`,
+  key derived from `BETTER_AUTH_SECRET`) in `ProviderCredential`. Routes that call AI **must**
+  be wrapped with `withProjectAi` (`lib/credentials/route.ts`) — it resolves the org's
+  credential and runs the handler inside `runWithAiCredentials` (AsyncLocalStorage), so
+  LangGraph nodes and detached background jobs get it without threading params.
+  Two traps already paid for: (1) `enterWith` inside an awaited helper does **not** propagate
+  to the caller — hence a wrapper, not a guard function; (2) provider adapters must capture
+  the key **when constructing the model/client**, not at fetch time, because a streamed
+  response's HTTP request can fire after the handler returned.
 - **Registration is invite-only** (`INVITE_CODES` in `.env`, logic in `lib/invite.ts`).
   The single choke point is `databaseHooks.user.create.before` in `lib/auth.ts` — every
   path that creates a user (password sign-up, email OTP, any future social provider) must

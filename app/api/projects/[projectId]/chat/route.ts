@@ -15,6 +15,7 @@ import {
   type UIMessage,
 } from "ai"
 import { prisma } from "@/lib/db"
+import { withProjectAi } from "@/lib/credentials/route"
 import { requireProjectAccess } from "@/lib/projects/access"
 import { resolveActiveOrganization } from "@/lib/active-org"
 import { getAgentModel } from "@/lib/ai/agent-model"
@@ -44,6 +45,7 @@ export async function GET(
   { params }: { params: Promise<{ projectId: string }> },
 ) {
   const { projectId } = await params
+  // 读历史消息不调 AI:用普通守卫,别因为没配 key 就连聊天记录都看不到
   const gate = await requireProjectAccess(request, projectId)
   if (!gate.ok) return gate.response
   const { session } = gate
@@ -65,15 +67,7 @@ export async function GET(
   )
 }
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ projectId: string }> },
-) {
-  const { projectId } = await params
-  const gate = await requireProjectAccess(request, projectId)
-  if (!gate.ok) return gate.response
-  const { session } = gate
-
+export const POST = withProjectAi(async (request, { projectId, session }) => {
   const body = (await request.json().catch(() => null)) as
     | {
         messages?: UIMessage[]
@@ -251,4 +245,4 @@ export async function POST(
     },
   })
   return createUIMessageStreamResponse({ stream })
-}
+})

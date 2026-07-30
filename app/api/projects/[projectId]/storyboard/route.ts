@@ -8,6 +8,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { requireProjectAccess } from "@/lib/projects/access"
+import { withProjectAi } from "@/lib/credentials/route"
 import { resolveActiveOrganization } from "@/lib/active-org"
 import { getPromptSkill } from "@/lib/skills/store"
 import { ensureOrgPresets, getDefaultStyleSkillIds } from "@/lib/script/styles/store"
@@ -16,6 +17,7 @@ import type { ScriptAsset, Shot, StepSkills } from "@/lib/script/types"
 
 export const maxDuration = 300
 
+/// 读记录/更新进度只要项目权限(POST 走 withProjectAi:另外还要该组织的 AI 密钥)
 async function guard(request: NextRequest, projectId: string) {
   const gate = await requireProjectAccess(request, projectId)
   return gate.ok ? { ok: true as const } : { error: gate.response }
@@ -59,10 +61,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   return NextResponse.json(record, { headers: { "Cache-Control": "no-store" } })
 }
 
-export async function POST(request: NextRequest, { params }: { params: Promise<{ projectId: string }> }) {
-  const { projectId } = await params
-  const g = await guard(request, projectId)
-  if (g.error) return g.error
+// 这里真跑 LangGraph 生成 → 要该组织的 AI 密钥;分离执行的后台任务也在同一个凭证上下文里
+export const POST = withProjectAi(async (request, { projectId }) => {
   const body = (await request.json().catch(() => null)) as
     | { nodeId?: string; script?: string; instruction?: string; model?: string; style?: string; skills?: StepSkills }
     | null
@@ -81,7 +81,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     skills,
   })
   return NextResponse.json(record, { headers: { "Cache-Control": "no-store" } })
-}
+})
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params

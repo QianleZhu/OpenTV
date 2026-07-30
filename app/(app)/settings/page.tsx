@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { AlertTriangle } from "lucide-react"
+import { AiCredentialsCard } from "@/components/app/ai-credentials-card"
 
 export default function SettingsPage() {
   return (
@@ -10,6 +11,9 @@ export default function SettingsPage() {
         <h2 className="font-heading text-3xl font-semibold tracking-tight text-ink">设置</h2>
         <p className="mt-1 text-sm text-muted-foreground">偏好、通知与账户管理。</p>
       </div>
+
+      {/* 真实功能:自己的 AI 服务密钥(下面几张卡还是占位) */}
+      <AiCredentialsCard />
 
       <Section title="偏好">
         <SelectRow label="界面语言" options={["简体中文", "English"]} />

@@ -58,8 +58,9 @@ docs/           设计文档与功能清单
 
 - **Node.js 22+** 和 **npm**(本项目只用 npm,锁文件是 `package-lock.json`)
 - **PostgreSQL 16** 和 **Redis 7**(用 Docker 起最省事,见下)
-- 几个外部服务的密钥:**Evolink**(出图/出片)、**阿里云 OSS**(存素材)、
-  **Resend**(发注册验证码邮件;本地可不配,验证码会打印在终端里)
+- 几个外部服务的密钥:**阿里云 OSS**(存素材)、**Resend**(发注册验证码邮件;
+  本地可不配,验证码会打印在终端里)。**Evolink 的 key 不配在这里** ——
+  登录后到「设置 → AI 服务」页面填,按工作区存进数据库(见下面「AI 服务密钥」一节)
 
 ### 2. 起数据库和 Redis
 
@@ -84,7 +85,6 @@ cp .env.example .env
 | `BETTER_AUTH_SECRET` | 会话签名密钥,用 `openssl rand -base64 32` 生成 |
 | `BETTER_AUTH_URL` | 本地 `http://localhost:3000`;线上填你的对外地址 |
 | `INVITE_CODES` | 注册邀请码(见下节)。本地留空则注册免填 |
-| `EVOLINK_API_KEY` | 生成图片/视频/文案。不填则相关节点不能真跑 |
 | `OSS_*` | 阿里云 OSS 的 region / key / bucket,生成的素材传这里 |
 | `RESEND_API_KEY` | 发验证码邮件。**本地可留空**(打印到终端);**生产必填**,否则启动报错 |
 
@@ -108,6 +108,25 @@ npm run build       # 生产构建(⚠️ 别在 npm run dev 还开着的时候�
 ```
 
 改了 `prisma/schema.prisma` 一定要配一个迁移:`npx prisma migrate dev --name <名字>`。
+
+---
+
+## AI 服务密钥(在页面上配,不在 .env)
+
+Evolink 的 key **按工作区(组织)存在数据库里**,由用户自己在「设置 → AI 服务」页面填 ——
+谁的画布花谁的额度。`.env` 里没有 `EVOLINK_*`,任何环境都不回落读它。
+
+- **加密落库**:AES-256-GCM,密钥用 HKDF 从 `BETTER_AUTH_SECRET` 派生
+  ([lib/crypto/secret.ts](lib/crypto/secret.ts))。接口只回显尾 4 位,明文永不出服务端。
+  ⚠️ 换掉 `BETTER_AUTH_SECRET` 后旧密钥解不开,到页面重填一次即可。
+- **可选覆盖**:图像/视频基址、文本基址、默认文本模型(高级选项里),留空用供应商默认值。
+- **测试连通**:页面上那个按钮会真发一次极小的请求(几个 token),因为格式对不代表 key 有效
+  —— 过期、欠费、模型无权限都只有调用时才知道。
+- **没配会怎样**:所有生成类接口回 400 并提示去设置页;读画布、看历史消息等不受影响
+  ([lib/credentials/route.ts](lib/credentials/route.ts) 的 `requireProjectAi`)。
+- **怎么流到调用点**:路由入口取一次组织凭证并进入请求上下文
+  ([lib/ai/credentials.ts](lib/ai/credentials.ts),AsyncLocalStorage),LangGraph 图节点内部、
+  分离执行的后台生成任务都能拿到同一份,不必层层传参。
 
 ---
 
@@ -156,7 +175,7 @@ node -e "const{randomInt}=require('crypto');const A='ABCDEFGHJKLMNPQRSTUVWXYZ234
 ```bash
 cp .env.example .env
 # 必填:BETTER_AUTH_SECRET / BETTER_AUTH_URL(你的对外地址) / INVITE_CODES
-#       EVOLINK_API_KEY / OSS_* / RESEND_API_KEY
+#       OSS_* / RESEND_API_KEY(Evolink 的 key 在页面上配,不在这里)
 vim .env
 ```
 
@@ -255,7 +274,7 @@ npm run env:push                     # 反向:把本地 .env 推上表格(加 --
 
 三条边界,别踩:
 
-1. **表格的可见范围就是生产密钥的可见范围。** 里面是 Evolink key、OSS AccessKeySecret、
+1. **表格的可见范围就是生产密钥的可见范围。** 里面是 OSS AccessKeySecret、
    `BETTER_AUTH_SECRET`、数据库密码 —— 这页只给自己,别开组织内可见,别发链接分享。
 2. **它没有消灭「服务器上放密钥」**,只是把一整份 `.env` 换成两行飞书凭证。
 3. **拉取发生在部署时,不在 `docker build` 时。** 密钥进了镜像层就等于泄漏

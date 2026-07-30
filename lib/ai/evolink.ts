@@ -1,7 +1,9 @@
 // Evolink 中转站客户端(D1):OpenAI 兼容,一个客户端覆盖文本/图像/视频/TTS。
 // 两种调用模式:chat 同步返回;图像/视频/TTS 走「提交任务 → 轮询」。
-// fetch 可注入,便于单测;生产用 createEvolinkClientFromEnv() 从环境变量组装。
+// fetch 可注入,便于单测;生产用 getEvolinkClient() 从「请求级凭证」组装
+// (凭证来自组织的配置表,不再读 .env——见 lib/ai/credentials.ts)。
 
+import { currentAiCredentials, requireAiCredentials } from "./credentials"
 import type { AiGateway, ChatMessage } from "./gateway"
 
 export type EvolinkFetch = (
@@ -39,7 +41,7 @@ function providerErrorMessage(body: unknown, status: number): string {
 
 export function createEvolinkClient(config: EvolinkClientConfig) {
   if (!config.apiKey) {
-    throw new Error("缺少 EVOLINK_API_KEY,无法调用真实 AI 服务")
+    throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 Evolink API Key")
   }
   // 用 || 而非 ??:.env.example 的占位是空字符串,必须一并回落默认值
   const baseUrl = (config.baseUrl || "https://api.evolink.ai").replace(/\/$/, "")
@@ -232,22 +234,30 @@ export type EvolinkClient = ReturnType<typeof createEvolinkClient>
 type AssertImplements<T extends AiGateway> = T
 export type _EvolinkImplementsGateway = AssertImplements<EvolinkClient>
 
-/// 是否配置了真实 AI(执行器选择器用它决定真/桩)
+/// 当前请求是否有可用凭证(执行器选择器用它决定真/桩)
 export function isEvolinkConfigured(): boolean {
-  return Boolean(process.env.EVOLINK_API_KEY)
+  return Boolean(currentAiCredentials()?.apiKey)
 }
 
-let cached: EvolinkClient | null = null
+/// 按凭证缓存客户端:同一组织的连续请求复用,不同组织各自一份。
+/// 键里带上基址和模型,凭证改了(用户换 key)自然命中新条目。
+const clients = new Map<string, EvolinkClient>()
 
-/// 生产入口:从环境变量组装(进程内单例)
+/// 生产入口:用「当前请求的凭证」组装(凭证由路由从组织配置表取,见 lib/ai/credentials.ts)
 export function getEvolinkClient(): EvolinkClient {
-  if (!cached) {
-    cached = createEvolinkClient({
-      apiKey: process.env.EVOLINK_API_KEY ?? "",
-      baseUrl: process.env.EVOLINK_BASE_URL,
-      chatBaseUrl: process.env.EVOLINK_CHAT_BASE_URL,
-      chatModel: process.env.EVOLINK_CHAT_MODEL,
-    })
+  const credentials = requireAiCredentials()
+  const cacheKey = [
+    credentials.apiKey,
+    credentials.baseUrl ?? "",
+    credentials.chatBaseUrl ?? "",
+    credentials.chatModel ?? "",
+  ].join(" ")
+  let client = clients.get(cacheKey)
+  if (!client) {
+    client = createEvolinkClient(credentials)
+    // 一个进程里同时活跃的组织不会太多;设个上限,免得换 key 频繁时无限增长
+    if (clients.size > 32) clients.clear()
+    clients.set(cacheKey, client)
   }
-  return cached
+  return client
 }
