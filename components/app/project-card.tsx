@@ -1,7 +1,8 @@
 "use client"
 
 // 项目卡片:骨架预览 + 形态标签 + 「···」菜单(重命名 / 删除)。
-// 预览先留白——之前那批预置封面是假图;等项目真有产出物(首帧/成片)再拿它当封面。
+// 预览留白不放假封面;两种形态的骨架长得不一样——画布是散落的节点+连线,
+// 工作流是一条首尾相接的流水线,扫一眼就能分辨。
 
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
@@ -11,6 +12,54 @@ import { LayoutGrid, MoreHorizontal, Pencil, Trash2, Workflow } from "lucide-rea
 import type { ProjectSummary } from "@/lib/projects"
 import { useConfirm } from "@/components/ui/confirm-dialog"
 import { useToast } from "@/components/ui/toast"
+
+/// 画布骨架:三块散开的「节点」+ 斜着的连线(像无限画布上摆开的节点图)
+function CanvasSkeleton() {
+  return (
+    <svg viewBox="0 0 320 200" className="absolute inset-0 h-full w-full" aria-hidden>
+      <path
+        d="M78 66 L170 108 M170 108 L246 74 M170 108 L150 152"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        className="text-vermilion/25"
+        fill="none"
+      />
+      <rect x="44" y="48" width="68" height="34" rx="7" className="fill-foreground/[0.07]" />
+      <rect x="140" y="90" width="60" height="34" rx="7" className="fill-foreground/[0.09]" />
+      <rect x="216" y="56" width="60" height="34" rx="7" className="fill-foreground/[0.06]" />
+      <rect x="120" y="136" width="60" height="30" rx="7" className="fill-foreground/[0.05]" />
+    </svg>
+  )
+}
+
+/// 工作流骨架:四步一条直线串起来(像一条自动跑的流水线)
+function WorkflowSkeleton() {
+  return (
+    <svg viewBox="0 0 320 200" className="absolute inset-0 h-full w-full" aria-hidden>
+      <path
+        d="M52 100 H268"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeDasharray="5 6"
+        className="text-sage/40"
+        fill="none"
+      />
+      {[40, 112, 184, 256].map((x, i) => (
+        <rect
+          key={x}
+          x={x}
+          y={84}
+          width="32"
+          height="32"
+          rx="8"
+          className={i === 0 ? "fill-foreground/[0.1]" : "fill-foreground/[0.06]"}
+        />
+      ))}
+      {/* 箭头尖朝右:流水线是从左往右跑的 */}
+      <path d="M99 100 l-7 -4 v8 z M171 100 l-7 -4 v8 z M243 100 l-7 -4 v8 z" className="fill-sage/55" />
+    </svg>
+  )
+}
 
 export function ProjectCard({ project }: { project: ProjectSummary }) {
   const router = useRouter()
@@ -91,13 +140,16 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
   }
 
   const preview = (
-    <div className="relative aspect-[16/10] overflow-hidden border-b border-border bg-background">
-      <div className="absolute inset-0 flex flex-col justify-center gap-2.5 px-5">
-        <span className="h-2.5 w-1/3 rounded-full bg-foreground/[0.07]" />
-        <span className="h-2.5 w-3/5 rounded-full bg-foreground/[0.05]" />
-        <span className="h-2.5 w-1/2 rounded-full bg-foreground/[0.05]" />
-      </div>
-      <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground">
+    // 只有这块裁剪(圆角),卡片外壳不加 overflow-hidden——否则下拉菜单会被切掉
+    <div className="relative aspect-[16/10] overflow-hidden rounded-t-xl border-b border-border bg-background">
+      {isCanvas ? <CanvasSkeleton /> : <WorkflowSkeleton />}
+      <span
+        className={`absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] ${
+          isCanvas
+            ? "border-vermilion/30 bg-vermilion/10 text-vermilion"
+            : "border-sage/35 bg-sage/10 text-sage"
+        }`}
+      >
         <KindIcon className="h-3 w-3" />
         {isCanvas ? "画布" : "工作流"}
       </span>
@@ -108,10 +160,11 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
     <motion.div
       whileHover={{ y: -2 }}
       transition={{ type: "spring", stiffness: 400, damping: 30 }}
-      className="relative"
+      // 菜单打开时抬高层级,否则会被相邻卡片盖住
+      className={`relative ${menuOpen ? "z-30" : ""}`}
     >
       <div
-        className={`h-full overflow-hidden rounded-xl border border-border bg-card shadow-sm transition-all hover:border-foreground/20 hover:shadow-md ${
+        className={`h-full rounded-xl border border-border bg-card shadow-sm transition-all hover:border-foreground/20 hover:shadow-md ${
           busy ? "opacity-60" : ""
         }`}
       >
@@ -168,9 +221,10 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
               <MoreHorizontal className="h-4 w-4" />
             </button>
             {menuOpen && (
+              // 往上弹(bottom-full):卡片在网格最后一行时,往下弹会被容器裁掉
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="absolute right-0 top-9 z-20 w-36 overflow-hidden rounded-lg border border-border bg-card py-1 shadow-lg"
+                className="absolute bottom-full right-0 z-40 mb-1 w-36 overflow-hidden rounded-lg border border-border bg-card py-1 shadow-lg"
               >
                 <button
                   onClick={() => {

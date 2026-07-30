@@ -7,6 +7,7 @@ import { authClient, useSession, signOut } from "@/lib/auth-client"
 import { PasswordBlock } from "@/components/auth/password-block"
 import { UserAvatar } from "@/components/auth/user-avatar"
 import { useToast } from "@/components/ui/toast"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 
 function formatDate(d?: string | Date | null) {
   if (!d) return "—"
@@ -33,6 +34,7 @@ export default function AccountPage() {
   const [uploading, setUploading] = useState(false)
   const [wechatBound, setWechatBound] = useState(false)
   const toast = useToast()
+  const { confirm, dialog: confirmDialog } = useConfirm()
 
   useEffect(() => {
     if (user) {
@@ -92,8 +94,17 @@ export default function AccountPage() {
   }
 
   async function handleSignOut() {
+    // 退出是「一步丢掉当前上下文」的操作,先确认一次(误点代价:要重新登录一遍)
+    const ok = await confirm({
+      title: "退出登录?",
+      message: "下次回来需要重新登录。画布和项目都不会丢。",
+      confirmText: "退出登录",
+      danger: true,
+    })
+    if (!ok) return
     await signOut()
-    router.push("/login")
+    toast("已退出登录")
+    router.push("/")
   }
 
   return (
@@ -225,6 +236,8 @@ export default function AccountPage() {
           </button>
         </div>
       </Section>
+
+      {confirmDialog}
     </div>
   )
 }
