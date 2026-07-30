@@ -1,9 +1,9 @@
 import { DeleteObjectCommand, DeleteObjectsCommand } from "@aws-sdk/client-s3"
-import { s3, OSS_BUCKET } from "./client"
+import { getS3, OSS_BUCKET } from "./client"
 
 // 删除单个文件
 export async function deleteFile(key: string): Promise<void> {
-  await s3.send(
+  await getS3().send(
     new DeleteObjectCommand({
       Bucket: OSS_BUCKET(),
       Key: key,
@@ -18,7 +18,7 @@ export async function deleteFiles(keys: string[]): Promise<void> {
   const BATCH = 1000
   for (let i = 0; i < keys.length; i += BATCH) {
     const batch = keys.slice(i, i + BATCH)
-    await s3.send(
+    await getS3().send(
       new DeleteObjectsCommand({
         Bucket: OSS_BUCKET(),
         Delete: {

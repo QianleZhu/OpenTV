@@ -38,8 +38,13 @@ services:
     build:
       context: .
       args:
-        # 拉不动 Docker Hub 时换加速源:NODE_IMAGE=docker.1ms.run/library/node:22-bookworm-slim
-        NODE_IMAGE: ${NODE_IMAGE:-node:22-bookworm-slim}
+        # 三个下载源默认走国内加速。海外服务器想用官方源,在 .env 里覆盖:
+        #   NODE_IMAGE=node:22-bookworm-slim
+        #   NPM_REGISTRY=https://registry.npmjs.org
+        #   APT_MIRROR=
+        NODE_IMAGE: ${NODE_IMAGE:-docker.1ms.run/library/node:22-bookworm-slim}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+        APT_MIRROR: ${APT_MIRROR-mirrors.aliyun.com}
     restart: unless-stopped
     env_file:
       - .env

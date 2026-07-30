@@ -196,11 +196,24 @@ docker compose down                                 # 停(数据在 volume 里,�
   并把 `BETTER_AUTH_URL` 设成 `https://你的域名` —— 否则登录 cookie 和邮件里的回调地址会对不上。
 - **Mac 上给 x86 服务器打包**:本机是 arm64,要显式指定平台
   `docker build --platform linux/amd64 -t opentv:latest .`(或者直接在服务器上 build)。
-- **拉不动 Docker Hub**:基础镜像做成了构建参数,可以换加速源
-  `docker build --build-arg NODE_IMAGE=docker.1ms.run/library/node:22-bookworm-slim .`,
-  compose 里则是 `NODE_IMAGE=... docker compose up -d --build`。
+- **下载源默认走国内加速**,不用额外配置:基础镜像 `docker.1ms.run`、npm
+  `registry.npmmirror.com`、apt `mirrors.aliyun.com`。实测差别很大:官方源装 ffmpeg
+  要 4 分半、`npm ci` 撞上超时能拖到 20 分钟;镜像源下 `npm ci` 约 30 秒、apt 秒级。
+  (ffmpeg 用系统包而不是 `ffmpeg-static` 下载的二进制,也是为了绕开经常超时的 GitHub Releases。)
+  **海外服务器**想换回官方源,在 `.env` 里覆盖:
+  ```dotenv
+  NODE_IMAGE=node:22-bookworm-slim
+  NPM_REGISTRY=https://registry.npmjs.org
+  APT_MIRROR=
+  ```
+  直接 `docker build` 时对应 `--build-arg NODE_IMAGE=... --build-arg NPM_REGISTRY=... --build-arg APT_MIRROR=`。
+- **视频渲染要能下无头 Chrome**:构建时会试着预装,失败不影响启动;但首次渲染视频时
+  Remotion 会去 Google 的地址拉 chrome-headless-shell,服务器出不去网就渲染不了 ——
+  画布上生图/生视频(走 Evolink)不受影响。
 - **别把社交登录随手打开**:配了 `GOOGLE_*` / `GITHUB_*` 之后,那两个入口的**新账号**
   仍然会被邀请码门禁挡住(报错在 OAuth 回调页,提示不如表单里友好),已有账号登录不受影响。
+- **`.env` 里别用 `$`**:compose 会把 `$VAR` 当变量插值(要写成 `$$`);值两侧的引号
+  compose v2 会自动去掉,可以照常写。
 - **镜像不小**(含 Remotion 的无头 Chrome 和 ffmpeg),首次构建按网速可能要十几分钟。
 
 ---

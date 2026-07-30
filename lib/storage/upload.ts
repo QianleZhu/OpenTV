@@ -1,6 +1,6 @@
 import { PutObjectCommand, CreateMultipartUploadCommand, UploadPartCommand, CompleteMultipartUploadCommand } from "@aws-sdk/client-s3"
 import { Readable } from "stream"
-import { s3, OSS_BUCKET, publicUrl } from "./client"
+import { getS3, OSS_BUCKET, publicUrl } from "./client"
 
 export interface UploadOptions {
   contentType?: string
@@ -16,7 +16,7 @@ export async function uploadBuffer(
   body: Buffer | Uint8Array,
   options: UploadOptions = {},
 ): Promise<string> {
-  await s3.send(
+  await getS3().send(
     new PutObjectCommand({
       Bucket: OSS_BUCKET(),
       Key: key,
@@ -37,7 +37,7 @@ export async function uploadStream(
 ): Promise<string> {
   const PART_SIZE = 5 * 1024 * 1024 // 5 MB
 
-  const { UploadId } = await s3.send(
+  const { UploadId } = await getS3().send(
     new CreateMultipartUploadCommand({
       Bucket: OSS_BUCKET(),
       Key: key,
@@ -58,7 +58,7 @@ export async function uploadStream(
       const part = buffer.subarray(0, PART_SIZE)
       buffer = buffer.subarray(PART_SIZE)
 
-      const { ETag } = await s3.send(
+      const { ETag } = await getS3().send(
         new UploadPartCommand({
           Bucket: OSS_BUCKET(),
           Key: key,
@@ -73,7 +73,7 @@ export async function uploadStream(
 
   // 上传最后一片（可以小于 5 MB）
   if (buffer.length > 0) {
-    const { ETag } = await s3.send(
+    const { ETag } = await getS3().send(
       new UploadPartCommand({
         Bucket: OSS_BUCKET(),
         Key: key,
@@ -85,7 +85,7 @@ export async function uploadStream(
     parts.push({ ETag: ETag!, PartNumber: partNumber })
   }
 
-  await s3.send(
+  await getS3().send(
     new CompleteMultipartUploadCommand({
       Bucket: OSS_BUCKET(),
       Key: key,

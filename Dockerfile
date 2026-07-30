@@ -6,13 +6,32 @@
 #      standalone 裁剪会把 @remotion/* 裁掉。
 #   2) 运行层要装 Chrome Headless Shell 的系统库 —— Remotion 靠无头浏览器渲染每一帧。
 
-# 基础镜像可换成加速镜像源,例如:
-#   docker build --build-arg NODE_IMAGE=docker.1ms.run/library/node:22-bookworm-slim .
-ARG NODE_IMAGE=node:22-bookworm-slim
+# 三个下载源【默认走国内加速】——官方源实测:apt 装 ffmpeg 4 分半、npm ci 撞超时能拖到
+# 20 分钟、Docker Hub 常年拉不动。海外服务器上想用官方源,构建时覆盖回去:
+#   docker build --build-arg NODE_IMAGE=node:22-bookworm-slim \
+#                --build-arg NPM_REGISTRY=https://registry.npmjs.org \
+#                --build-arg APT_MIRROR= .
+ARG NODE_IMAGE=docker.1ms.run/library/node:22-bookworm-slim
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+ARG APT_MIRROR=mirrors.aliyun.com
 
 ########################  1. 依赖层(含 devDeps,构建要用)  ########################
 FROM ${NODE_IMAGE} AS deps
 WORKDIR /app
+# ffmpeg 用系统包,不让 ffmpeg-static 去 GitHub Releases 下二进制(那一步常年超时):
+# 它的 postinstall 看到 FFMPEG_BIN 指向的文件已存在就直接跳过下载。
+ARG APT_MIRROR
+RUN if [ -n "$APT_MIRROR" ]; then \
+      sed -i "s|deb.debian.org|$APT_MIRROR|g" /etc/apt/sources.list.d/debian.sources; \
+    fi \
+    && apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+ARG NPM_REGISTRY
+ENV FFMPEG_BIN=/usr/bin/ffmpeg \
+    NPM_CONFIG_REGISTRY=${NPM_REGISTRY} \
+    NPM_CONFIG_FETCH_TIMEOUT=600000 \
+    NPM_CONFIG_FETCH_RETRIES=5 \
+    NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT=180000
 # 先只拷清单:改代码不会让 npm ci 的缓存层失效
 COPY package.json package-lock.json ./
 COPY prisma ./prisma
@@ -39,16 +58,28 @@ ENV NODE_ENV=production \
     PORT=3000 \
     HOSTNAME=0.0.0.0
 
-# openssl → Prisma 查询引擎;其余 → Remotion 的无头 Chrome;noto-cjk → 视频里的中文字幕
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      openssl ca-certificates fonts-liberation fonts-noto-cjk \
+# openssl → Prisma 查询引擎;ffmpeg → 抽帧(同时让 ffmpeg-static 跳过下载);
+# 其余 → Remotion 的无头 Chrome;noto-cjk → 视频里的中文字幕
+ARG APT_MIRROR
+RUN if [ -n "$APT_MIRROR" ]; then \
+      sed -i "s|deb.debian.org|$APT_MIRROR|g" /etc/apt/sources.list.d/debian.sources; \
+    fi \
+    && apt-get update && apt-get install -y --no-install-recommends \
+      openssl ca-certificates ffmpeg fonts-liberation fonts-noto-cjk \
       libnss3 libnspr4 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
       libdrm2 libgbm1 libasound2 libpango-1.0-0 libcairo2 libxcomposite1 \
       libxdamage1 libxfixes3 libxrandr2 libxkbcommon0 libx11-6 libxcb1 \
       libxext6 libexpat1 \
     && rm -rf /var/lib/apt/lists/*
 
-# 只装运行时依赖(不含 eslint/vitest/tsc 那一堆)
+# 只装运行时依赖(不含 eslint/vitest/tsc 那一堆)。FFMPEG_BIN 同时是运行期配置:
+# ffmpeg-static 的 index.js 认这个变量,抽帧会用系统 ffmpeg。
+ARG NPM_REGISTRY
+ENV FFMPEG_BIN=/usr/bin/ffmpeg \
+    NPM_CONFIG_REGISTRY=${NPM_REGISTRY} \
+    NPM_CONFIG_FETCH_TIMEOUT=600000 \
+    NPM_CONFIG_FETCH_RETRIES=5 \
+    NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT=180000
 COPY package.json package-lock.json ./
 COPY prisma ./prisma
 RUN npm ci --omit=dev && npm cache clean --force

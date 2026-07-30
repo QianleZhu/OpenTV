@@ -12,7 +12,9 @@ creation. Full architecture in
 
 **Current state:**
 - **Real / built:** authentication, server sessions, personal profiles, password
-  security, PostgreSQL/Prisma, Redis rate limits, email OTP, OSS uploads.
+  security, PostgreSQL/Prisma, Redis rate limits, email OTP, OSS uploads,
+  **invite-only registration** (`lib/invite.ts`), **Docker deployment**
+  (`Dockerfile` + `docker-compose.yml`, see [README.md](README.md)).
 - **Creative canvas — the active build:** an infinite React Flow canvas
   (`components/canvas/`) with a **unified node system** (media node = image/video/audio,
   script node, text node), a **side Agent copilot** (real streaming chat, node-reference,
@@ -76,6 +78,8 @@ npm run typecheck # TypeScript checks
 npm test         # Vitest tests
 npx prisma validate # validate database schema
 npx prisma migrate dev --name <name>   # create + apply a migration (needs an interactive shell)
+
+docker compose up -d --build   # 部署:app + PostgreSQL + Redis(启动先 migrate deploy)
 ```
 
 Use **npm**, not pnpm — the only lockfile is `package-lock.json`. Don't reintroduce
@@ -193,6 +197,17 @@ docs/specs/               design specs (canvas dual-form is the current architec
   Prisma migration. Saves are **optimistic-locked** (baseVersion = `updatedAt` → 409 on
   conflict); don't clobber. Project access is guarded by `lib/projects/access.ts` in every
   project route.
+- **Registration is invite-only** (`INVITE_CODES` in `.env`, logic in `lib/invite.ts`).
+  The single choke point is `databaseHooks.user.create.before` in `lib/auth.ts` — every
+  path that creates a user (password sign-up, email OTP, any future social provider) must
+  carry a valid code, so adding an OAuth provider never reopens registration. Production
+  **fails closed** (no codes configured → nobody can register). emailOTP has
+  `disableSignUp: true`: codes only log existing accounts in.
+- **Docker deploy does NOT use `output: "standalone"`** — Remotion renders in a *spawned*
+  child process that Next's dependency tracing can't see, so standalone would prune
+  `@remotion/*`. The runner stage installs prod deps + the Chrome headless-shell system
+  libs, copies the `prisma` CLI from the builder for `migrate deploy`, and must keep
+  `remotion/` sources (the child process bundles them at render time).
 
 ## Working agreements
 

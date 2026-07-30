@@ -1,6 +1,6 @@
 import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3"
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
-import { s3, OSS_BUCKET } from "./client"
+import { getS3, OSS_BUCKET } from "./client"
 
 // 前端直传 OSS 的预签名 PUT URL（绕过服务端，减少带宽和延迟）
 // 前端直接 fetch(url, { method: 'PUT', body: file }) 即可上传
@@ -13,7 +13,7 @@ export async function getPresignedUploadUrl(
   } = {},
 ): Promise<string> {
   return getSignedUrl(
-    s3,
+    getS3(),
     new PutObjectCommand({
       Bucket: OSS_BUCKET(),
       Key: key,
@@ -30,7 +30,7 @@ export async function getPresignedDownloadUrl(
   expiresIn = 3600, // 默认 1 小时
 ): Promise<string> {
   return getSignedUrl(
-    s3,
+    getS3(),
     new GetObjectCommand({
       Bucket: OSS_BUCKET(),
       Key: key,
