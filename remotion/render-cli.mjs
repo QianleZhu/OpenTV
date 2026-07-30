@@ -22,9 +22,10 @@ const props = JSON.parse(readFileSync(propsPath, "utf8"))
 // 前者必 OOM。核多内存大的机器可以用 REMOTION_CONCURRENCY 调上去换速度。
 const concurrency = Math.max(1, Number(process.env.REMOTION_CONCURRENCY ?? 1))
 
-// 视频帧缓存上限。Remotion 默认按「可用内存的一半」自取——在 2GB 的机器上这个
-// 「一半」既不可预测又太贪(合成时要解码每个片段的视频)。这里钉死一个小值,
-// 用可预测换峰值可控;内存大的机器可以用 REMOTION_MEDIA_CACHE_MB 调大。
+// 视频帧缓存上限。Remotion 默认按「可用内存的一半」自取,在小机器上不可预测,所以钉死。
+// ⚠️ 实测:这个值对峰值内存【没有可观测影响】(192MB vs 64MB → 1536MB vs 1593MB,噪声内)。
+// 真实视频合成的峰值在无头 Chrome(约 750-800MB,解码 1080p 源)与 Rust compositor
+// (约 300MB)身上,不在这个缓存里。留着只为「可预测」,别当成省内存的手段。
 const mediaCacheSizeInBytes = Math.max(64, Number(process.env.REMOTION_MEDIA_CACHE_MB ?? 192)) * 1024 * 1024
 
 await ensureBrowser()
