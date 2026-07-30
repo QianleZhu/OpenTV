@@ -63,15 +63,19 @@ export function CreateProjectDialog({
       const data = (await res.json().catch(() => null)) as { id?: string; error?: string } | null
       if (!res.ok || !data?.id) throw new Error(data?.error || "创建失败")
       if (kind === "canvas") {
+        // toast 挂在根布局,跳页之后这条提示仍然在(不会被卸载掉)
+        toast("已创建画布", "success", { description: "名字可以在卡片的「···」里改" })
         router.push(`/canvas/${data.id}`)
       } else {
-        // 工作流的编排页还没建,先让它出现在列表里
-        toast("已创建工作流", "info", { description: "工作流的编排页还在建,先占个位" })
+        toast("已创建工作流", "success", { description: "编排页还在建,先在列表里占个位" })
         onClose()
         router.refresh()
       }
     } catch (e) {
-      toast(e instanceof Error ? e.message : "创建失败,请重试", "error")
+      const what = kind === "canvas" ? "画布" : "工作流"
+      toast(`创建${what}失败`, "error", {
+        description: e instanceof Error ? e.message : "请稍后重试",
+      })
     } finally {
       setCreating(null)
     }

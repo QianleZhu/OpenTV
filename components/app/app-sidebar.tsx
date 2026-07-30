@@ -122,7 +122,7 @@ export function AppSidebar() {
         onClick={() => void signOut({ fetchOptions: { onSuccess: () => router.push("/") } })}
         title="退出登录"
         aria-label="退出登录"
-        className="shrink-0 rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
+        className="shrink-0 rounded-lg border border-destructive/25 bg-destructive/[0.07] p-2 text-destructive transition-colors hover:border-destructive/40 hover:bg-destructive/15"
       >
         <LogOut className="h-[18px] w-[18px]" />
       </button>

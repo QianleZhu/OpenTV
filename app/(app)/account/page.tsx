@@ -186,7 +186,7 @@ export default function AccountPage() {
         <div className="pt-4">
           <button
             onClick={handleSignOut}
-            className="inline-flex items-center gap-2 rounded-full border border-border px-4 py-2 text-sm text-muted-foreground transition-colors hover:border-foreground/20 hover:text-ink"
+            className="inline-flex items-center gap-2 rounded-full border border-destructive/30 bg-destructive/[0.07] px-4 py-2 text-sm font-medium text-destructive transition-colors hover:border-destructive/50 hover:bg-destructive/15"
           >
             <LogOut className="h-4 w-4" />
             退出登录
