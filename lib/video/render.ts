@@ -30,6 +30,24 @@ export interface RenderPromoResult {
   height: number
 }
 
+/// 渲染串行化:同一时间只允许一条渲染在跑。
+///
+/// 为什么必须串:实测一条 1080×1920 / 240 帧的渲染,并发=1 时进程树峰值就有 809MB
+/// (默认并发 1418MB)。部署目标是 2c2g,基线(Next+PG+Redis+系统)已占约 500MB——
+/// 两条渲染撞一起必被 OOM Killer 杀掉,而且报错只有「退出码 137」,极难查。
+/// 排队最坏是等,OOM 是直接崩,宁可等。
+let renderQueue: Promise<unknown> = Promise.resolve()
+
+function enqueue<T>(task: () => Promise<T>): Promise<T> {
+  const run = renderQueue.then(task, task)
+  // 无论成败都让队列继续(不把上一条的失败传染给后面排队的)
+  renderQueue = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  return run
+}
+
 function runRenderCli(propsPath: string, outPath: string, codec: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const cli = path.join(process.cwd(), "remotion", "render-cli.mjs")
@@ -73,8 +91,9 @@ export async function renderPromoVideo({
   await fs.writeFile(propsPath, JSON.stringify(props))
 
   try {
-    // 1. 子进程渲染到本地 mp4(@remotion/* 全在子进程,不进 Next 图)
-    await runRenderCli(propsPath, outPath, codec)
+    // 1. 子进程渲染到本地 mp4(@remotion/* 全在子进程,不进 Next 图)。
+    //    排队:同一时间只跑一条,免得两条撞一起把小机器的内存吃穿(见 enqueue 注释)
+    await enqueue(() => runRenderCli(propsPath, outPath, codec))
 
     // 2. 传 OSS(public-read);storage 惰性引入(aws-sdk 不进 eager 图)
     const body = await fs.readFile(outPath)

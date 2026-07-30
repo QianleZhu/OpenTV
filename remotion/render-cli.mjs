@@ -18,8 +18,13 @@ if (!propsPath || !outPath) {
 
 const props = JSON.parse(readFileSync(propsPath, "utf8"))
 
+// 并发 = 同时开几个无头 Chrome 标签渲帧。默认 1,因为部署目标是 2c2g 的小机器:
+// 实测(1080×1920 / 240 帧)默认并发峰值 1418MB、并发=1 只要 809MB——2GB 的机器上
+// 前者必 OOM。核多内存大的机器可以用 REMOTION_CONCURRENCY 调上去换速度。
+const concurrency = Math.max(1, Number(process.env.REMOTION_CONCURRENCY ?? 1))
+
 await ensureBrowser()
 const serveUrl = await bundle({ entryPoint: path.join(process.cwd(), "remotion", "index.ts") })
 const composition = await selectComposition({ serveUrl, id: "PromoVideo", inputProps: props })
-await renderMedia({ composition, serveUrl, codec, outputLocation: outPath, inputProps: props })
+await renderMedia({ composition, serveUrl, codec, outputLocation: outPath, inputProps: props, concurrency })
 console.log("RENDER_CLI_OK", outPath)
