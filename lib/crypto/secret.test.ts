@@ -39,9 +39,21 @@ describe("encryptSecret / decryptSecret", () => {
   it("rejects a tampered ciphertext instead of returning garbage", () => {
     const token = encryptSecret("sk-original")
     const parts = token.split(".")
-    // 把密文最后一个字符改掉
-    const flipped = parts[3].slice(0, -1) + (parts[3].endsWith("A") ? "B" : "A")
-    expect(() => decryptSecret([parts[0], parts[1], parts[2], flipped].join("."))).toThrow()
+    // 在【解码后的字节】里翻一个 bit 再编回去:直接改 base64url 末位字符可能只动到
+    // 填充位,解码后字节没变,GCM 照样验过——那样这条测试就是假绿。
+    const bytes = Buffer.from(parts[3], "base64url")
+    bytes[0] ^= 0x01
+    const tampered = [parts[0], parts[1], parts[2], bytes.toString("base64url")].join(".")
+    expect(() => decryptSecret(tampered)).toThrow()
+  })
+
+  it("rejects a tampered auth tag", () => {
+    const parts = encryptSecret("sk-original").split(".")
+    const tag = Buffer.from(parts[2], "base64url")
+    tag[0] ^= 0x01
+    expect(() =>
+      decryptSecret([parts[0], parts[1], tag.toString("base64url"), parts[3]].join(".")),
+    ).toThrow()
   })
 
   it("rejects a malformed token", () => {

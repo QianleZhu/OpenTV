@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import { motion } from "motion/react"
 import {
   LayoutGrid,
@@ -13,9 +13,10 @@ import {
   ChevronRight,
   Compass,
   Wand2,
+  LogOut,
 } from "lucide-react"
 import { CREDIT_ACCOUNT } from "@/lib/mock/app-data"
-import { useSession } from "@/lib/auth-client"
+import { signOut, useSession } from "@/lib/auth-client"
 import { UserAvatar } from "@/components/auth/user-avatar"
 
 const nav = [
@@ -31,6 +32,7 @@ const accountNav = [
 ]
 
 export function AppSidebar() {
+  const router = useRouter()
   const pathname = usePathname()
   const { data: session } = useSession()
   const user = session?.user
@@ -94,9 +96,10 @@ export function AppSidebar() {
       </nav>
 
       {/* user */}
+      <div className="flex items-center gap-1 border-t border-border pr-2">
       <Link
         href="/account"
-        className="flex items-center gap-3 border-t border-border px-4 py-3.5 transition-colors hover:bg-accent/50"
+        className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3.5 transition-colors hover:bg-accent/50"
       >
         <UserAvatar
           src={user?.image}
@@ -114,6 +117,16 @@ export function AppSidebar() {
           </p>
         </div>
       </Link>
+      {/* 退出登录:账户页里也有一颗,这里放一份是因为侧边栏才是人下意识找它的地方 */}
+      <button
+        onClick={() => void signOut({ fetchOptions: { onSuccess: () => router.push("/") } })}
+        title="退出登录"
+        aria-label="退出登录"
+        className="shrink-0 rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
+      >
+        <LogOut className="h-[18px] w-[18px]" />
+      </button>
+      </div>
     </aside>
   )
 }

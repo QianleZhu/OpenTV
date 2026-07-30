@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db"
 import { requireSession } from "@/lib/require-session"
 import { resolveActiveOrganization } from "@/lib/active-org"
-import type { ProjectKind, ProjectSummary } from "@/lib/projects"
+import { isProjectKind, type ProjectSummary } from "@/lib/projects"
 import { formatRelativeTime } from "@/lib/utils"
 import { WorkspaceView } from "@/components/app/workspace-view"
 
@@ -11,20 +11,18 @@ function greetingFor(name: string, now: Date = new Date()): string {
   return `${period},${name} 👋`
 }
 
-/// 画布与工作流是两条独立的产品线:分开查、分开展示,不混在一个列表里
-async function listProjects(
-  organizationId: string,
-  kind: ProjectKind,
-): Promise<ProjectSummary[]> {
+/// 一次查完按更新时间倒序:这样「全部」tab 的混排顺序是全局正确的,
+/// 画布/工作流两个 tab 只是它的子集(前端过滤,不用为每个 tab 再跑一次查询)。
+async function listProjects(organizationId: string): Promise<ProjectSummary[]> {
   const rows = await prisma.project.findMany({
-    where: { organizationId, kind, deletedAt: null },
+    where: { organizationId, deletedAt: null },
     orderBy: { updatedAt: "desc" },
-    select: { id: true, name: true, updatedAt: true },
+    select: { id: true, name: true, kind: true, updatedAt: true },
   })
   return rows.map((row) => ({
     id: row.id,
     name: row.name,
-    kind,
+    kind: isProjectKind(row.kind) ? row.kind : "canvas",
     updatedAt: formatRelativeTime(row.updatedAt),
   }))
 }
@@ -40,18 +38,7 @@ export default async function WorkspacePage() {
     prisma,
   )
 
-  const [canvases, workflows] = organizationId
-    ? await Promise.all([
-        listProjects(organizationId, "canvas"),
-        listProjects(organizationId, "workflow"),
-      ])
-    : [[], []]
+  const projects = organizationId ? await listProjects(organizationId) : []
 
-  return (
-    <WorkspaceView
-      greeting={greetingFor(session.user.name)}
-      canvases={canvases}
-      workflows={workflows}
-    />
-  )
+  return <WorkspaceView greeting={greetingFor(session.user.name)} projects={projects} />
 }

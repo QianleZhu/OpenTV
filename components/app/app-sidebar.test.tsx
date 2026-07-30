@@ -9,6 +9,8 @@ const avatarUrl =
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/workspace",
+  // 侧边栏的退出登录按钮要用 router.push 回落地页
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
 }))
 
 vi.mock("@/lib/auth-client", () => ({

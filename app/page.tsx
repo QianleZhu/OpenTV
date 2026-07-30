@@ -1,4 +1,5 @@
 import { SiteNav } from "@/components/site-nav"
+import { BfcacheBoundary } from "@/components/landing/bfcache-boundary"
 import { StudioScene } from "@/components/landing/studio-scene"
 import { BoldLanding } from "@/components/landing/bold-landing"
 import { SiteFooter } from "@/components/landing/site-footer"
@@ -11,13 +12,17 @@ export default function HomePage() {
   return (
     <main className="relative min-h-screen bg-background">
       <SiteNav />
-      <StudioScene />
-      <div className="relative">
-        <BoldLanding />
-        <div className="relative z-20">
-          <SiteFooter />
+      {/* 前进/后退从 bfcache 回来时重挂一次:3D 场景与 ScrollTrigger 都靠 effect 建立,
+          而 bfcache 恢复不重跑 effect(否则机器人和视差都不会再出现) */}
+      <BfcacheBoundary>
+        <StudioScene />
+        <div className="relative">
+          <BoldLanding />
+          <div className="relative z-20">
+            <SiteFooter />
+          </div>
         </div>
-      </div>
+      </BfcacheBoundary>
     </main>
   )
 }

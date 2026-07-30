@@ -4,8 +4,13 @@
 import Link from "next/link"
 import { useEffect, useState } from "react"
 import { motion } from "motion/react"
+import { useSession } from "@/lib/auth-client"
 
 export function SiteNav() {
+  // 已登录就别再让人走一遍登录页:直接给「进入工作台」。
+  // 客户端取会话(而不是让落地页变成每次请求都 SSR),未知态先按游客渲染。
+  const { data: session, isPending } = useSession()
+  const loggedIn = !isPending && !!session?.user
   const [scrolled, setScrolled] = useState(false)
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24)
@@ -33,15 +38,26 @@ export function SiteNav() {
         </Link>
 
         <div className="flex items-center gap-6 text-sm">
-          <Link href="/login" className="hidden text-foreground/70 transition-colors hover:text-ink sm:inline">
-            登录
-          </Link>
-          <Link
-            href="/register"
-            className="rounded-full bg-ink px-4 py-2 text-sm font-medium text-paper transition-transform hover:-translate-y-0.5"
-          >
-            开始创作
-          </Link>
+          {loggedIn ? (
+            <Link
+              href="/workspace"
+              className="rounded-full bg-ink px-4 py-2 text-sm font-medium text-paper transition-transform hover:-translate-y-0.5"
+            >
+              进入工作台
+            </Link>
+          ) : (
+            <>
+              <Link href="/login" className="hidden text-foreground/70 transition-colors hover:text-ink sm:inline">
+                登录
+              </Link>
+              <Link
+                href="/register"
+                className="rounded-full bg-ink px-4 py-2 text-sm font-medium text-paper transition-transform hover:-translate-y-0.5"
+              >
+                开始创作
+              </Link>
+            </>
+          )}
         </div>
       </motion.nav>
     </header>
