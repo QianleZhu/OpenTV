@@ -44,14 +44,14 @@ function parseEnv(text) {
     const key = line.slice(0, eq).trim()
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue
     let value = line.slice(eq + 1).trim()
-    if (
-      (value.startsWith('"') && value.endsWith('"') && value.length > 1) ||
-      (value.startsWith("'") && value.endsWith("'") && value.length > 1)
-    ) {
-      value = value.slice(1, -1)
+    // 先摘行尾注释(引号内的 # 不算),再剥引号——顺序反了会漏掉
+    // `KEY="值"   # 注释` 这种写法:那样引号会被当成值的一部分推上去(踩过)
+    if (value.startsWith('"') || value.startsWith("'")) {
+      const quote = value[0]
+      const close = value.indexOf(quote, 1)
+      value = close > 0 ? value.slice(1, close) : value.slice(1)
     } else {
-      // 未加引号时,行尾注释不算值的一部分
-      const hash = value.indexOf(" #")
+      const hash = value.indexOf("#")
       if (hash >= 0) value = value.slice(0, hash).trim()
     }
     out.set(key, value)
