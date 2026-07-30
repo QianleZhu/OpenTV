@@ -62,3 +62,7 @@ next-env.d.ts
 
 # seedance-2.0 skill 仓库(38M 文档资产,按需 git clone 重取,不入库)
 .claude/skills/seedance-2.0/
+
+# 服务器部署脚本的运行产物(只在服务器上生成,手动本地跑也会有)
+deploy.log
+.deploy-status

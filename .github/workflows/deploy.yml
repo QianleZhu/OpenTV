@@ -105,56 +105,52 @@ jobs:
             -e "ssh -i ~/.ssh/deploy_key -p ${{ secrets.SSH_PORT || 22 }}" \
             ./ "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${{ secrets.DEPLOY_DIR }}/"
 
-      - name: 构建并切到新版本
+      # 部署逻辑在 docker/deploy.sh 里(刚 rsync 过去了),这里只负责「丢到后台」+「轮询」。
+      # 为什么不直接在一条 SSH 会话里跑完:首次构建 19 分钟,而我们真被
+      # `Can't assign requested address` 掐死过一次(镜像其实已经构建完了,
+      # 但 buildkit 客户端随 SSH 一起没了)。后台跑 + 断线可重连的轮询才靠得住。
+      - name: 后台启动部署
         uses: appleboy/ssh-action@v1
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_KEY }}
           port: ${{ secrets.SSH_PORT || 22 }}
-          # 构建可能要十几分钟,别让 action 提前掐断
-          command_timeout: 40m
-          script_stop: true # 任一条命令失败就整体失败,别假装部署成功
+          script_stop: true
           script: |
             set -e
             cd ${{ secrets.DEPLOY_DIR }}
-            echo "部署 commit ${{ github.sha }}"
+            rm -f deploy.log .deploy-status
+            setsid nohup env DEPLOY_SHA=${{ github.sha }} bash docker/deploy.sh \
+              > deploy.log 2>&1 < /dev/null &
+            echo "已在后台启动部署,日志 ${{ secrets.DEPLOY_DIR }}/deploy.log"
 
-            echo "── 构建镜像 ──"
-            # 先在旧容器还在跑的情况下构建(零停机的乐观路径)。
-            # 4GB 机器上 next build 峰值 2-3GB,内存不够会 OOM——那就停掉 app
-            # 腾出内存重试一次。用户已确认可以接受这几分钟停机。
-            if ! docker compose build app; then
-              echo "!! 构建失败(大概率是内存不够),停掉 app 腾内存重试"
-              docker compose stop app
-              # 重试也失败的话,把旧容器拉回来再报错,别让站点一直躺着
-              docker compose build app || { docker compose up -d app; exit 1; }
+      - name: 轮询部署结果
+        env:
+          HOST: ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}
+          PORT: ${{ secrets.SSH_PORT || 22 }}
+          DIR: ${{ secrets.DEPLOY_DIR }}
+        run: |
+          SSH="ssh -i ~/.ssh/deploy_key -p $PORT -o ConnectTimeout=15 -o BatchMode=yes"
+          shown=0
+          # 最多等 35 分钟(首次冷构建约 19 分钟,留足余量)
+          for i in $(seq 1 210); do
+            # 单次连接失败不算部署失败——网络抖动而已,下一轮再试
+            status=$($SSH "$HOST" "cat $DIR/.deploy-status 2>/dev/null" 2>/dev/null || echo "")
+            log=$($SSH "$HOST" "cat $DIR/deploy.log 2>/dev/null" 2>/dev/null || echo "")
+            if [ -n "$log" ]; then
+              # 只打印上次之后新增的行,别把整份日志重复刷出来
+              total=$(printf '%s\n' "$log" | wc -l)
+              if [ "$total" -gt "$shown" ]; then
+                printf '%s\n' "$log" | tail -n +$((shown + 1))
+                shown=$total
+              fi
             fi
-
-            # 给这次构建的镜像打上 commit 标签,留着回滚用(只是加个标签,不占额外空间)。
-            # 回滚:APP_IMAGE=opentv-app:<短sha> docker compose up -d app
-            # (命令行上的环境变量优先于 .env,所以不用改文件)
-            SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-12)
-            docker tag opentv-app:local "opentv-app:$SHORT_SHA"
-
-            echo "── 切到新版本 ──"
-            # entrypoint 会先跑 prisma migrate deploy,再起服务
-            docker compose up -d app
-
-            echo "── 等健康检查转绿(最多 120 秒)──"
-            for i in $(seq 1 40); do
-              status=$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q app)" 2>/dev/null || echo starting)
-              [ "$status" = "healthy" ] && echo "✓ 健康检查通过" && break
-              [ "$i" = "40" ] && echo "✗ 120 秒内没转绿,打印日志后失败" && docker compose logs --tail=60 app && exit 1
-              sleep 3
-            done
-
-            echo "── 清理 ──"
-            # 回滚用的 commit 标签只留最近 5 个,再往前的删掉(每个镜像 ~3.9GB,别攒着)
-            docker images --format '{{.Repository}}:{{.Tag}} {{.CreatedAt}}' opentv-app \
-              | grep -v ':local ' | sort -k2 -r | tail -n +6 | cut -d' ' -f1 \
-              | xargs -r -n1 docker rmi -f || true
-            # 悬空层 + 一周前的构建缓存(近期缓存要留着,下次构建靠它跳过 npm ci)
-            docker image prune -f
-            docker builder prune -f --filter until=168h
-            df -h / | tail -1
+            if [ -n "$status" ]; then
+              echo "── 部署脚本退出码 $status ──"
+              exit "$status"
+            fi
+            sleep 10
+          done
+          echo "✗ 35 分钟还没结束,放弃等待(部署可能仍在服务器上跑,去看 $DIR/deploy.log)"
+          exit 1

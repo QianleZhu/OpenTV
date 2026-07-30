@@ -44,22 +44,62 @@ ssh ubuntu@111.231.166.169
 
 ```bash
 sudo apt update
-sudo apt install -y docker.io docker-compose-v2
+sudo apt install -y docker.io docker-compose-v2 rsync
 sudo systemctl enable --now docker
 sudo usermod -aG docker $USER && newgrp docker
 ```
+
+`rsync` 是必须的 —— CI 靠它把代码同步上来。
 
 **确认**:
 
 ```bash
 docker version | head -3        # 有 Client/Server 版本
 docker compose version          # 有 v2.x
+rsync --version | head -1
 ```
 
 > `docker compose version` 说找不到命令的话,用官方脚本装:
 > `curl -fsSL https://get.docker.com | sudo sh`
 
-### 1.2 加 2G swap(保险)
+### 1.2 配 Docker 镜像源(**别跳过,跳过就卡死**)
+
+国内机器直连 Docker Hub 拉不动。实测这台机器:
+
+| 目标 | 结果 |
+| --- | --- |
+| `registry-1.docker.io`(Docker Hub) | 超时 |
+| `mirror.ccs.tencentyun.com`(腾讯云自家镜像) | **200 / 0.07 秒** |
+| `docker.1ms.run`(第三方加速) | 通,但拉层时极慢 —— 拉 `postgres:16` 十分钟没下来 |
+
+腾讯云机器就用腾讯自家的镜像源(走内网、免费、不计流量):
+
+```bash
+sudo mkdir -p /etc/docker
+sudo tee /etc/docker/daemon.json >/dev/null <<'EOF'
+{
+  "registry-mirrors": ["https://mirror.ccs.tencentyun.com"],
+  "log-driver": "json-file",
+  "log-opts": { "max-size": "20m", "max-file": "3" }
+}
+EOF
+sudo systemctl restart docker
+```
+
+(顺手把日志限了大小:默认不限,跑久了容器日志能把系统盘吃穿。)
+
+**确认**:
+
+```bash
+docker info | grep -A2 "Registry Mirrors"    # 列出腾讯云那条
+time docker pull postgres:16                 # 实测 37 秒
+```
+
+⚠️ `mirror.ccs.tencentyun.com` **只能作为 daemon 的 registry-mirror**,不能当镜像名前缀用
+(`mirror.ccs.tencentyun.com/library/postgres:16` 是拉不到的)。配好之后镜像名就写官方的
+`postgres:16` / `redis:7-alpine` / `node:22-bookworm-slim`,daemon 会自动走镜像源。
+
+### 1.3 加 2G swap(保险)
 
 合成峰值约 2.6G,平时够;swap 是给突发留的后路。
 
@@ -92,13 +132,13 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ⚠️ 如果 `tee -a` 重复跑过,`grep swap /etc/fstab` 会看到多行 `/swapfile` —— 删到只剩一行,
 否则重启时对同一个文件 swapon 两次会报错。
 
-### 1.3 建部署目录
+### 1.4 建部署目录
 
 ```bash
 sudo mkdir -p /opt/opentv && sudo chown $USER:$USER /opt/opentv
 ```
 
-### 1.4 放行端口(容易漏!)
+### 1.5 放行端口(容易漏!)
 
 腾讯云控制台 → 你的实例 → 入站规则:**TCP 3000**,来源「全部 IPv4 地址」,策略「允许」。
 
@@ -133,6 +173,14 @@ BETTER_AUTH_URL="http://111.231.166.169:3000"   # 已改好
 APT_MIRROR="mirrors.tencentyun.com"             # 已改好
 REMOTION_CONCURRENCY="2"                        # 已改好
 POSTGRES_PASSWORD="换成一串强密码"                # ← 上服务器后改
+```
+
+再加三行,让镜像名走官方(daemon 层已经配了腾讯云镜像源,不需要第三方加速前缀):
+
+```dotenv
+POSTGRES_IMAGE="postgres:16"
+REDIS_IMAGE="redis:7-alpine"
+NODE_IMAGE="node:22-bookworm-slim"
 ```
 
 `DATABASE_URL` / `REDIS_URL` **不用改** —— compose 会用容器网络里的 `db` / `redis` 覆盖它们。
@@ -196,12 +244,18 @@ git push
 
 1. **检查** —— runner 上跑 `prisma validate` / `typecheck` / `lint` / `test`,约 2-3 分钟。
    任何一项红了就**不会**部署(这就是它存在的意义:坏代码到不了线上)。
-2. **部署** —— rsync 同步代码到服务器(首次约 25MB,之后只传变化的几十 KB)→ SSH 进去
-   `docker compose build app` → `up -d app` → **轮询健康检查,转绿才算成功**
-   (120 秒不绿就打印容器日志并判失败)
+2. **部署** —— rsync 同步代码到服务器(首次约 33MB,之后只传变化的几十 KB)→ SSH 进去
+   把 `docker/deploy.sh` **丢到后台**跑,再另开连接轮询它的退出码。
+   脚本做的事:`docker compose build app` → 打回滚标签 → `up -d app` →
+   **等健康检查转绿**(150 秒不绿就打印容器日志并判失败)→ 清理旧镜像和构建缓存。
 
-第一次构建要装依赖、下 Chrome headless shell,**10-20 分钟**很正常;之后有 Docker 层缓存,
-通常只重跑 `next build` 那一层,**3-6 分钟**。
+   为什么要后台跑 + 轮询,而不是在一条 SSH 会话里跑完:首次构建 19 分钟,而我们
+   **真被 `Can't assign requested address` 掐死过一次**(镜像其实已经构建完了,
+   但 buildkit 客户端随 SSH 一起没了)。现在网络抖一下不影响构建,轮询会自己重连。
+
+首次冷构建**实测 18 分 57 秒**(两次 `npm ci` + apt + 下 Chrome headless shell);
+之后有 Docker 层缓存,通常只重跑 `next build` 那一层,**3-6 分钟**。
+构建期间实测**可用内存最低点 961MB**(3.6G 机器)—— 够,但别同时跑视频合成。
 
 数据库迁移在容器启动时自动跑(entrypoint 里先 `prisma migrate deploy` 再起服务),不用手动执行。
 

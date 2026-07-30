@@ -370,6 +370,19 @@ cat ~/.ssh/opentv_ci            # 全文(含 BEGIN/END 两行)贴进 SSH_KEY
 sudo apt update && sudo apt install -y docker.io docker-compose-v2 rsync
 sudo usermod -aG docker $USER && newgrp docker
 
+# ⚠️ 必做:配 Docker 镜像源,否则拉 postgres/redis 会卡死(国内连不上 Docker Hub)
+sudo mkdir -p /etc/docker && sudo tee /etc/docker/daemon.json >/dev/null <<'EOF'
+{
+  "registry-mirrors": ["https://mirror.ccs.tencentyun.com"],
+  "log-driver": "json-file",
+  "log-opts": { "max-size": "20m", "max-file": "3" }
+}
+EOF
+sudo systemctl restart docker
+# 腾讯云机器实测:mirror.ccs.tencentyun.com 走内网 0.07s,拉 postgres:16 共 37 秒。
+# 它只能当 daemon 的 registry-mirror,不能当镜像名前缀。配好后 .env 里写官方镜像名:
+#   POSTGRES_IMAGE="postgres:16"  REDIS_IMAGE="redis:7-alpine"  NODE_IMAGE="node:22-bookworm-slim"
+
 sudo mkdir -p /opt/opentv && sudo chown $USER /opt/opentv && cd /opt/opentv
 
 # 方式一:本机直接 scp 一份上来(最省事)
@@ -398,6 +411,10 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ```bash
 git checkout main && git merge dev && git push    # 就这一步
 ```
+
+首次冷构建实测 **18 分 57 秒**,之后有层缓存通常 **3-6 分钟**(只重跑 `next build` 那一层)。
+部署脚本在服务器上是**后台跑**的(`docker/deploy.sh`),CI 只轮询结果 —— 因为我们真被
+一次 SSH 断连掐死过 19 分钟的构建。
 
 回滚不用重新构建:每次部署 CI 会给镜像额外打一个 `opentv-app:<commit前12位>` 标签
 (最近 5 个留着),几秒切回去:
