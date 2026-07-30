@@ -7,7 +7,8 @@
 # env_file),所以 .env 里那份 localhost 的连接串不用改,本地开发照旧能用。
 services:
   db:
-    image: postgres:16
+    # 和应用的基础镜像一样默认走国内加速源;海外可覆盖成 postgres:16
+    image: ${POSTGRES_IMAGE:-docker.1ms.run/library/postgres:16}
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
@@ -22,7 +23,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:7-alpine
+    image: ${REDIS_IMAGE:-docker.1ms.run/library/redis:7-alpine}
     restart: unless-stopped
     # appendonly:限流计数和会话缓存重启后不丢
     command: ["redis-server", "--appendonly", "yes"]

@@ -92,7 +92,10 @@ COPY --from=builder /app/node_modules/@prisma/config ./node_modules/@prisma/conf
 RUN node ./node_modules/prisma/build/index.js generate
 
 # 构建产物 + 运行时要读的源文件(remotion/ 是子进程 bundle 的输入,必须带上)
-COPY --from=builder /app/.next ./.next
+# --chown 直接把归属写进这一层:.next 要可写(next/image 的优化缓存落在 .next/cache/images)。
+# 千万别对整个 /app 做 chown -R:那会把 1.8G 的 node_modules 整棵复制成一个新层(实测 +1.98GB)。
+# node_modules 保持 root 所有、其他人可读可执行,运行期不需要写它。
+COPY --from=builder --chown=node:node /app/.next ./.next
 COPY --from=builder /app/public ./public
 COPY next.config.mjs remotion.config.ts tsconfig.json ./
 COPY remotion ./remotion
@@ -101,8 +104,7 @@ COPY remotion ./remotion
 RUN ./node_modules/.bin/remotion browser ensure \
       || echo "!! 无头 Chrome 预装失败,首次渲染视频时会自行下载"
 
-COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh && chown -R node:node /app
+COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 
 USER node
 EXPOSE 3000
