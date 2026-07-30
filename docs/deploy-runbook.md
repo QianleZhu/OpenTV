@@ -255,8 +255,20 @@ docker compose up -d app
 
 ## 阶段 6 · 上域名 + HTTPS(建议做)
 
-没有 HTTPS 的话,浏览器不会给会话 cookie 打 `secure`,而且 `http://IP:3000` 这种地址
-既难记也不专业。用 Caddy 最省事(自动申请并续期证书):
+### 要不要装 nginx?
+
+| 情况 | 要不要反代 |
+| --- | --- |
+| 现在这样直连 `http://IP:3000` | **不用**。Next 自己听 3000,装 nginx 只是多一层 |
+| 要上域名 + HTTPS | **要一层**,但推荐 **Caddy** 而不是 nginx——证书自动申请和续期,配置三行 |
+| 80 端口还要给别的服务用 / 你已经很熟 nginx | 用 nginx 也行,但有四处必须改,见下面「用 nginx 的话」 |
+
+反代**不解决**性能问题:Next 自己就能扛住这点流量,瓶颈在渲染的内存,不在 HTTP 层。
+它解决的是三件事:HTTPS、隐藏 3000 端口、以后想加别的服务时能共用 80/443。
+
+### 方案 A(推荐):Caddy
+
+自动申请并续期证书:
 
 ```bash
 sudo apt install -y caddy
@@ -277,6 +289,66 @@ sudo systemctl restart caddy
 
 > ⚠️ 第 3 步必须做。`BETTER_AUTH_URL` 是登录的可信来源白名单,不改的话从新域名登录会被判
 > `Invalid origin` 直接 403(这个坑我在本地验证时踩过一次)。
+
+### 方案 B:用 nginx 的话
+
+nginx 的默认值对**这个**应用有四处不合适,不改会出「看起来像 bug 其实是代理」的毛病:
+
+| 默认行为 | 会出什么问题 | 怎么改 |
+| --- | --- | --- |
+| `proxy_buffering on` | Agent 对话是流式(SSE)的,nginx 会攒着不发 → 界面像卡死,最后一口气全吐出来 | `proxy_buffering off;` |
+| `proxy_read_timeout 60s` | 生视频/合成动辄几分钟(路由 maxDuration 到 1200s)→ 504 | 调到 `1200s` |
+| `client_max_body_size 1m` | 上传图片/视频素材直接 413 | 调到 `200m` |
+| 不传 `X-Forwarded-Proto` | better-auth 认成 http,cookie 不打 `secure` | 显式转发 |
+
+完整配置(先用 certbot 拿证书:`sudo apt install -y certbot python3-certbot-nginx`
+然后 `sudo certbot --nginx -d 你的域名.com`,它会自动改写下面的 ssl 部分并配好续期):
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name 你的域名.com;
+
+    # certbot 会自动填这两行
+    ssl_certificate     /etc/letsencrypt/live/你的域名.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/你的域名.com/privkey.pem;
+
+    # 上传素材:默认 1m 会让上传直接 413
+    client_max_body_size 200m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;   # 少了这行 cookie 不会带 secure
+        proxy_set_header Upgrade           $http_upgrade;
+        proxy_set_header Connection        "upgrade";
+
+        # Agent 对话是流式的:开着缓冲会让消息攒到最后一次性吐出来
+        proxy_buffering off;
+        proxy_cache off;
+
+        # 生视频/合成很慢,给足超时(和路由的 maxDuration 对齐)
+        proxy_read_timeout 1200s;
+        proxy_send_timeout 1200s;
+    }
+}
+
+server {
+    listen 80;
+    server_name 你的域名.com;
+    return 301 https://$host$request_uri;
+}
+```
+
+改完 `sudo nginx -t && sudo systemctl reload nginx`,同样别忘了把 `.env` 的
+`BETTER_AUTH_URL` 改成 `https://你的域名.com` 再 `docker compose up -d app`。
+
+> Caddy 之所以省事,正是因为上面这四条它默认就是对的(不激进缓冲、自动转发
+> `X-Forwarded-*`、超时宽松),证书也不用你管。
 
 ---
 
