@@ -84,6 +84,13 @@ COPY package.json package-lock.json ./
 COPY prisma ./prisma
 RUN npm ci --omit=dev && npm cache clean --force
 
+# 预下载无头 Chrome(92MB),免得第一次渲染时才拉。拉不到不阻断构建:不渲视频也能用。
+# ⚠️ 位置很关键:必须放在 COPY .next 之前。这一步只依赖 node_modules,放这儿就能跨部署
+# 命中缓存;原先排在 COPY .next 之后,而 .next 每次构建都变,于是每次部署都重下一遍——
+# 实测白烧 223 秒,占了一次增量部署 6 分 16 秒里的一大半。
+RUN ./node_modules/.bin/remotion browser ensure \
+      || echo "!! 无头 Chrome 预装失败,首次渲染视频时会自行下载"
+
 # prisma CLI 是 devDependency,但线上要用它跑 migrate deploy —— 从构建层搬过来,
 # 版本天然与 lockfile 一致,不用再联网装一遍
 COPY --from=builder /app/node_modules/prisma ./node_modules/prisma
@@ -99,10 +106,6 @@ COPY --from=builder --chown=node:node /app/.next ./.next
 COPY --from=builder /app/public ./public
 COPY next.config.mjs remotion.config.ts tsconfig.json ./
 COPY remotion ./remotion
-
-# 预下载无头 Chrome,免得第一次渲染时才拉(拉不到不阻断构建:不渲视频也能用)
-RUN ./node_modules/.bin/remotion browser ensure \
-      || echo "!! 无头 Chrome 预装失败,首次渲染视频时会自行下载"
 
 # 预打 Remotion 产物包(按内容哈希缓存):线上第一条渲染就不用现打包。
 # 失败不阻断构建——运行时会自己打一次

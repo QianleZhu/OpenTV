@@ -136,7 +136,7 @@ jobs:
           # 最多等 35 分钟(首次冷构建约 19 分钟,留足余量)
           for i in $(seq 1 210); do
             # 单次连接失败不算部署失败——网络抖动而已,下一轮再试
-            status=$($SSH "$HOST" "cat $DIR/.deploy-status 2>/dev/null" 2>/dev/null || echo "")
+            deploy_status=$($SSH "$HOST" "cat $DIR/.deploy-status 2>/dev/null" 2>/dev/null || echo "")
             log=$($SSH "$HOST" "cat $DIR/deploy.log 2>/dev/null" 2>/dev/null || echo "")
             if [ -n "$log" ]; then
               # 只打印上次之后新增的行,别把整份日志重复刷出来
@@ -146,9 +146,9 @@ jobs:
                 shown=$total
               fi
             fi
-            if [ -n "$status" ]; then
-              echo "── 部署脚本退出码 $status ──"
-              exit "$status"
+            if [ -n "$deploy_status" ]; then
+              echo "── 部署脚本退出码 $deploy_status ──"
+              exit "$deploy_status"
             fi
             sleep 10
           done
