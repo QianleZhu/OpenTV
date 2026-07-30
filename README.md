@@ -307,6 +307,104 @@ docker compose down                                 # 停(数据在 volume 里,�
 
 ---
 
+## 自动部署(merge 到 main 就上线)
+
+仓库是 private,所以**服务器完全不碰 GitHub**:GitHub Actions 在墙外构建好镜像推到镜像仓库,
+服务器只 `pull`。省掉私有仓库鉴权,也不用在 4GB 机器上跑 `next build`。
+
+```
+merge dev → main
+   ↓
+GitHub Actions(免费 runner,x86)
+   ├─ docker build --platform linux/amd64(官方源,墙外快)
+   └─ push 到镜像仓库
+      ↓ SSH
+服务器:docker compose pull app && up -d
+        └─ 容器启动时自动 prisma migrate deploy
+```
+
+流程定义在 [.github/workflows/deploy.yml](.github/workflows/deploy.yml)。
+
+### 1. 选镜像仓库
+
+服务器在腾讯云 → 用**腾讯云容器镜像服务 TCR 个人版**(免费):拉取走内网,快且不计流量。
+Docker Hub 国内拉不动,GHCR 也不稳,别选。地址形如 `ccr.ccs.tencentyun.com/<命名空间>/<仓库>`。
+(阿里云 ACR 个人版同理,`registry.cn-shanghai.aliyuncs.com/...`。)
+
+### 2. 配 GitHub Secrets
+
+仓库 → Settings → Secrets and variables → Actions:
+
+| Secret | 值 |
+| --- | --- |
+| `REGISTRY` | `ccr.ccs.tencentyun.com` |
+| `REGISTRY_USERNAME` / `REGISTRY_PASSWORD` | 镜像仓库的用户名与访问令牌 |
+| `IMAGE_NAME` | `ccr.ccs.tencentyun.com/<命名空间>/opentv` |
+| `SSH_HOST` / `SSH_USER` / `SSH_KEY` | 服务器 IP、登录用户、**为 CI 单独生成**的私钥全文 |
+| `SSH_PORT` | 可选,默认 22 |
+| `DEPLOY_DIR` | 服务器上放 compose 与 .env 的目录,如 `/opt/opentv` |
+
+CI 专用密钥这样生成(别把你自己的私钥交给 CI):
+
+```bash
+ssh-keygen -t ed25519 -C "opentv-ci" -f ~/.ssh/opentv_ci -N ""
+ssh-copy-id -i ~/.ssh/opentv_ci.pub <用户>@<服务器IP>
+cat ~/.ssh/opentv_ci            # 全文贴进 SSH_KEY
+```
+
+### 3. 服务器上准备一次(之后就全自动)
+
+服务器只需要三个文件,不需要克隆仓库:
+
+```bash
+sudo apt update && sudo apt install -y docker.io docker-compose-v2
+sudo usermod -aG docker $USER && newgrp docker
+
+sudo mkdir -p /opt/opentv && sudo chown $USER /opt/opentv && cd /opt/opentv
+
+# ① compose 文件(从仓库里拷这一个文件过来即可,scp 或直接粘贴)
+#    它会读 .env 里的 APP_IMAGE,只 pull 不 build
+# ② 飞书凭证(3 行)→ 拉配置
+cat > .feishu.env <<'EOF'
+FEISHU_APP_ID=cli_xxx
+FEISHU_APP_SECRET=xxx
+FEISHU_ENV_WIKI_URL=https://xxx.feishu.cn/wiki/xxx
+EOF
+
+# ③ 生成 .env(需要 node;或者直接手写 .env 也行)
+#    没装 node 的话:apt install -y nodejs npm
+npm run env:pull -- --write     # 需要仓库里的 scripts/feishu-env.mjs,见下面的「不想装 node」
+
+# 加 2G swap 当保险
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
+**不想在服务器装 node**:`.env` 直接手写就行(飞书那套是为了「改配置不用登服务器」;
+第一次部署手写一份也一样)。必填:`BETTER_AUTH_SECRET`、`BETTER_AUTH_URL`、`INVITE_CODES`、
+`OSS_*`、`RESEND_API_KEY`,加上 `APP_IMAGE`(Actions 每次部署会自动改写这一行)。
+
+### 4. 之后的每次上线
+
+```bash
+git checkout main && git merge dev && git push    # 就这一步
+```
+
+Actions 会:构建 → 推镜像 → SSH 上去 `pull` + `up -d` → **等健康检查转绿**才算成功
+(90 秒不绿就打印容器日志并让这次部署失败)。数据库迁移在容器启动时自动跑。
+
+回滚:Actions 里手动触发 `deploy`(workflow_dispatch)跑旧 commit,或直接在服务器上把
+`.env` 的 `APP_IMAGE` 改成上一个 commit 标签再 `docker compose up -d app`——每次部署都用
+`<仓库>:<commit前12位>` 打标签,就是为了能精确回滚。
+
+⚠️ 这套流程我**没法在本地端到端验证**(要你的仓库 Secrets、镜像仓库和服务器)。
+可验证的部分我都验了:workflow 的 YAML 语法、compose 的 `APP_IMAGE` 解析
+(设了就用镜像、不设就本地构建)。第一次跑大概率要按报错微调一两处——最可能出问题的是
+镜像仓库登录和 SSH 密钥。
+
+---
+
 ## 配置放在飞书表格里
 
 一张两列的飞书**多维表格**(第一列 `key`、第二列 `value`)当配置的唯一事实来源,

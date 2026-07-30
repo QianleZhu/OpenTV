@@ -1,0 +1,105 @@
+# 合并到 main → 构建镜像 → 推镜像仓库 → SSH 到服务器拉起来。
+#
+# 为什么不在服务器上构建:4GB 机器跑 next build(峰值 2-4GB)会和 Postgres/Redis 抢内存,
+# 还要十几 GB 磁盘做构建缓存。GitHub 的 runner 是 x86、在墙外,构建又快又不占你的机器。
+#
+# 需要在仓库 Settings → Secrets and variables → Actions 里配这些:
+#   REGISTRY            镜像仓库地址,如 ccr.ccs.tencentyun.com
+#   REGISTRY_USERNAME   仓库用户名(腾讯云 TCR 个人版是你的 UIN 或设定的用户名)
+#   REGISTRY_PASSWORD   仓库密码/访问令牌
+#   IMAGE_NAME          完整镜像名,如 ccr.ccs.tencentyun.com/opentv/app
+#   SSH_HOST            服务器 IP
+#   SSH_USER            登录用户(如 ubuntu / root)
+#   SSH_KEY             私钥全文(建议为 CI 单独生成一把,只授权这台机器)
+#   SSH_PORT            可选,默认 22
+#   DEPLOY_DIR          服务器上放 docker-compose.yml 与 .env 的目录,如 /opt/opentv
+
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  # 也允许手动触发(回滚/重试用)
+  workflow_dispatch:
+
+concurrency:
+  # 同一分支的部署排队执行,避免两次部署交叉把服务搞乱
+  group: deploy-main
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: 登录镜像仓库
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.REGISTRY }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
+      - name: 算出镜像标签
+        id: meta
+        run: |
+          echo "image=${{ secrets.IMAGE_NAME }}:${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+          echo "latest=${{ secrets.IMAGE_NAME }}:latest" >> "$GITHUB_OUTPUT"
+
+      - name: 构建并推送
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64 # 服务器是 x86;本机 Mac 是 arm64,别用本机构建的镜像
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}
+            ${{ steps.meta.outputs.latest }}
+          # runner 在墙外:用官方源更快(项目默认是国内加速源,那是给本地/国内机器的)
+          build-args: |
+            NODE_IMAGE=node:22-bookworm-slim
+            NPM_REGISTRY=https://registry.npmjs.org
+            APT_MIRROR=
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: SSH 到服务器拉起新版本
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          port: ${{ secrets.SSH_PORT || 22 }}
+          script_stop: true # 任一条命令失败就整体失败,别假装部署成功
+          script: |
+            set -e
+            cd ${{ secrets.DEPLOY_DIR }}
+
+            # 固定到这次的 commit 镜像(而不是 latest):部署结果可追溯、能精确回滚
+            grep -q '^APP_IMAGE=' .env \
+              && sed -i "s|^APP_IMAGE=.*|APP_IMAGE=${{ needs.build.outputs.image }}|" .env \
+              || echo "APP_IMAGE=${{ needs.build.outputs.image }}" >> .env
+
+            docker login ${{ secrets.REGISTRY }} -u ${{ secrets.REGISTRY_USERNAME }} -p '${{ secrets.REGISTRY_PASSWORD }}'
+            docker compose pull app
+            # 容器启动时 entrypoint 会先跑 prisma migrate deploy,再起服务
+            docker compose up -d --no-build app
+
+            # 等健康检查真的转绿再说部署成功(最多 90 秒)
+            for i in $(seq 1 30); do
+              status=$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q app)" 2>/dev/null || echo starting)
+              [ "$status" = "healthy" ] && echo "✓ 健康检查通过" && break
+              [ "$i" = "30" ] && echo "✗ 90 秒内没转绿,打印日志后失败" && docker compose logs --tail=60 app && exit 1
+              sleep 3
+            done
+
+            # 清掉旧镜像层,别把 40GB 系统盘吃满(保留正在用的)
+            docker image prune -f

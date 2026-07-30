@@ -36,6 +36,10 @@ services:
       retries: 10
 
   app:
+    # 线上:.env 里设 APP_IMAGE=<镜像仓库地址>:latest,服务器只 pull 不 build
+    # (GitHub Actions 在墙外构建好推仓库;4GB 机器上 next build 会和 PG/Redis 抢内存)
+    # 本地不设 APP_IMAGE 就用下面的 build 就地构建。
+    image: ${APP_IMAGE:-opentv-app:local}
     build:
       context: .
       args:
