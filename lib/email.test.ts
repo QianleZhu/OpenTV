@@ -23,7 +23,7 @@ describe("otpSubject", () => {
   it("does not include the one-time code", () => {
     const subject = otpSubject("登录")
 
-    expect(subject).toBe("Inspira 登录验证码")
+    expect(subject).toBe("OpenTV 登录验证码")
     expect(subject).not.toContain("123456")
   })
 })

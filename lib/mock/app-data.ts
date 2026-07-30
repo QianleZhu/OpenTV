@@ -177,7 +177,7 @@ export const TRANSACTIONS: Transaction[] = [
 export const CURRENT_USER = {
   name: "林深",
   handle: "@linshen",
-  email: "linshen@inspira.app",
+  email: "linshen@opentv.app",
   avatar: "/avatar.png",
   plan: "专业版",
   wechatBound: false,

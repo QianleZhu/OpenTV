@@ -43,7 +43,7 @@ export function AppSidebar() {
         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-ink text-paper">
           <Sparkles className="h-4 w-4" />
         </span>
-        <span className="font-heading text-xl font-semibold tracking-tight text-ink">Inspira</span>
+        <span className="font-heading text-xl font-semibold tracking-tight text-ink">OpenTV</span>
       </Link>
 
       {/* main nav */}

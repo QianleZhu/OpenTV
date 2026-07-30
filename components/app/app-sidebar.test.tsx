@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { AppSidebar } from "./app-sidebar"
 
 const avatarUrl =
-  "https://inspira.oss-cn-hangzhou.aliyuncs.com/avatars/user-1/avatar.jpg"
+  "https://opentv.oss-cn-hangzhou.aliyuncs.com/avatars/user-1/avatar.jpg"
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/workspace",

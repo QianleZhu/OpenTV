@@ -15,7 +15,7 @@ const titles: Record<string, string> = {
 
 export function AppTopbar() {
   const pathname = usePathname()
-  const title = titles[pathname] ?? "Inspira"
+  const title = titles[pathname] ?? "OpenTV"
   const { data: session } = useSession()
   const user = session?.user
 
@@ -23,7 +23,7 @@ export function AppTopbar() {
     <header className="sticky top-0 z-30 flex h-16 items-center gap-4 border-b border-border bg-background/85 px-5 backdrop-blur-md sm:px-8">
       {/* mobile brand */}
       <Link href="/workspace" className="font-heading text-lg font-semibold tracking-tight text-ink lg:hidden">
-        Inspira
+        OpenTV
       </Link>
 
       <h1 className="hidden font-heading text-lg font-semibold tracking-tight text-ink lg:block">{title}</h1>

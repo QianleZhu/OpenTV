@@ -1,4 +1,4 @@
-// Inspira · 身份与鉴权基座
+// OpenTV · 身份与鉴权基座
 // better-auth 核心表 + 组织/工作区 + 项目。详见 docs/specs/2026-06-26-auth-identity-design.md
 
 generator client {

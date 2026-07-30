@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { z } from "zod"
 
-const LOCAL_ORIGIN = "https://local.inspira.invalid"
+const LOCAL_ORIGIN = "https://local.opentv.invalid"
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/
 
 export const displayNameSchema = z
