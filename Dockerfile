@@ -104,6 +104,10 @@ COPY remotion ./remotion
 RUN ./node_modules/.bin/remotion browser ensure \
       || echo "!! 无头 Chrome 预装失败,首次渲染视频时会自行下载"
 
+# 预打 Remotion 产物包(按内容哈希缓存):线上第一条渲染就不用现打包。
+# 失败不阻断构建——运行时会自己打一次
+RUN node remotion/prebundle.mjs || echo "!! Remotion 预打包失败,首次渲染时会现打"
+
 COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 
 USER node

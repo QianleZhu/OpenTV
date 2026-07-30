@@ -3,10 +3,9 @@
 // OSS 上传等留在 render.ts(Next 环境)里做,这里保持纯 Remotion,把 @remotion/* 隔离出 Next 图。
 //
 // 用法: node remotion/render-cli.mjs <propsPath> <outPath> [codec]
-import { bundle } from "@remotion/bundler"
 import { ensureBrowser, selectComposition, renderMedia } from "@remotion/renderer"
+import { resolveServeUrl } from "./bundle-cache.mjs"
 import { readFileSync } from "node:fs"
-import path from "node:path"
 
 const propsPath = process.argv[2]
 const outPath = process.argv[3]
@@ -23,8 +22,22 @@ const props = JSON.parse(readFileSync(propsPath, "utf8"))
 // 前者必 OOM。核多内存大的机器可以用 REMOTION_CONCURRENCY 调上去换速度。
 const concurrency = Math.max(1, Number(process.env.REMOTION_CONCURRENCY ?? 1))
 
+// 视频帧缓存上限。Remotion 默认按「可用内存的一半」自取——在 2GB 的机器上这个
+// 「一半」既不可预测又太贪(合成时要解码每个片段的视频)。这里钉死一个小值,
+// 用可预测换峰值可控;内存大的机器可以用 REMOTION_MEDIA_CACHE_MB 调大。
+const mediaCacheSizeInBytes = Math.max(64, Number(process.env.REMOTION_MEDIA_CACHE_MB ?? 192)) * 1024 * 1024
+
 await ensureBrowser()
-const serveUrl = await bundle({ entryPoint: path.join(process.cwd(), "remotion", "index.ts") })
+// 产物包按内容哈希缓存在磁盘上:第二次起不再跑 esbuild(省内存也省时间)
+const serveUrl = await resolveServeUrl()
 const composition = await selectComposition({ serveUrl, id: "PromoVideo", inputProps: props })
-await renderMedia({ composition, serveUrl, codec, outputLocation: outPath, inputProps: props, concurrency })
+await renderMedia({
+  composition,
+  serveUrl,
+  codec,
+  outputLocation: outPath,
+  inputProps: props,
+  concurrency,
+  mediaCacheSizeInBytes,
+})
 console.log("RENDER_CLI_OK", outPath)
