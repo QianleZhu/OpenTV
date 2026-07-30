@@ -293,10 +293,9 @@ docker compose down                                 # 停(数据在 volume 里,�
 
 不管哪种,这三条都要做:
 
-1. **别在服务器上 `--build`**:`next build` 峰值 2-4GB。2GB 机器无 swap 必被 OOM Killer 杀;
-   4GB 机器理论上能构建,但那会和 PG/Redis 抢内存、还占十几 GB 磁盘做缓存。
-   推荐本地或 CI 构建好推镜像仓库,服务器只 pull——注意 Mac 是 arm64、云服务器是 x86,
-   本地构建必须 `docker build --platform linux/amd64`。
+1. **构建时别同时跑渲染**:`next build` 峰值 2-4GB。4GB 机器构建得动(CI 部署就是在服务器
+   上构建的,内存不够会自动停掉 app 腾内存重试),但构建和视频合成撞一起必 OOM。
+   **2GB 机器别在上面构建**——无 swap 必被 OOM Killer 杀。
 2. **加 4GB swap**(命令见上文)。
 3. **渲染已强制串行**(`lib/video/render.ts` 队列)+ **并发默认 1**
    (`REMOTION_CONCURRENCY` 可调)。并发默认值实测 1418MB → 809MB(占位场景),
@@ -309,102 +308,107 @@ docker compose down                                 # 停(数据在 volume 里,�
 
 ## 自动部署(merge 到 main 就上线)
 
-仓库是 private,所以**服务器完全不碰 GitHub**:GitHub Actions 在墙外构建好镜像推到镜像仓库,
-服务器只 `pull`。省掉私有仓库鉴权,也不用在 4GB 机器上跑 `next build`。
+推到 main → GitHub Actions 先跑检查,**检查过了才部署**:把这份代码 rsync 到服务器,
+SSH 进去就地构建、换容器、等健康检查转绿。
 
 ```
 merge dev → main
    ↓
-GitHub Actions(免费 runner,x86)
-   ├─ docker build --platform linux/amd64(官方源,墙外快)
-   └─ push 到镜像仓库
+GitHub Actions(免费 runner)
+   ├─ 检查:prisma validate / typecheck / lint / test   ← 红了就到此为止,不部署
+   └─ 部署:rsync 源码到服务器
       ↓ SSH
-服务器:docker compose pull app && up -d
-        └─ 容器启动时自动 prisma migrate deploy
+服务器:docker compose build app && up -d app
+        ├─ 容器启动时自动 prisma migrate deploy
+        └─ 轮询健康检查,转绿才算这次部署成功
 ```
 
 流程定义在 [.github/workflows/deploy.yml](.github/workflows/deploy.yml)。
 
 📋 **第一次上线照着这份一步步敲:[docs/deploy-runbook.md](docs/deploy-runbook.md)**
-(开通镜像仓库 → 服务器打底 → 手动跑通一次 → 接 CI → 上域名 HTTPS → 日常运维 + 排错表)
+(服务器打底 → 送配置 → 配 Secrets → 让 CI 跑第一次 → 上域名 HTTPS → 日常运维 + 排错表)
 
-### 1. 选镜像仓库
+### 为什么在服务器上构建
 
-服务器在腾讯云 → 用**腾讯云容器镜像服务 TCR 个人版**(免费):拉取走内网,快且不计流量。
-Docker Hub 国内拉不动,GHCR 也不稳,别选。地址形如 `ccr.ccs.tencentyun.com/<命名空间>/<仓库>`。
-(阿里云 ACR 个人版同理,`registry.cn-shanghai.aliyuncs.com/...`。)
+先试过「更专业」的那条路:runner 构建镜像推腾讯云 TCR,服务器只 `pull`。实测首次部署
+**26 分钟**,而构建本身早就完了 —— 时间全花在两处:GHA 缓存导出 **339 秒**,以及 runner
+在墙外往国内镜像仓库推 **~1.5GB**。runner 每次都是全新机器,Docker 层缓存只能靠 GHA
+缓存来回搬,搬的成本就把构建的便宜抵掉了。
 
-### 2. 配 GitHub Secrets
+服务器就地构建:层缓存留在本机(下次通常只重跑 `next build` 那一层),代码增量只有几十 KB,
+零跨境传输。首次 10-20 分钟,之后 **3-6 分钟**。代价是构建期间占服务器 CPU/内存,
+可能有几分钟不可用 —— 我们接受。
 
-仓库 → Settings → Secrets and variables → Actions:
+### 配 GitHub Secrets
+
+仓库 → Settings → Secrets and variables → Actions。**不需要镜像仓库凭证**,只要 SSH:
 
 | Secret | 值 |
 | --- | --- |
-| `REGISTRY` | `ccr.ccs.tencentyun.com` |
-| `REGISTRY_USERNAME` / `REGISTRY_PASSWORD` | 镜像仓库的用户名与访问令牌 |
-| `IMAGE_NAME` | `ccr.ccs.tencentyun.com/<命名空间>/opentv` |
 | `SSH_HOST` / `SSH_USER` / `SSH_KEY` | 服务器 IP、登录用户、**为 CI 单独生成**的私钥全文 |
 | `SSH_PORT` | 可选,默认 22 |
-| `DEPLOY_DIR` | 服务器上放 compose 与 .env 的目录,如 `/opt/opentv` |
+| `DEPLOY_DIR` | 服务器上放代码与 `.env` 的目录,如 `/opt/opentv` |
 
 CI 专用密钥这样生成(别把你自己的私钥交给 CI):
 
 ```bash
 ssh-keygen -t ed25519 -C "opentv-ci" -f ~/.ssh/opentv_ci -N ""
 ssh-copy-id -i ~/.ssh/opentv_ci.pub <用户>@<服务器IP>
-cat ~/.ssh/opentv_ci            # 全文贴进 SSH_KEY
+cat ~/.ssh/opentv_ci            # 全文(含 BEGIN/END 两行)贴进 SSH_KEY
 ```
 
-### 3. 服务器上准备一次(之后就全自动)
+> 源码是 rsync 过去的,**服务器不需要仓库权限**。本来更自然的做法是让服务器 `git pull`
+> 私有仓库,但 CloudNook 组织禁用了 deploy key,而往服务器塞 PAT 比只读 key 更糟;
+> 国内机器直连 github.com 也慢。rsync 还有个额外好处:传过去的正是检查通过的那份代码。
 
-服务器只需要三个文件,不需要克隆仓库:
+### 服务器上准备一次(之后就全自动)
+
+服务器上只有 `.env` 要你手动放 —— 代码和 `docker-compose.yml` 由 CI 每次同步过去,
+`.env` 在 rsync 的排除名单里,放上去就一直在。
 
 ```bash
-sudo apt update && sudo apt install -y docker.io docker-compose-v2
+sudo apt update && sudo apt install -y docker.io docker-compose-v2 rsync
 sudo usermod -aG docker $USER && newgrp docker
 
 sudo mkdir -p /opt/opentv && sudo chown $USER /opt/opentv && cd /opt/opentv
 
-# ① compose 文件(从仓库里拷这一个文件过来即可,scp 或直接粘贴)
-#    它会读 .env 里的 APP_IMAGE,只 pull 不 build
-# ② 飞书凭证(3 行)→ 拉配置
+# 方式一:本机直接 scp 一份上来(最省事)
+#   scp .env <用户>@<服务器IP>:/opt/opentv/.env
+#
+# 方式二:从飞书表格拉(需要服务器上有 node)
 cat > .feishu.env <<'EOF'
 FEISHU_APP_ID=cli_xxx
 FEISHU_APP_SECRET=xxx
 FEISHU_ENV_WIKI_URL=https://xxx.feishu.cn/wiki/xxx
 EOF
+npm run env:pull -- --write
 
-# ③ 生成 .env(需要 node;或者直接手写 .env 也行)
-#    没装 node 的话:apt install -y nodejs npm
-npm run env:pull -- --write     # 需要仓库里的 scripts/feishu-env.mjs,见下面的「不想装 node」
-
-# 加 2G swap 当保险
+# 加 2G swap 当保险(腾讯云 Ubuntu 镜像通常自带一块,先 swapon --show 看看)
 sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
 sudo mkswap /swapfile && sudo swapon /swapfile
 echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ```
 
-**不想在服务器装 node**:`.env` 直接手写就行(飞书那套是为了「改配置不用登服务器」;
-第一次部署手写一份也一样)。必填:`BETTER_AUTH_SECRET`、`BETTER_AUTH_URL`、`INVITE_CODES`、
-`OSS_*`、`RESEND_API_KEY`,加上 `APP_IMAGE`(Actions 每次部署会自动改写这一行)。
+`.env` 必填:`BETTER_AUTH_SECRET`、`BETTER_AUTH_URL`(必须等于你实际访问的地址,
+否则登录报 `Invalid origin`)、`INVITE_CODES`、`OSS_*`、`RESEND_API_KEY`、
+`POSTGRES_PASSWORD`(⚠️ 只在数据卷首次初始化时生效,第一次 `up -d` 前就要定好)。
 
-### 4. 之后的每次上线
+### 之后的每次上线与回滚
 
 ```bash
 git checkout main && git merge dev && git push    # 就这一步
 ```
 
-Actions 会:构建 → 推镜像 → SSH 上去 `pull` + `up -d` → **等健康检查转绿**才算成功
-(90 秒不绿就打印容器日志并让这次部署失败)。数据库迁移在容器启动时自动跑。
+回滚不用重新构建:每次部署 CI 会给镜像额外打一个 `opentv-app:<commit前12位>` 标签
+(最近 5 个留着),几秒切回去:
 
-回滚:Actions 里手动触发 `deploy`(workflow_dispatch)跑旧 commit,或直接在服务器上把
-`.env` 的 `APP_IMAGE` 改成上一个 commit 标签再 `docker compose up -d app`——每次部署都用
-`<仓库>:<commit前12位>` 打标签,就是为了能精确回滚。
+```bash
+ssh <用户>@<服务器IP> && cd /opt/opentv
+docker images opentv-app                                   # 看可回滚的标签
+APP_IMAGE=opentv-app:abc123def456 docker compose up -d app  # 命令行变量优先于 .env
+```
 
-⚠️ 这套流程我**没法在本地端到端验证**(要你的仓库 Secrets、镜像仓库和服务器)。
-可验证的部分我都验了:workflow 的 YAML 语法、compose 的 `APP_IMAGE` 解析
-(设了就用镜像、不设就本地构建)。第一次跑大概率要按报错微调一两处——最可能出问题的是
-镜像仓库登录和 SSH 密钥。
+⚠️ 回滚只换代码,**不回退数据库迁移**。带破坏性 schema 变更的那次上线,回滚前先想清楚。
 
 ---
 

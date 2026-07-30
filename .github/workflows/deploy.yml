@@ -1,110 +1,160 @@
-# 合并到 main → 构建镜像 → 推镜像仓库 → SSH 到服务器拉起来。
+# 推代码 → CI 跑检查 → 检查过了才把代码同步到服务器,就地构建、换容器。
 #
-# 为什么不在服务器上构建:4GB 机器跑 next build(峰值 2-4GB)会和 Postgres/Redis 抢内存,
-# 还要十几 GB 磁盘做构建缓存。GitHub 的 runner 是 x86、在墙外,构建又快又不占你的机器。
+# 为什么在服务器上构建(2026-07-30 改的):
+#   原来是 GitHub runner 构建好镜像推腾讯云 TCR,服务器只 pull。听起来更专业,
+#   实测首次部署 26 分钟——构建早就完了,时间全花在「GHA 缓存导出 339s」+
+#   「runner 在墙外往国内仓库推 ~1.5GB」上。runner 每次都是全新机器,
+#   Docker 层缓存只能靠 GHA 缓存来回搬,搬的成本就抵掉了构建的便宜。
+#   服务器就地构建:代码增量是几十 KB,Docker 层缓存留在本机,零跨境传输。
+#   代价是构建期间要占服务器 CPU/内存,可能几分钟不可用——已确认可接受。
+#
+# 源码怎么上服务器:runner 把 checkout 出来的工作区 rsync 过去,服务器不需要仓库权限。
+#   为什么不让服务器自己 git pull:本仓库是私有的,而 CloudNook 组织禁用了 deploy key;
+#   往服务器塞 PAT 比只读 key 更糟。而且国内机器直连 github.com 本身就慢。
+#   rsync 的额外好处:传过去的正是 check 这一步验证过的那份代码;首次约 25MB,
+#   之后只传变化的文件(改代码通常几十 KB)。
 #
 # 需要在仓库 Settings → Secrets and variables → Actions 里配这些:
-#   REGISTRY            镜像仓库地址,如 ccr.ccs.tencentyun.com
-#   REGISTRY_USERNAME   仓库用户名(腾讯云 TCR 个人版是你的 UIN 或设定的用户名)
-#   REGISTRY_PASSWORD   仓库密码/访问令牌
-#   IMAGE_NAME          完整镜像名,如 ccr.ccs.tencentyun.com/opentv/app
-#   SSH_HOST            服务器 IP
-#   SSH_USER            登录用户(如 ubuntu / root)
-#   SSH_KEY             私钥全文(建议为 CI 单独生成一把,只授权这台机器)
-#   SSH_PORT            可选,默认 22
-#   DEPLOY_DIR          服务器上放 docker-compose.yml 与 .env 的目录,如 /opt/opentv
+#   SSH_HOST     服务器 IP
+#   SSH_USER     登录用户(如 ubuntu)
+#   SSH_KEY      私钥全文(建议为 CI 单独生成一把)
+#   SSH_PORT     可选,默认 22
+#   DEPLOY_DIR   服务器上放代码的目录,如 /opt/opentv
+#
+# 服务器那边只需要:装好 docker + rsync,DEPLOY_DIR 存在,DEPLOY_DIR/.env 是线上配置。
+# .env 在 rsync 的排除名单里,所以 --delete 不会把它删掉。
 
-name: deploy
+name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
+  pull_request:
   # 也允许手动触发(回滚/重试用)
   workflow_dispatch:
 
 concurrency:
-  # 同一分支的部署排队执行,避免两次部署交叉把服务搞乱
-  group: deploy-main
+  # 同一分支排队执行:两次部署交叉会把服务搞乱
+  group: ci-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  build:
+  check:
+    name: 检查
     runs-on: ubuntu-latest
-    outputs:
-      image: ${{ steps.meta.outputs.image }}
     steps:
       - uses: actions/checkout@v4
 
-      - uses: docker/setup-buildx-action@v3
-
-      - name: 登录镜像仓库
-        uses: docker/login-action@v3
+      - uses: actions/setup-node@v4
         with:
-          registry: ${{ secrets.REGISTRY }}
-          username: ${{ secrets.REGISTRY_USERNAME }}
-          password: ${{ secrets.REGISTRY_PASSWORD }}
+          node-version: 22
+          cache: npm
 
-      - name: 算出镜像标签
-        id: meta
-        run: |
-          echo "image=${{ secrets.IMAGE_NAME }}:${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
-          echo "latest=${{ secrets.IMAGE_NAME }}:latest" >> "$GITHUB_OUTPUT"
+      - name: 安装依赖
+        # ffmpeg-static 的 postinstall 会去 GitHub Releases 下二进制(常超时),
+        # CI 只做静态检查用不到它,给个假路径让它跳过下载。
+        env:
+          FFMPEG_BIN: /usr/bin/ffmpeg
+        run: npm ci
 
-      - name: 构建并推送
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64 # 服务器是 x86;本机 Mac 是 arm64,别用本机构建的镜像
-          push: true
-          tags: |
-            ${{ steps.meta.outputs.image }}
-            ${{ steps.meta.outputs.latest }}
-          # runner 在墙外:用官方源更快(项目默认是国内加速源,那是给本地/国内机器的)
-          build-args: |
-            NODE_IMAGE=node:22-bookworm-slim
-            NPM_REGISTRY=https://registry.npmjs.org
-            APT_MIRROR=
-          # mode=min:只缓存最终镜像用得上的层。mode=max 会把 apt(1.9G)和 node_modules
-          # 全塞进 GHA 缓存,实测单是「导出缓存」就 339 秒——对我们这种一天几次的部署不值。
-          cache-from: type=gha
-          cache-to: type=gha,mode=min
-          # 不生成 provenance/sbom 附件:少两个 manifest,跨境推送少一点往返
-          provenance: false
-          sbom: false
+      - name: Prisma 客户端
+        # typecheck 依赖生成出来的 @prisma/client 类型,不生成会报一堆假错
+        run: npx prisma generate
+
+      - name: 校验数据库 schema
+        run: npx prisma validate
+
+      - name: TypeScript
+        run: npm run typecheck
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: 测试
+        run: npm test
 
   deploy:
-    needs: build
+    name: 部署
+    needs: check
+    # 只有 main 分支的真实推送才部署;PR 和 dev 只跑检查
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - name: SSH 到服务器拉起新版本
+      - uses: actions/checkout@v4
+
+      - name: 准备 SSH
+        env:
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "${{ secrets.SSH_PORT || 22 }}" -H "${{ secrets.SSH_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: 同步源码到服务器
+        run: |
+          # --delete:服务器上的目录始终等于这次的代码,不留上一版的残骸。
+          # .env 必须排除——它是线上配置,不进 git,删了就起不来了。
+          rsync -az --delete --stats \
+            --exclude '.git' \
+            --exclude '.env' \
+            --exclude '.env.bak*' \
+            --exclude 'node_modules' \
+            --exclude '.claude' \
+            --exclude '.next' \
+            -e "ssh -i ~/.ssh/deploy_key -p ${{ secrets.SSH_PORT || 22 }}" \
+            ./ "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${{ secrets.DEPLOY_DIR }}/"
+
+      - name: 构建并切到新版本
         uses: appleboy/ssh-action@v1
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_KEY }}
           port: ${{ secrets.SSH_PORT || 22 }}
+          # 构建可能要十几分钟,别让 action 提前掐断
+          command_timeout: 40m
           script_stop: true # 任一条命令失败就整体失败,别假装部署成功
           script: |
             set -e
             cd ${{ secrets.DEPLOY_DIR }}
+            echo "部署 commit ${{ github.sha }}"
 
-            # 固定到这次的 commit 镜像(而不是 latest):部署结果可追溯、能精确回滚
-            grep -q '^APP_IMAGE=' .env \
-              && sed -i "s|^APP_IMAGE=.*|APP_IMAGE=${{ needs.build.outputs.image }}|" .env \
-              || echo "APP_IMAGE=${{ needs.build.outputs.image }}" >> .env
+            echo "── 构建镜像 ──"
+            # 先在旧容器还在跑的情况下构建(零停机的乐观路径)。
+            # 4GB 机器上 next build 峰值 2-3GB,内存不够会 OOM——那就停掉 app
+            # 腾出内存重试一次。用户已确认可以接受这几分钟停机。
+            if ! docker compose build app; then
+              echo "!! 构建失败(大概率是内存不够),停掉 app 腾内存重试"
+              docker compose stop app
+              # 重试也失败的话,把旧容器拉回来再报错,别让站点一直躺着
+              docker compose build app || { docker compose up -d app; exit 1; }
+            fi
 
-            docker login ${{ secrets.REGISTRY }} -u ${{ secrets.REGISTRY_USERNAME }} -p '${{ secrets.REGISTRY_PASSWORD }}'
-            docker compose pull app
-            # 容器启动时 entrypoint 会先跑 prisma migrate deploy,再起服务
-            docker compose up -d --no-build app
+            # 给这次构建的镜像打上 commit 标签,留着回滚用(只是加个标签,不占额外空间)。
+            # 回滚:APP_IMAGE=opentv-app:<短sha> docker compose up -d app
+            # (命令行上的环境变量优先于 .env,所以不用改文件)
+            SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-12)
+            docker tag opentv-app:local "opentv-app:$SHORT_SHA"
 
-            # 等健康检查真的转绿再说部署成功(最多 90 秒)
-            for i in $(seq 1 30); do
+            echo "── 切到新版本 ──"
+            # entrypoint 会先跑 prisma migrate deploy,再起服务
+            docker compose up -d app
+
+            echo "── 等健康检查转绿(最多 120 秒)──"
+            for i in $(seq 1 40); do
               status=$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q app)" 2>/dev/null || echo starting)
               [ "$status" = "healthy" ] && echo "✓ 健康检查通过" && break
-              [ "$i" = "30" ] && echo "✗ 90 秒内没转绿,打印日志后失败" && docker compose logs --tail=60 app && exit 1
+              [ "$i" = "40" ] && echo "✗ 120 秒内没转绿,打印日志后失败" && docker compose logs --tail=60 app && exit 1
               sleep 3
             done
 
-            # 清掉旧镜像层,别把 40GB 系统盘吃满(保留正在用的)
+            echo "── 清理 ──"
+            # 回滚用的 commit 标签只留最近 5 个,再往前的删掉(每个镜像 ~3.9GB,别攒着)
+            docker images --format '{{.Repository}}:{{.Tag}} {{.CreatedAt}}' opentv-app \
+              | grep -v ':local ' | sort -k2 -r | tail -n +6 | cut -d' ' -f1 \
+              | xargs -r -n1 docker rmi -f || true
+            # 悬空层 + 一周前的构建缓存(近期缓存要留着,下次构建靠它跳过 npm ci)
             docker image prune -f
+            docker builder prune -f --filter until=168h
+            df -h / | tail -1

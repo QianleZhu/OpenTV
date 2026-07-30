@@ -7,17 +7,20 @@
 ```
 你 merge dev → main
       ↓
-GitHub Actions(x86 runner,原生构建)构建镜像 → 推腾讯云 TCR
-      ↓ SSH
-服务器 docker compose pull + up -d(容器启动自动跑数据库迁移)
+GitHub Actions:先跑检查(prisma validate / typecheck / lint / test)
+      ↓ 检查过了才继续
+rsync 把这份代码同步到服务器 → SSH 进去 docker compose build + up -d
+                                (容器启动时自动跑数据库迁移)
 ```
 
-两条省事的原则,后面每一步都建立在它们之上:
+两条原则,后面每一步都建立在它们之上:
 
-- **服务器上不放代码**,只放三个文件:`docker-compose.yml`、`.env`、(可选)`.feishu.env`
-- **本机不构建镜像**。Mac 是 arm64、服务器是 x86,跨架构构建要走 QEMU:实测 `npm ci`
+- **构建在服务器上做**。原来是 runner 构建好镜像推腾讯云 TCR、服务器只 pull,听起来更
+  专业,实测首次部署 **26 分钟**:构建本身早完了,时间全花在「GHA 缓存导出 339 秒」+
+  「runner 在墙外往国内仓库推 ~1.5GB」上。服务器就地构建:Docker 层缓存留在本机,
+  代码增量只有几十 KB,零跨境传输。代价是构建期间占服务器 CPU/内存,可能几分钟不可用。
+- **本机永远不构建镜像**。Mac 是 arm64、服务器是 x86,跨架构构建要走 QEMU:实测 `npm ci`
   从 24 秒变 200 多秒,构建缓存能涨到 18GB(已经因此撞过一次 `input/output error`)。
-  交给 GitHub 的 x86 runner——原生、免费、不占你的盘。
 
 ---
 
@@ -31,33 +34,13 @@ GitHub Actions(x86 runner,原生构建)构建镜像 → 推腾讯云 TCR
 
 ---
 
-## 阶段 1 · 开通镜像仓库(腾讯云 TCR 个人版,免费)
-
-为什么要它:服务器拉自家腾讯云仓库走**内网**,快且不计流量;Docker Hub 在国内拉不动。
-
-1. 腾讯云控制台 → 搜索「容器镜像服务」→ 选**个人版** → 开通(免费)
-2. 设置**访问凭证密码**(登录 registry 用的,不是你的账号密码)
-3. 新建**命名空间**,例如 `opentv`
-4. 新建**镜像仓库**,例如 `app` → 得到地址 `ccr.ccs.tencentyun.com/opentv/app`
-
-用户名 = 你的腾讯云账号 **UIN**(一串数字,在账号信息里看);密码 = 第 2 步设的那个。
-
-**确认这步成了**(本机执行):
-
-```bash
-docker login ccr.ccs.tencentyun.com -u <你的UIN>
-# 提示 Login Succeeded 就对了
-```
-
----
-
-## 阶段 2 · 服务器打底(只做一次)
+## 阶段 1 · 服务器打底(只做一次)
 
 ```bash
 ssh ubuntu@111.231.166.169
 ```
 
-### 2.1 装 Docker
+### 1.1 装 Docker
 
 ```bash
 sudo apt update
@@ -76,7 +59,7 @@ docker compose version          # 有 v2.x
 > `docker compose version` 说找不到命令的话,用官方脚本装:
 > `curl -fsSL https://get.docker.com | sudo sh`
 
-### 2.2 加 2G swap(保险)
+### 1.2 加 2G swap(保险)
 
 合成峰值约 2.6G,平时够;swap 是给突发留的后路。
 
@@ -109,13 +92,13 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ⚠️ 如果 `tee -a` 重复跑过,`grep swap /etc/fstab` 会看到多行 `/swapfile` —— 删到只剩一行,
 否则重启时对同一个文件 swapon 两次会报错。
 
-### 2.3 建部署目录
+### 1.3 建部署目录
 
 ```bash
 sudo mkdir -p /opt/opentv && sudo chown $USER:$USER /opt/opentv
 ```
 
-### 2.4 放行端口(容易漏!)
+### 1.4 放行端口(容易漏!)
 
 腾讯云控制台 → 你的实例 → 入站规则:**TCP 3000**,来源「全部 IPv4 地址」,策略「允许」。
 
@@ -126,19 +109,21 @@ sudo mkdir -p /opt/opentv && sudo chown $USER:$USER /opt/opentv
 
 - **只放 3000,别放 5432 / 6379**。Postgres 和 Redis 在 compose 里没有对宿主机暴露端口
   (只在容器内网互通),数据库本来就不该露在公网。
-- 上了域名 + HTTPS(阶段 6)之后**把 3000 这条删掉**,只留 80/443。
+- 上了域名 + HTTPS(阶段 5)之后**把 3000 这条删掉**,只留 80/443。
 - 想更稳:测试期把「来源」改成你自己的公网 IP(`curl ifconfig.me` 查),验完再放开。
   不过注册有邀请码门禁,直接放开也可以接受。
 
 ---
 
-## 阶段 3 · 把配置送上服务器
+## 阶段 2 · 把配置送上服务器
+
+服务器上只有 `.env` 需要你手动送过去 —— 代码和 `docker-compose.yml` 由 CI 每次 rsync 过去。
+`.env` 不进 git(里面是密钥),也在 rsync 的排除名单里,所以放上去就一直在。
 
 **在本机**(项目根目录)执行:
 
 ```bash
-scp docker-compose.yml ubuntu@111.231.166.169:/opt/opentv/
-scp .env               ubuntu@111.231.166.169:/opt/opentv/.env
+scp .env ubuntu@111.231.166.169:/opt/opentv/.env
 ```
 
 `.env` 里这几项现在必须是线上的值:
@@ -159,18 +144,19 @@ cd /opt/opentv
 nano .env       # 把 POSTGRES_PASSWORD 改成强密码
 ```
 
-`APP_IMAGE` 不用你填 —— 每次部署 CI 会把它改写成这次 commit 的镜像标签。
+⚠️ `POSTGRES_PASSWORD` **只在数据卷第一次初始化时生效**。等 `db` 容器跑起来之后再改这一行,
+数据库里的密码不会跟着变,应用反而连不上。所以务必在第一次 `up -d` **之前**改好。
+
+`APP_IMAGE` 不用填(留空即就地构建的 `opentv-app:local`),它只在回滚时临时用 —— 见阶段 4.3。
 
 ---
 
-## 阶段 4 · 配 GitHub Secrets
+## 阶段 3 · 配 GitHub Secrets
 
-**不要在 Mac 上构建镜像。** 你的服务器是 x86、Mac 是 arm64,跨架构构建要走 QEMU 模拟:
-实测 `npm ci` 从 24 秒变成 200 多秒(慢 8 倍),还会多出一整套 amd64 的层把磁盘吃穿
-(我们已经因此撞过一次 `input/output error`)。GitHub 的 runner 本身就是 x86,
-原生构建、免费、不占你的盘——**首个镜像也交给它**。
+CI 要做两件事:在 runner 上跑检查,然后 SSH 到服务器同步代码 + 构建。
+所以只需要 SSH 相关的 Secrets,不需要任何镜像仓库凭证。
 
-### 4.1 给 CI 单独生成一把 SSH 密钥
+### 3.1 给 CI 单独生成一把 SSH 密钥
 
 别把你自己的私钥给 CI。**本机**执行:
 
@@ -181,34 +167,24 @@ ssh -i ~/.ssh/opentv_ci ubuntu@111.231.166.169 "echo CI 密钥可用"   # 确认
 cat ~/.ssh/opentv_ci        # 全文(含 BEGIN/END 两行)贴进下面的 SSH_KEY
 ```
 
-### 4.2 填 Secrets
+### 3.2 填 Secrets
 
 仓库 → Settings → Secrets and variables → Actions → New repository secret:
 
 | 名字 | 值 |
 | --- | --- |
-| `REGISTRY` | `ccr.ccs.tencentyun.com` |
-| `REGISTRY_USERNAME` | 你的腾讯云 UIN |
-| `REGISTRY_PASSWORD` | 阶段 1 设的访问凭证密码 |
-| `IMAGE_NAME` | `ccr.ccs.tencentyun.com/opentv/app` |
 | `SSH_HOST` | `111.231.166.169` |
 | `SSH_USER` | `ubuntu`(或 `root`) |
 | `SSH_KEY` | `~/.ssh/opentv_ci` 的**全文** |
 | `DEPLOY_DIR` | `/opt/opentv` |
 | `SSH_PORT` | 可选,默认 22 |
 
-### 4.3 服务器上先 docker login 一次
-
-CI 每次会自己登录,但你手动排查时也会用到:
-
-```bash
-ssh ubuntu@111.231.166.169
-docker login ccr.ccs.tencentyun.com -u <你的UIN>
-```
+> 早先版本还要 `REGISTRY` / `REGISTRY_USERNAME` / `REGISTRY_PASSWORD` / `IMAGE_NAME`
+> 四个镜像仓库 Secret。改成服务器就地构建后它们没用了,可以删掉(留着也无害)。
 
 ---
 
-## 阶段 5 · 第一次上线(让 CI 干)
+## 阶段 4 · 第一次上线(让 CI 干)
 
 ```bash
 git checkout main
@@ -216,11 +192,16 @@ git merge dev
 git push
 ```
 
-去仓库 **Actions** 页看 `deploy`:
+去仓库 **Actions** 页看 `ci`:
 
-1. `build` —— 在 x86 runner 上构建并推两个标签(`latest` + `<commit 前 12 位>`),约 5-10 分钟
-2. `deploy` —— SSH 到服务器:改写 `.env` 的 `APP_IMAGE` → `docker compose pull app`
-   → `up -d` → **轮询健康检查,转绿才算成功**(90 秒不绿就打印容器日志并判失败)
+1. **检查** —— runner 上跑 `prisma validate` / `typecheck` / `lint` / `test`,约 2-3 分钟。
+   任何一项红了就**不会**部署(这就是它存在的意义:坏代码到不了线上)。
+2. **部署** —— rsync 同步代码到服务器(首次约 25MB,之后只传变化的几十 KB)→ SSH 进去
+   `docker compose build app` → `up -d app` → **轮询健康检查,转绿才算成功**
+   (120 秒不绿就打印容器日志并判失败)
+
+第一次构建要装依赖、下 Chrome headless shell,**10-20 分钟**很正常;之后有 Docker 层缓存,
+通常只重跑 `next build` 那一层,**3-6 分钟**。
 
 数据库迁移在容器启动时自动跑(entrypoint 里先 `prisma migrate deploy` 再起服务),不用手动执行。
 
@@ -234,11 +215,11 @@ curl -s -o /dev/null -w "%{http_code}\n" http://111.231.166.169:3000/    # 200
 
 浏览器打开 `http://111.231.166.169:3000` —— 落地页出来就成了。
 
-> **CI 挂了怎么办**:`build` 步失败多半是镜像仓库登录(用户名要 UIN、密码是访问凭证);
-> `deploy` 步失败多半是 `SSH_KEY` 少贴了 BEGIN/END 行,或服务器 `/opt/opentv` 里
-> 还没有 `docker-compose.yml` / `.env`(见阶段 3)。
+> **CI 挂了怎么办**:「检查」步失败就是代码本身的问题,看日志哪一项红了;
+> 「部署」步失败多半是 `SSH_KEY` 少贴了 BEGIN/END 行,或服务器 `/opt/opentv/.env`
+> 还没放(见阶段 2)。构建被 OOM 打断的话 workflow 会自动停掉 app 再重试一次。
 
-### 5.1 注册第一个账号(有个坑)
+### 4.1 注册第一个账号(有个坑)
 
 注册要邮箱验证码,而 Resend 现在用的是**沙箱发件地址**,它**只能发到你自己 Resend 账号的邮箱**。
 所以:**第一个账号就用你 Resend 账号的邮箱注册**,邀请码用 `.env` 里 `INVITE_CODES` 的值。
@@ -246,45 +227,45 @@ curl -s -o /dev/null -w "%{http_code}\n" http://111.231.166.169:3000/    # 200
 想让别人也能注册 → Resend 后台验证一个你自己的域名,然后把 `.env` 的
 `EMAIL_FROM` 改成 `OpenTV <noreply@你的域名>`。
 
-### 5.2 填 AI 密钥
+### 4.2 填 AI 密钥
 
 登录后到「设置 → AI 服务」把 Evolink 的 key 填进去(线上不再从 .env 读密钥)。
 填完点「测试连通」,弹「连通正常」才算好。
 
-### 5.3 以后的每次上线与回滚
+### 4.3 以后的每次上线与回滚
 
 上线就三行:`git checkout main && git merge dev && git push`。
 
-回滚(每次镜像都带 commit 标签,就是为了这个):
+**回滚**:每次部署 CI 都会给构建出来的镜像额外打一个 `opentv-app:<commit前12位>` 标签
+(最近 5 个会留着),所以退回上一版不用重新构建,几秒就好:
 
 ```bash
 ssh ubuntu@111.231.166.169
 cd /opt/opentv
-nano .env                    # APP_IMAGE 改成上一个 commit 的标签
-docker compose up -d app
+docker images opentv-app                                  # 看有哪些可回滚的标签
+APP_IMAGE=opentv-app:abc123def456 docker compose up -d app # 换成你要的那个标签
 ```
 
-或在 Actions 页手动触发 `deploy`(workflow_dispatch)跑旧 commit。
+命令行上的环境变量优先于 `.env`,所以不用改文件。**注意**:回滚只换代码,
+**不会回退数据库迁移** —— 如果这次上线带了破坏性的 schema 变更,回滚前先想清楚。
+
+想彻底回到旧代码,就在 git 上 `git revert` 再推一次 main,让 CI 正常走一遍。
 
 <details>
-<summary>万一你必须本地构建(不推荐,展开看代价)</summary>
+<summary>万一你必须在本机构建(不推荐,展开看代价)</summary>
 
-```bash
-docker build --platform linux/amd64 -t ccr.ccs.tencentyun.com/opentv/app:manual .
-docker push ccr.ccs.tencentyun.com/opentv/app:manual
-```
-
-代价(实测):QEMU 模拟下 `npm ci` 约 200 秒/次(共两次),整体 20-30 分钟;
-构建缓存能涨到 18GB 左右。开始前先确认 Mac 至少有 **25GB 空闲**,否则会在
-`COPY --from=deps` 这类大拷贝步骤上报 `input/output error`(那不是代码问题,是磁盘满)。
-撞上了就:`docker builder prune -af && docker image prune -af`,必要时重启 Docker Desktop
+代价(实测):Mac 是 arm64、服务器是 x86,`--platform linux/amd64` 会走 QEMU 模拟,
+`npm ci` 约 200 秒/次(共两次),整体 20-30 分钟;构建缓存能涨到 18GB 左右。
+开始前先确认 Mac 至少有 **25GB 空闲**,否则会在 `COPY --from=deps` 这类大拷贝步骤上报
+`input/output error`(那不是代码问题,是磁盘满)。撞上了就
+`docker builder prune -af && docker image prune -af`,必要时重启 Docker Desktop
 让 `Docker.raw` 收缩。
 
 </details>
 
 ---
 
-## 阶段 6 · 上域名 + HTTPS(建议做)
+## 阶段 5 · 上域名 + HTTPS(建议做)
 
 ### 要不要装 nginx?
 
@@ -383,7 +364,7 @@ server {
 
 ---
 
-## 阶段 7 · 日常运维
+## 阶段 6 · 日常运维
 
 ```bash
 cd /opt/opentv
@@ -403,8 +384,17 @@ npm run env:pull -- --write && docker compose up -d app
 docker compose exec app node ./node_modules/prisma/build/index.js migrate status
 ```
 
-**磁盘**:40G 里镜像解包约 3.9G。旧镜像会累积,CI 每次部署后会 `docker image prune -f`;
-手动清:`docker system prune -af`(注意会删掉所有未使用镜像)。
+**磁盘**(现在构建在服务器上做,这一节比以前重要):40G 里镜像解包约 3.9G,
+另外还有 Docker **构建缓存**(几个 GB,留着才能让下次构建跳过 `npm ci`)。
+CI 每次部署后会自动清:悬空层 + 一周前的构建缓存 + 只留最近 5 个回滚标签。
+
+```bash
+docker system df                      # 看镜像/缓存各占多少
+docker builder prune -f               # 手动清全部构建缓存(下次构建会变慢,但不会坏)
+docker system prune -af               # 核选项:会删掉所有未使用镜像(含回滚标签)
+```
+
+盘要满了(`df -h /` 超过 85%)先清构建缓存,那是最大头且最安全的。
 
 ---
 
@@ -416,6 +406,8 @@ docker compose exec app node ./node_modules/prisma/build/index.js migrate status
 | 登录报 `Invalid origin` | `BETTER_AUTH_URL` 和你实际访问的地址不一致(端口/协议/域名都算) |
 | 注册收不到验证码 | Resend 沙箱只能发到你自己的邮箱;验证域名后改 `EMAIL_FROM` |
 | 画布里生成报「尚未配置 AI 服务密钥」 | 到「设置 → AI 服务」填 Evolink key |
-| 容器退出码 137 | 被 OOM Killer 杀了。别在服务器上 `--build`;确认 swap 生效;`REMOTION_CONCURRENCY` 别调太大 |
-| CI 的 build 步失败 | 多半是镜像仓库登录(用户名要 UIN、密码是访问凭证) |
-| CI 的 deploy 步失败 | 多半是 `SSH_KEY` 贴少了 BEGIN/END 行,或服务器没授权这把公钥 |
+| 容器退出码 137 | 被 OOM Killer 杀了。确认 swap 生效;`REMOTION_CONCURRENCY` 别调太大;构建期间别同时跑渲染 |
+| CI 的「检查」步失败 | 代码本身的问题,看是 typecheck / lint / test 哪一项红了,本地跑同样的命令复现 |
+| CI 的「部署」步失败 | `SSH_KEY` 贴少了 BEGIN/END 行、服务器没授权这把公钥,或 `/opt/opentv/.env` 没放 |
+| 部署时构建失败且日志有 OOM | workflow 会自动停掉 app 腾内存重试一次;还失败就 SSH 上去 `docker compose build app` 看真实报错 |
+| 磁盘满导致构建报 `input/output error` | 不是代码问题。`docker builder prune -f` 清构建缓存 |
