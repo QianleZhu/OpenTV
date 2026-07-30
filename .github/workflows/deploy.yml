@@ -51,10 +51,11 @@ jobs:
           cache: npm
 
       - name: 安装依赖
-        # ffmpeg-static 的 postinstall 会去 GitHub Releases 下二进制(常超时),
-        # CI 只做静态检查用不到它,给个假路径让它跳过下载。
-        env:
-          FFMPEG_BIN: /usr/bin/ffmpeg
+        # 别在这儿设 FFMPEG_BIN。它不是「跳过下载」的开关,而是「二进制放哪」:
+        # ffmpeg-static 的 install.js 只在那个路径已经是文件时才跳过。Dockerfile 里
+        # 之所以有效,是因为镜像里 apt 已经装了 /usr/bin/ffmpeg;runner 上没有,
+        # 于是它下载完再往 /usr/bin 里写 → EACCES(第一次跑 CI 就是这样红的)。
+        # runner 在墙外,让它正常下到 node_modules 里最省事。
         run: npm ci
 
       - name: Prisma 客户端
