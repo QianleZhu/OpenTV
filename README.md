@@ -160,6 +160,13 @@ cp .env.example .env
 vim .env
 ```
 
+或者**从飞书配置表拉**(改配置不用再登服务器,见下面「配置放在飞书表格里」):
+
+```bash
+cp .feishu.env.example .feishu.env && vim .feishu.env   # 只填 3 行飞书凭证
+npm run env:pull -- --write                             # 表格 → .env
+```
+
 > `.env` 里的 `DATABASE_URL` 和 `REDIS_URL` **不用改**:compose 会用容器网络里的
 > `db` / `redis` 覆盖它们(compose 的 `environment` 优先于 `env_file`),所以同一份
 > `.env` 本地开发也能继续用。带引号的值 compose 会自动去引号,照常写。
@@ -226,6 +233,34 @@ docker compose down                                 # 停(数据在 volume 里,�
 - **`.env` 里别用 `$`**:compose 会把 `$VAR` 当变量插值(要写成 `$$`);值两侧的引号
   compose v2 会自动去掉,可以照常写。
 - **镜像不小**(含 Remotion 的无头 Chrome 和 ffmpeg),首次构建按网速可能要十几分钟。
+
+---
+
+## 配置放在飞书表格里
+
+一张两列的飞书**多维表格**(第一列 `key`、第二列 `value`)当配置的唯一事实来源,
+服务器上只放三行飞书凭证,部署前把表格拉成 `.env`。改线上配置 = 改表格 + 重新部署,
+不用再 ssh 上去 `vim .env`。
+
+```bash
+cp .feishu.env.example .feishu.env   # 填 FEISHU_APP_ID / FEISHU_APP_SECRET / FEISHU_ENV_WIKI_URL
+npm run env:pull                     # 预览差异(值打码,不落盘)
+npm run env:pull -- --write          # 写 .env(原文件备份成 .env.bak)
+npm run env:push                     # 反向:把本地 .env 推上表格(加 --dry 只看)
+```
+
+飞书应用要开 `bitable:app`(多维表格读写)和 `wiki:wiki:readonly`(读知识库),
+发布版本后**还要把这个应用加进那张表**:打开表格 → 右上「···」→「添加文档应用」。
+少这一步会报 `91403` —— 有 API 权限 ≠ 有这张表的权限。
+
+三条边界,别踩:
+
+1. **表格的可见范围就是生产密钥的可见范围。** 里面是 Evolink key、OSS AccessKeySecret、
+   `BETTER_AUTH_SECRET`、数据库密码 —— 这页只给自己,别开组织内可见,别发链接分享。
+2. **它没有消灭「服务器上放密钥」**,只是把一整份 `.env` 换成两行飞书凭证。
+3. **拉取发生在部署时,不在 `docker build` 时。** 密钥进了镜像层就等于泄漏
+   (`docker history` 就能翻出来),而 `.env` 本来就是 compose 在**运行时**注入的,
+   构建阶段根本不读。`FEISHU_*` 自身不进表格,`pull` 也不会覆盖掉本地那几行。
 
 ---
 

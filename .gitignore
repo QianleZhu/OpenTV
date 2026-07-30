@@ -33,7 +33,10 @@ yarn-error.log*
 
 # env files
 .env
+.env.bak
 .env*.local
+# 飞书配置表的自举凭证(scripts/feishu-env.mjs 用)
+.feishu.env
 .env.development.local
 .env.test.local
 .env.production.local
