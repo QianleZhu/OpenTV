@@ -73,7 +73,15 @@ docker compose version          # 有 v2.x
 
 ### 2.2 加 2G swap(保险)
 
-4G 内存跑合成峰值约 2.6G,平时够;swap 是给突发留的后路。
+合成峰值约 2.6G,平时够;swap 是给突发留的后路。
+
+先看有没有——**腾讯云的 Ubuntu 镜像通常自带一块 swap**:
+
+```bash
+swapon --show      # 有输出就说明已经有了,下面这段可以跳过
+```
+
+要加的话:
 
 ```bash
 sudo fallocate -l 2G /swapfile
@@ -83,7 +91,18 @@ sudo swapon /swapfile
 echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ```
 
-**确认**:`free -h` 的 Swap 一行显示 2.0Gi。
+**确认**:`free -h` 的 Swap 一行有值(自带 + 新加会叠加,比如 2G + 2G ≈ 3.9Gi)。
+
+两个正常现象,别被吓到:
+
+- 再跑一次 `fallocate` 会报 **`Text file busy`** —— 因为文件已经作为 swap 在用了。
+  这说明第一次**已经成功**,别重复跑。
+- `free -h` 的 `Mem: total` 是 **3.6Gi 而不是 4.0** —— 内核与固件占掉约 0.4G,正常。
+  按 3.6G 算账:基线 0.5G + 合成峰值 2.1G(并发 2)= 2.6G,**余量约 1.0G**。
+  以后渲染时觉得机器吃紧,就把 `REMOTION_CONCURRENCY` 降到 1(峰值 1.5G,余量回到 1.6G)。
+
+⚠️ 如果 `tee -a` 重复跑过,`grep swap /etc/fstab` 会看到多行 `/swapfile` —— 删到只剩一行,
+否则重启时对同一个文件 swapon 两次会报错。
 
 ### 2.3 建部署目录
 
