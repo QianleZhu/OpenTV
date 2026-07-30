@@ -71,6 +71,7 @@ import {
   patchShotPrompt,
   useStoryboard,
 } from "./storyboard-store"
+import { useToast } from "@/components/ui/toast"
 
 type MediaKind = "image" | "video" | "audio"
 type MediaData = {
@@ -181,6 +182,7 @@ const CONFIG: Record<
 }
 
 function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }) {
+  const toast = useToast()
   const { updateNodeData, addNodes, addEdges, getNode, setNodes, setEdges } = useReactFlow()
   const { projectId } = useCanvas()
   const d = (data ?? {}) as MediaData
@@ -357,7 +359,16 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
       if (!res.ok || !j?.url) throw new Error(j?.error || "生成失败")
       updateNodeData(id, { url: j.url, mediaType: kind === "image" ? "image/png" : "video/mp4" })
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "生成失败")
+      const message = e instanceof Error ? e.message : "生成失败"
+      setErr(message)
+      // 节点可能在视口外/被折叠,内联那行字看不见——再喊一声,没配密钥的给条去处
+      toast(
+        message,
+        "error",
+        message.includes("密钥")
+          ? { action: { href: "/settings", label: "去「设置 → AI 服务」填写 →" } }
+          : undefined,
+      )
     } finally {
       setLocalGen(false)
     }
@@ -378,9 +389,11 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
       })
       if (!res.ok) throw new Error()
       setSaveState("done")
+      toast("已保存到资产库")
       setTimeout(() => setSaveState("idle"), 1500)
     } catch {
       setErr("保存失败")
+      toast("保存到资产库失败,请重试", "error")
       setSaveState("idle")
     }
     setMenu(null)

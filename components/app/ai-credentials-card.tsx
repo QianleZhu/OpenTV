@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { Check, Eye, EyeOff, Loader2, Trash2, TriangleAlert } from "lucide-react"
+import { useToast } from "@/components/ui/toast"
 
 type CredentialView = {
   provider: string
@@ -16,11 +17,13 @@ type CredentialView = {
   updatedAt: string | null
 }
 
-type Status = { kind: "idle" } | { kind: "busy"; label: string } | { kind: "ok"; text: string } | { kind: "error"; text: string }
+/// 成功/失败都交给 toast,这里只管按钮的忙碌态
+type Status = { kind: "idle" } | { kind: "busy"; label: string }
 
 const PROVIDER = "evolink"
 
 export function AiCredentialsCard() {
+  const toast = useToast()
   const [loading, setLoading] = useState(true)
   const [view, setView] = useState<CredentialView | null>(null)
   const [apiKey, setApiKey] = useState("")
@@ -54,7 +57,7 @@ export function AiCredentialsCard() {
   async function save() {
     // 已配置时允许留空:那是「只改高级项、保留现有密钥」(服务端同样语义)
     if (!apiKey.trim() && !view?.configured) {
-      setStatus({ kind: "error", text: "请先填写 API Key" })
+      toast("请先填写 API Key", "error")
       return
     }
     setStatus({ kind: "busy", label: "保存中" })
@@ -65,12 +68,14 @@ export function AiCredentialsCard() {
     })
     const data = (await res.json().catch(() => ({}))) as { credential?: CredentialView; error?: string }
     if (!res.ok) {
-      setStatus({ kind: "error", text: data.error ?? "保存失败" })
+      setStatus({ kind: "idle" })
+      toast(data.error ?? "保存失败,请重试", "error")
       return
     }
     setApiKey("") // 存完就把明文从页面上抹掉
     setView(data.credential ?? null)
-    setStatus({ kind: "ok", text: "已保存" })
+    setStatus({ kind: "idle" })
+    toast("密钥已保存,画布上的生成会用它")
   }
 
   async function test() {
@@ -82,17 +87,21 @@ export function AiCredentialsCard() {
     })
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string }
     if (!res.ok || !data.ok) {
-      setStatus({ kind: "error", text: data.error ?? "测试失败" })
+      setStatus({ kind: "idle" })
+      // 供应商的原话很有信息量(密钥无效/欠费/模型无权限),原样带给用户
+      toast("连通失败", "error", { description: data.error ?? "调用没成功,请检查密钥" })
       return
     }
-    setStatus({ kind: "ok", text: "连通正常,密钥可用" })
+    setStatus({ kind: "idle" })
+    toast("连通正常,这把密钥可用")
   }
 
   async function remove() {
     setStatus({ kind: "busy", label: "删除中" })
     const res = await fetch(`/api/credentials?provider=${PROVIDER}`, { method: "DELETE" })
     if (!res.ok) {
-      setStatus({ kind: "error", text: "删除失败" })
+      setStatus({ kind: "idle" })
+      toast("删除失败,请重试", "error")
       return
     }
     setApiKey("")
@@ -100,7 +109,8 @@ export function AiCredentialsCard() {
     setBaseUrl("")
     setChatBaseUrl("")
     setChatModel("")
-    setStatus({ kind: "ok", text: "已删除,生成功能会停用" })
+    setStatus({ kind: "idle" })
+    toast("密钥已删除", "info", { description: "画布上的生成会停用,直到重新填一把密钥" })
   }
 
   const busy = status.kind === "busy"
@@ -216,9 +226,7 @@ export function AiCredentialsCard() {
             )}
           </div>
 
-          {status.kind === "ok" && <p className="text-sm text-sage">{status.text}</p>}
-          {status.kind === "error" && <p className="text-sm text-destructive">{status.text}</p>}
-          {view?.updatedAt && status.kind === "idle" && (
+          {view?.updatedAt && (
             <p className="text-xs text-muted-foreground">
               最后更新:{new Date(view.updatedAt).toLocaleString("zh-CN")}
             </p>

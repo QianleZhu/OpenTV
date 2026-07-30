@@ -1,4 +1,5 @@
 import { Analytics } from '@vercel/analytics/next'
+import { ToastProvider } from '@/components/ui/toast'
 import type { Metadata, Viewport } from 'next'
 // 全部字体本地自托管（@fontsource），零 Google 网络依赖——
 // 不再用 next/font/google，彻底避免拉取失败导致 dev/build 崩溃。
@@ -42,7 +43,8 @@ export default function RootLayout({
       className="bg-background"
     >
       <body className="font-sans antialiased" suppressHydrationWarning>
-        {children}
+        {/* toast 挂在根布局:画布(/canvas/[id])在 (app) 之外,只挂 (app) 的话画布里用不了 */}
+        <ToastProvider>{children}</ToastProvider>
         {process.env.NODE_ENV === 'production' && <Analytics />}
       </body>
     </html>

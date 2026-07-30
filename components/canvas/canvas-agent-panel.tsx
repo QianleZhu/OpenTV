@@ -30,7 +30,9 @@ import {
   UserRound,
   Wand2,
 } from "lucide-react"
+
 import { contractFor } from "./nodes/agent-contract"
+import { useToast } from "@/components/ui/toast"
 import { DEFAULT_AGENT_CONFIG, type AgentConfigData } from "@/lib/agent/config"
 import { chatModelVision } from "@/lib/ai/model-registry"
 import { useSession } from "@/lib/auth-client"
@@ -44,6 +46,18 @@ import {
   AgentConfigModal,
   ChatSkeleton,
 } from "./agent-chat-ui"
+
+/// 服务端错误体是 {error:"…"};AI SDK 把响应原文塞进 Error.message,这里剥出来给人看
+function serverErrorText(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error ?? "")
+  try {
+    const parsed = JSON.parse(raw) as { error?: unknown }
+    if (typeof parsed?.error === "string" && parsed.error) return parsed.error
+  } catch {
+    /* 不是 JSON(网络错误等)就用原文 */
+  }
+  return raw.trim() || "对话出错,请重试"
+}
 
 type Attachment = FileUIPart & { uploading?: boolean }
 type SkillRef = { id: string; name: string; category?: string }
@@ -64,6 +78,7 @@ export function CanvasAgentPanel({
   selectedNodeId?: string | null
   onClose: () => void
 }) {
+  const toast = useToast()
   const [input, setInput] = useState("")
   const [model, setModel] = useState(CHAT_MODELS[0]?.value ?? "gpt-5.1")
   const [thinking, setThinking] = useState(true)
@@ -133,6 +148,16 @@ export function CanvasAgentPanel({
 
   const { messages, sendMessage, status, setMessages, stop, regenerate, addToolOutput } = useChat({
     transport: new DefaultChatTransport({ api: `/api/projects/${projectId}/chat` }),
+    // 请求整体失败(4xx/5xx/断网)时流里不会有任何内容——不显式接住的话界面上只剩
+    // 一条自己发的消息、毫无反馈。用 toast 把服务端的话喊出来;没配密钥的还给条去处。
+    onError: (error) => {
+      const message = serverErrorText(error)
+      toast(
+        message,
+        "error",
+        message.includes("密钥") ? { action: { href: "/settings", label: "去「设置 → AI 服务」填写 →" } } : undefined,
+      )
+    },
     // 客户端工具结果回传后自动继续本轮(Agent 工具循环)
     sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
     onData: (part) => {
@@ -493,6 +518,7 @@ export function CanvasAgentPanel({
               {agentNotice}
             </div>
           )}
+
         </div>
       </div>
 

@@ -18,6 +18,7 @@ import { NodePorts } from "./node-ports"
 import { HighlightArea } from "./highlight-area"
 import { ScriptWorkbench } from "./script-workbench"
 import { SkillPicker } from "./skill-picker"
+import { useToast } from "@/components/ui/toast"
 
 export type { AssetKind, ScriptAsset, ScriptData, Shot } from "@/lib/script/types"
 
@@ -55,6 +56,7 @@ function stripHtml(html: string) {
 }
 
 function ScriptNodeInner({ id, data, selected }: NodeProps) {
+  const toast = useToast()
   const { updateNodeData, addNodes, addEdges, getNode, getNodes } = useReactFlow()
   const { projectId } = useCanvas()
   const d = (data ?? {}) as ScriptData
@@ -197,7 +199,15 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       const rec = (await res.json()) as StoryboardRecord
       setSb(rec) // 提示词保留在输入框(composer 常驻,可改后重新生成)
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "生成失败")
+      const message = e instanceof Error ? e.message : "生成失败"
+      setErr(message)
+      toast(
+        message,
+        "error",
+        message.includes("密钥")
+          ? { action: { href: "/settings", label: "去「设置 → AI 服务」填写 →" } }
+          : undefined,
+      )
       justSubmitted.current = false
       setSb(null)
     }
