@@ -120,7 +120,8 @@ function die(message) {
 
 // ───────────────────────── 飞书 API ─────────────────────────
 
-async function call(cfg, method, apiPath, { body, token, query } = {}) {
+/// optional: true 时失败返回 null 而不是退出——用于「能问就问、问不到走兜底」的探测型调用
+async function call(cfg, method, apiPath, { body, token, query, optional } = {}) {
   const url = new URL(cfg.apiBase + apiPath)
   for (const [k, v] of Object.entries(query ?? {})) {
     if (v !== undefined && v !== null) url.searchParams.set(k, String(v))
@@ -135,6 +136,7 @@ async function call(cfg, method, apiPath, { body, token, query } = {}) {
   })
   const json = await res.json().catch(() => ({}))
   if (!res.ok || (json.code !== undefined && json.code !== 0)) {
+    if (optional) return null
     const hint =
       json.code === 91403 || json.code === 1254302 || res.status === 403
         ? "\n  提示:多半是应用没被加进这张表的协作者(飞书里打开表格 → 右上「···」→ 添加文档应用),或权限没发布。"
@@ -168,11 +170,14 @@ async function resolveTable(cfg, token) {
       (cfg.wikiUrl ? (cfg.wikiUrl.match(/\/(?:wiki|base)\/([A-Za-z0-9]+)/) ?? [])[1] : undefined)
     if (!nodeToken) die("没找到表格位置:配 FEISHU_ENV_WIKI_URL(表格链接)或 FEISHU_ENV_APP_TOKEN")
 
-    // 直接是 base 链接(/base/<app_token>)时,wiki 查询会失败,这里两种都试
+    // 知识库里的表格要先把「节点 token」换成「表格 app_token」。
+    // 但这一步只是锦上添花:应用没有 wiki 权限、或链接本身就是 /base/<app_token> 时,
+    // 直接拿 URL 上的 token 当 app_token 试——多数情况下 bitable 接口能认。
     const node = await call(cfg, "GET", "/open-apis/wiki/v2/spaces/get_node", {
       token,
+      optional: true,
       query: { token: nodeToken, obj_type: "wiki" },
-    }).catch(() => null)
+    })
     const objType = node?.node?.obj_type
     if (node && objType && objType !== "bitable") {
       die(
