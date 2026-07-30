@@ -162,7 +162,18 @@ vim .env
 
 > `.env` 里的 `DATABASE_URL` 和 `REDIS_URL` **不用改**:compose 会用容器网络里的
 > `db` / `redis` 覆盖它们(compose 的 `environment` 优先于 `env_file`),所以同一份
-> `.env` 本地开发也能继续用。数据库密码可用 `POSTGRES_PASSWORD` 覆盖默认的 `postgres`。
+> `.env` 本地开发也能继续用。带引号的值 compose 会自动去引号,照常写。
+
+另外这几个变量**只有 compose 读**,应用本身不读(`.env.example` 末尾一节里都列了,
+默认值够用就不用管):
+
+| 变量 | 默认 | 作用 |
+| --- | --- | --- |
+| `POSTGRES_PASSWORD` | `postgres` | 数据库密码,compose 用它拼容器内的 `DATABASE_URL` |
+| `APP_PORT` | `3000` | 对外映射的宿主机端口(容器内部固定 3000,别写成 `PORT`) |
+| `NODE_IMAGE` | `docker.1ms.run/...node:22-bookworm-slim` | 基础镜像,海外换回 `node:22-bookworm-slim` |
+| `NPM_REGISTRY` | `https://registry.npmmirror.com` | npm 源,海外换回 `https://registry.npmjs.org` |
+| `APT_MIRROR` | `mirrors.aliyun.com` | Debian 源,留空则用官方 `deb.debian.org` |
 
 ### 2. 启动
 

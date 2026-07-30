@@ -56,8 +56,11 @@ services:
       REDIS_PREFIX: opentv:production
       # 换成你的对外地址(带域名和协议),否则登录 cookie/回调会对不上
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
+      # 容器内固定听 3000。别让 .env 里的 PORT 漏进来——那会让服务听一个端口、
+      # 而下面的映射指向另一个端口,直接连不上。对外端口用 APP_PORT 调。
+      PORT: 3000
     ports:
-      - "${PORT:-3000}:3000"
+      - "${APP_PORT:-3000}:3000"
     depends_on:
       db:
         condition: service_healthy
