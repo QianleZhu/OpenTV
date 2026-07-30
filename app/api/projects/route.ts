@@ -1,52 +1,40 @@
+// POST = 新建项目。只要一个 kind:画布 or 工作流;名字用默认值(进去再改),没有封面/状态/简介。
+
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { resolveActiveOrganization } from "@/lib/active-org"
-import {
-  buildProjectSlugCandidates,
-  createProjectSchema,
-  createProjectWithUniqueSlug,
-  pickCover,
-} from "@/lib/projects"
+import { jsonError } from "@/lib/http"
+import { createProjectSchema, defaultProjectName } from "@/lib/projects"
 
 export async function POST(request: NextRequest) {
   const session = await auth.api.getSession({ headers: request.headers })
-  if (!session) {
-    return NextResponse.json({ error: "未登录" }, { status: 401 })
-  }
+  if (!session) return jsonError("未登录", 401)
 
-  const parsed = createProjectSchema.safeParse(await request.json())
+  const parsed = createProjectSchema.safeParse(await request.json().catch(() => ({})))
   if (!parsed.success) {
-    const message = parsed.error.issues[0]?.message ?? "参数不合法"
-    return NextResponse.json({ error: message }, { status: 400 })
+    return jsonError(parsed.error.issues[0]?.message ?? "参数不合法", 400)
   }
+  const { kind } = parsed.data
 
   const organizationId = await resolveActiveOrganization(
-    {
-      userId: session.user.id,
-      activeOrganizationId: session.session.activeOrganizationId,
-    },
+    { userId: session.user.id, activeOrganizationId: session.session.activeOrganizationId },
     prisma,
   )
-  if (!organizationId) {
-    return NextResponse.json({ error: "没有可用的工作区" }, { status: 403 })
-  }
+  if (!organizationId) return jsonError("没有可用的工作区", 403)
 
-  const project = await createProjectWithUniqueSlug(
-    {
+  const project = await prisma.project.create({
+    data: {
       organizationId,
-      name: parsed.data.name,
-      topic: parsed.data.topic || undefined,
-      cover: pickCover(),
+      name: defaultProjectName(kind),
+      kind,
       createdById: session.user.id,
-      kind: parsed.data.kind,
     },
-    buildProjectSlugCandidates(parsed.data.name, session.user.id),
-    prisma,
-  )
+    select: { id: true, name: true, kind: true },
+  })
 
-  // 画布形态:同时建一张空画布(1:1)。workflow 形态暂不预建任何东西
-  if (parsed.data.kind === "canvas") {
+  // 画布形态顺手建一张空画布(1:1);工作流形态的编排产物等那条线开工再说
+  if (kind === "canvas") {
     await prisma.canvas.create({
       data: {
         projectId: project.id,
@@ -62,12 +50,9 @@ export async function POST(request: NextRequest) {
       action: "project.create",
       targetType: "Project",
       targetId: project.id,
-      metadata: { name: project.name, slug: project.slug },
+      metadata: { name: project.name, kind },
     },
   })
 
-  return NextResponse.json(
-    { id: project.id, name: project.name, kind: parsed.data.kind },
-    { status: 201 },
-  )
+  return NextResponse.json(project, { status: 201 })
 }

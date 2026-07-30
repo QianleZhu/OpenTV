@@ -1,65 +1,52 @@
 "use client"
 
-import Link from "next/link"
-import Image from "next/image"
-import { motion } from "motion/react"
-import { MoreHorizontal } from "lucide-react"
-import type { ProjectStatus, ProjectSummary } from "@/lib/projects"
+// 项目卡片。预览区先用骨架占位——之前那批预置封面是假图,不如老实留白;
+// 等项目真有产出物(首帧 / 成片)再拿它当封面。
 
-const statusMeta: Record<ProjectStatus, { label: string; className: string }> = {
-  active: { label: "进行中", className: "border-vermilion/40 bg-vermilion/10 text-vermilion" },
-  draft: { label: "草稿", className: "border-border bg-muted text-muted-foreground" },
-  paused: { label: "已暂停", className: "border-border bg-muted text-muted-foreground" },
-}
+import Link from "next/link"
+import { motion } from "motion/react"
+import { LayoutGrid, Workflow } from "lucide-react"
+import type { ProjectSummary } from "@/lib/projects"
 
 export function ProjectCard({ project }: { project: ProjectSummary }) {
-  const st = statusMeta[project.status]
+  const isCanvas = project.kind === "canvas"
+  const KindIcon = isCanvas ? LayoutGrid : Workflow
+  // 工作流的编排页还没建,点进去没东西——先只让画布可点
+  const href = isCanvas ? `/canvas/${project.id}` : undefined
+
+  const card = (
+    <div className="group h-full overflow-hidden rounded-xl border border-border bg-card shadow-sm transition-all hover:border-foreground/20 hover:shadow-md">
+      {/* 骨架预览:三条灰块,不假装有内容 */}
+      <div className="relative aspect-[16/10] overflow-hidden border-b border-border bg-background">
+        <div className="absolute inset-0 flex flex-col justify-center gap-2.5 px-5">
+          <span className="h-2.5 w-1/3 rounded-full bg-foreground/[0.07]" />
+          <span className="h-2.5 w-3/5 rounded-full bg-foreground/[0.05]" />
+          <span className="h-2.5 w-1/2 rounded-full bg-foreground/[0.05]" />
+        </div>
+        <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground">
+          <KindIcon className="h-3 w-3" />
+          {isCanvas ? "画布" : "工作流"}
+        </span>
+      </div>
+
+      <div className="p-4">
+        <h3 className="truncate font-heading text-base font-semibold tracking-tight text-ink">
+          {project.name}
+        </h3>
+        <p className="mt-1.5 text-xs text-muted-foreground">{project.updatedAt}</p>
+      </div>
+    </div>
+  )
+
   return (
     <motion.div whileHover={{ y: -2 }} transition={{ type: "spring", stiffness: 400, damping: 30 }}>
-      <Link
-        href={`/canvas/${project.id}`}
-        className="group block overflow-hidden rounded-xl border border-border bg-card shadow-sm transition-all hover:border-foreground/20 hover:shadow-md"
-      >
-        <div className="relative aspect-[16/10] overflow-hidden bg-ink">
-          <Image
-            src={project.cover || "/placeholder.svg"}
-            alt={project.name}
-            fill
-            sizes="(max-width: 768px) 100vw, 33vw"
-            className="object-cover opacity-90 transition-transform duration-500 group-hover:scale-105"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-ink/70 via-transparent to-transparent" />
-          <span className={`absolute left-3 top-3 rounded-full border px-2.5 py-0.5 text-[11px] backdrop-blur ${st.className}`}>
-            {st.label}
-          </span>
-          <button
-            aria-label="更多操作"
-            onClick={(e) => e.preventDefault()}
-            className="absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-full bg-ink/50 text-paper opacity-0 backdrop-blur transition-opacity group-hover:opacity-100"
-          >
-            <MoreHorizontal className="h-4 w-4" />
-          </button>
-          {project.styleTags.length > 0 && (
-            <div className="absolute inset-x-0 bottom-0 flex flex-wrap gap-1.5 p-3">
-              {project.styleTags.map((tag) => (
-                <span key={tag} className="rounded-full bg-paper/15 px-2 py-0.5 text-[10px] text-paper backdrop-blur">
-                  {tag}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="p-4">
-          <h3 className="font-heading text-base font-semibold tracking-tight text-ink">{project.name}</h3>
-          <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
-            {project.topic || "还没写简介,先和 Agent 聊聊看。"}
-          </p>
-          <div className="mt-3 flex items-center text-xs text-muted-foreground">
-            <span className="ml-auto">{project.updatedAt}</span>
-          </div>
-        </div>
-      </Link>
+      {href ? (
+        <Link href={href} className="block h-full">
+          {card}
+        </Link>
+      ) : (
+        <div className="h-full cursor-default">{card}</div>
+      )}
     </motion.div>
   )
 }
