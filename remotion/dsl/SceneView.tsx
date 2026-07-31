@@ -49,12 +49,16 @@ export function SceneView({
         <AbsoluteFill style={{ overflow: "hidden" }}>
           <Img
             src={resolveSrc(scene.imageUrl)}
-            // 生成过程中文档每来一张图就整体重渲,<Img> 的 decode() 会在元素被换掉时
-            // 以 EncodingError 拒绝(图本身是好的,只是解码被打断)。
-            // maxRetries 让它自己重来;onError 兜住,避免这种瞬时错误把预览打崩。
-            maxRetries={2}
-            onError={() => {
-              /* 预览期的瞬时解码失败,下一帧会重试;真的坏图会显示为空,不该中断整个 Player */
+            // 关于控制台里的「EncodingError: The source image cannot be decoded」:
+            // 那是 Remotion <Img> **自己**打的 warn,不是故障。生成期间文档频繁更新会重设
+            // src,上一次 decode() 的 promise 被拒;它 catch 之后会退回 load 事件兜底,
+            // 图照常显示。**不要为了消这条日志去写空的 onError** —— 那会把真正的加载失败
+            // (404、跨域)一并吞掉,得不偿失(踩过一次)。
+            //
+            // 这里的 onError 只在重试用尽后触发,代表图是真的加载不出来:记一笔,
+            // 但不让它中断整个预览(一幕没图 ≠ 整支视频不能看)。
+            onError={(e) => {
+              console.warn("[dsl] 配图加载失败,该幕将无图:", scene.imageUrl, e)
             }}
             style={{
               width: "100%",
