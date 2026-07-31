@@ -17,12 +17,19 @@ export const metadata: Metadata = {
   title: 'OpenTV-灵感画布 · 把想法做成成片',
   description:
     'OpenTV:一块无限画布配一个懂创作的 Agent 精雕精品,一套工作流 Agent 无人值守跑量产。说一个想法,做成一整季短片。',
+  // 站标 = 一个「V」字母标,无壳、左粗右细(黑白,不用强调色)。
+  // 无壳意味着靠**换字色**适配深浅模式,而不是换底色 —— 所以要两版 PNG + 一个自带
+  // prefers-color-scheme 的 SVG。apple-icon 是唯一有实底的:iOS 会把透明当黑色,
+  // 索性显式给近黑底 + 白字,并把字形缩到 78% 留出内边距。
   icons: {
     icon: [
       { url: '/icon-light-32x32.png', media: '(prefers-color-scheme: light)' },
       { url: '/icon-dark-32x32.png', media: '(prefers-color-scheme: dark)' },
       { url: '/icon.svg', type: 'image/svg+xml' },
     ],
+    // 浏览器会自己去要 /favicon.ico(旧浏览器、书签、抓取器都可能只认它),
+    // 之前没这个文件,一直是 404
+    shortcut: '/favicon.ico',
     apple: '/apple-icon.png',
   },
 }
