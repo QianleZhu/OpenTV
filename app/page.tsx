@@ -19,7 +19,9 @@ export default function HomePage() {
         <div className="relative">
           <BoldLanding />
           <div className="relative z-20">
-            <SiteFooter />
+            {/* 备案号在服务端读:client 组件读不到 process.env,
+                NEXT_PUBLIC_ 又会在构建时写死(而构建看不到 .env) */}
+            <SiteFooter icpLicense={process.env.ICP_LICENSE} />
           </div>
         </div>
       </BfcacheBoundary>

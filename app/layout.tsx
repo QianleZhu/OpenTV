@@ -12,7 +12,9 @@ import './globals.css'
 // 中日韩字形由系统栈兜底（PingFang / Songti）。
 
 export const metadata: Metadata = {
-  title: 'OpenTV · 把想法做成成片',
+  // 和 ICP 备案填的「服务名称」保持一致:备案审核会核对备案信息与网站首页,
+  // 对不上会被驳回。改这行之前先确认备案那边填的是什么。
+  title: 'OpenTV-灵感画布 · 把想法做成成片',
   description:
     'OpenTV:一块无限画布配一个懂创作的 Agent 精雕精品,一套工作流 Agent 无人值守跑量产。说一个想法,做成一整季短片。',
   icons: {

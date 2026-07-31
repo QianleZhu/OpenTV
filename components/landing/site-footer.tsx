@@ -5,7 +5,11 @@ import Link from "next/link"
 import { motion } from "motion/react"
 import { ArrowRight } from "lucide-react"
 
-export function SiteFooter() {
+/// icpLicense:ICP 备案号(如「沪ICP备2026XXXXXX号-1」)。由 app/page.tsx 从服务端
+/// 环境变量读进来 —— 本组件是 client,自己读不到 process.env,而用 NEXT_PUBLIC_ 会
+/// 在构建时写死(且 .dockerignore 排除了 .env,构建根本看不到它)。
+/// 备案通过后在飞书表格里填 ICP_LICENSE 即可,不用改代码、不用重新构建。
+export function SiteFooter({ icpLicense }: { icpLicense?: string }) {
   return (
     <footer className="border-t border-border bg-background">
       <div className="mx-auto max-w-6xl px-6 py-24 sm:px-10 sm:py-32">
@@ -47,7 +51,22 @@ export function SiteFooter() {
             </span>
             <span className="text-base font-semibold tracking-tight text-ink">OpenTV</span>
           </Link>
-          <p className="text-xs text-muted-foreground">© {new Date().getFullYear()} OpenTV · 把想法做成一整季短片。</p>
+          <div className="flex flex-col items-start gap-1.5 sm:items-end">
+            <p className="text-xs text-muted-foreground">
+              © {new Date().getFullYear()} OpenTV-灵感画布 · 把想法做成一整季短片。
+            </p>
+            {/* 中国大陆备案要求:备案号必须在首页展示,且链接到工信部查询入口 */}
+            {icpLicense ? (
+              <a
+                href="https://beian.miit.gov.cn/"
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-muted-foreground transition-colors hover:text-ink"
+              >
+                {icpLicense}
+              </a>
+            ) : null}
+          </div>
         </div>
       </div>
     </footer>
