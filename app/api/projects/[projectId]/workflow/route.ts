@@ -7,7 +7,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/db"
 import { requireProjectAccess } from "@/lib/projects/access"
-import { videoDocSchema } from "@/lib/video-dsl/schema"
+import { parseVideoDoc } from "@/lib/video-dsl/schema"
 
 export async function PUT(
   request: NextRequest,
@@ -21,16 +21,16 @@ export async function PUT(
     | { doc?: unknown; baseVersion?: string | null }
     | null
 
-  const parsed = videoDocSchema.safeParse(body?.doc)
-  if (!parsed.success) {
-    // 把第一条校验错误带回去 —— 「文档不合法」这种报错不带位置的话没法排查
-    const first = parsed.error.issues[0]
+  // 走 parseVideoDoc 而不是 schema.safeParse:后者每个字段都有默认值,任意对象都能
+  // 被填成一份空文档而「解析成功」—— 那样一个格式错误的请求会把用户的视频洗成空的。
+  // parseVideoDoc 会先确认它长得像文档,顺带把 v1 老文档升级上来。
+  const doc = parseVideoDoc(body?.doc)
+  if (!doc) {
     return NextResponse.json(
-      { error: `视频文档不合法:${first?.path.join(".") || "(根)"} ${first?.message ?? ""}`.trim() },
+      { error: "视频文档不合法(缺少 scenes 或版本号对不上)" },
       { status: 400 },
     )
   }
-  const doc = parsed.data
 
   // 乐观锁:与 canvas 同一套语义 —— 客户端带上它加载时的 updatedAt,
   // 库里已被别处改过就 409,避免旧页签整份盖掉。不带 baseVersion 时放行(首存/兼容)。

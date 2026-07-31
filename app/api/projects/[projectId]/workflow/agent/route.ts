@@ -29,26 +29,28 @@ import { sceneSchema, type VideoDoc } from "@/lib/video-dsl/schema"
 
 /// 给模型看的 DSL 说明。刻意强调「不要输出帧号」——这是 DSL 的核心纪律,
 /// 模型很容易自作聪明去算时间轴。
-const SYSTEM = `你是「图文视频」生产助手。用户给你一个主题或一段素材,你把它变成一支竖屏图文视频的分段脚本。
+const SYSTEM = `你是代入式故事视频的编辑助手。用户已经有一份剧本(见下方现状),你帮他**局部微调**。
 
 ## 你产出什么
-调用 propose_scenes 工具,给出有序的段落数组。每段:
-- kind:cover(开场大字卡)| image(配图讲述)| quote(引述金句)
-- title:该段的主文案。**短**——竖屏画面装不下长句,一般不超过 16 字
-- body:辅助文案,一到两句
-- narration:这段的口播文案(可选)。写了它,时长会由配音音频的实际长度决定
-- durationSec:大致时长(秒)。没有 narration 时靠它,一般 3-6 秒
-- transition:fade 或 cut
-- id:稳定标识。**改已有段落时必须沿用原 id**,只有新增段落才生成新 id
+调用 propose_scenes 工具,给出**完整的**幕数组(整份替换)。每一幕:
+- kind:hook(开场钩子大字,只有第一幕是)| story(插画 + 旁白)
+- headline:hook 幕的大字文案。story 幕留空字符串
+- lines:这一幕的旁白句数组,每句 { id, text }。一句 = 一条字幕
+- id:稳定标识
+
+## id 规则(最重要)
+**没被要求改的幕和句,必须原样保留,包括它们的 id。** 用户的手改和已经生成好的插画都挂在
+id 上——换了 id,他的图就丢了,得重新花钱生成。
+新增的才用 "new-1" 这种占位 id,系统会替换。
 
 ## 硬性纪律
-1. **绝对不要输出帧号、fps、像素坐标、颜色值。** 时间只用秒,样式由风格包决定,不是你的事。
-2. 段落数控制在 4-8 段。图文视频节奏要快,但不能碎。
-3. 文案写人话。不要「赋能」「闭环」「深度解析」这类空话,也不要堆感叹号。
-4. 首段通常是 cover,承担标题职责。
+1. **绝对不要输出帧号、fps、时长、像素、颜色。** 时间由系统按配音实测长度算。
+2. 一幕配 3-5 句旁白,同一幕的几句要属于同一个画面(场景/时间不变)。换场景就换一幕。
+3. 第二人称,把观众当主角。句子短,一句一个画面感。
+4. 不要写镜头语言和画风描述——那些由别的环节负责。
 
 ## 你不产出什么
-不要写 CSS、不要写 React、不要描述转场特效的实现。你只描述**内容和结构**。`
+不要写 CSS、不要写 React、不要碰角色设定和配图提示词。你只改**文字内容和分幕结构**。`
 
 /// 工具入参:段落数组。直接复用 DSL 的 sceneSchema —— 契约只有一份,
 /// 模型输出和人工编辑受同一套校验约束。
@@ -67,16 +69,24 @@ export const POST = withProjectAi(async (request, { projectId }) => {
   // 把当前文档现状喂给模型 —— 它得知道现在有哪些段落、各自的 id,才能做增量修改
   const doc = body?.doc
   const context = doc
-    ? `\n\n## 当前视频文档现状\n片名:${doc.title || "(未命名)"}\n画幅:${doc.aspect}\n风格包:${doc.style}\n段落(${doc.scenes.length} 段):\n${
+    ? [
+        "\n\n## 当前视频文档现状",
+        `片名:${doc.title || "(未命名)"} · 画幅 ${doc.aspect} · 风格包 ${doc.style}`,
+        doc.characters.length > 0
+          ? `角色:${doc.characters.map((c) => `${c.name}[id=${c.id}]`).join("、")}`
+          : "角色:(还没设定)",
+        `幕(${doc.scenes.length}):`,
         doc.scenes.length === 0
           ? "(空)"
           : doc.scenes
-              .map(
-                (s, i) =>
-                  `${i + 1}. [id=${s.id}] ${s.kind} · ${s.durationSec}s · ${s.title || "(无标题)"}`,
+              .map((s, i) =>
+                [
+                  `${i + 1}. [id=${s.id}] ${s.kind}${s.headline ? ` · 大字「${s.headline}」` : ""}`,
+                  ...s.lines.map((l) => `     [id=${l.id}] ${l.text}`),
+                ].join("\n"),
               )
-              .join("\n")
-      }`
+              .join("\n"),
+      ].join("\n")
     : ""
 
   // v7 的 convertToModelMessages 是异步的;ignoreIncompleteToolCalls 让上一轮被中断的

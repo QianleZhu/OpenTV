@@ -1,64 +1,75 @@
-// 图文视频管线(LangGraph)。主题 → 分段文案 → 自评 → 修订↺ → 配图描述 → fan-out 生图。
+// 代入式故事视频管线(LangGraph)。
+//
+//   剧本 → 自评 → 修订↺ → 抽角色 → 定妆图 → 画面描述 → fan-out 场景图
 //
 // LangGraph 只做**编排**(状态 / 分支 / 反思回环);每次模型调用仍走 AI SDK + Evolink
 // (getAgentModel),和创作侧 lib/script/storyboard.ts 同一条纪律。
 //
-// 为什么这条管线值得上 LangGraph 而不是写几个顺序 await:
-//   ① 反思回环(自评→修订)是有条件的循环,用图表达最清楚;
-//   ② 它注定要接 checkpointer / interrupt(长任务恢复、关键步骤等人),
-//      现在用图,那天不用重写。
+// ## 为什么有「定妆图」这一步
 //
-// 服务端专用。生图是长任务(每张十几秒),所以整条管线通过 onEvent 逐步回吐进度,
-// 由路由转成 NDJSON —— 用户能看着视频「逐渐成片」,而不是干等几分钟。
+// 同一个角色一集里出现几十次,**纯文生图每张脸都不一样** —— 整支视频直接没法看。
+// 所以先生成一张定妆图(中性姿势、干净背景),后续每张场景图都把它当参考图传进去。
+// 这是这类视频能不能做的前提,不是画质优化。
+//
+// 服务端专用。生图是长任务,整条管线通过 onEvent 逐步回吐进度,由路由转成 NDJSON ——
+// 用户能看着视频「逐渐成片」,而不是干等几分钟。
 import "server-only"
 
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph"
 import { Output, generateText, jsonSchema, type JSONSchema7 } from "ai"
 import { getAgentModel } from "@/lib/ai/agent-model"
 import { generateSceneImage } from "./image"
-import { newSceneId, type Scene, type StylePack, type VideoDoc } from "@/lib/video-dsl/schema"
-import { buildImagePrompt, stylePackSpec } from "@/lib/video-dsl/style-packs"
 import {
+  newCharacterId,
+  newLineId,
+  newSceneId,
+  type Character,
+  type Scene,
+  type StylePack,
+  type VideoDoc,
+} from "@/lib/video-dsl/schema"
+import {
+  buildCharacterSheetPrompt,
+  buildImagePrompt,
+  stylePackSpec,
+} from "@/lib/video-dsl/style-packs"
+import {
+  CHARACTERS_SYSTEM,
   CRITIQUE_SYSTEM,
-  IMAGE_SUBJECT_SYSTEM,
-  OUTLINE_SYSTEM,
   REVISE_SYSTEM,
+  SCENE_IMAGE_SYSTEM,
+  SCRIPT_SYSTEM,
+  charactersUser,
   critiqueUser,
-  imageSubjectUser,
-  outlineUser,
   reviseUser,
+  sceneImageUser,
+  scriptUser,
 } from "./prompts"
 
-/// 反思上限。1 次足够去掉空话和长标题,再多只是拖延迟(创作侧同一结论)。
+/// 反思上限。1 次足够去掉空话和长句,再多只是拖延迟(创作侧同一结论)。
 const MAX_REVISIONS = 1
 
-/// 生图并发。**必须小** —— 供应商有并发限制,而且一次性打十几个请求出错就是一大片。
+/// 生图并发。**必须小** —— 供应商有并发限制,而且一次打十几个请求出错就是一大片。
 const IMAGE_CONCURRENCY = 3
 
-/* ── 管线对外抛出的进度事件 ── */
+/* ── 进度事件 ── */
 
 export type PipelineEvent =
   | { type: "stage"; stage: string; message: string }
   | { type: "scenes"; scenes: Scene[]; message: string }
-  /// 单张图回填:让画面一张一张长出来
+  | { type: "characters"; characters: Character[]; message: string }
+  /// 定妆图生成好了 —— 角色一致性的锚
+  | { type: "characterSheet"; characterId: string; url: string }
+  /// 单张场景图回填:让画面一张一张长出来
   | { type: "image"; sceneId: string; url: string }
   | { type: "warn"; message: string }
-  | { type: "done"; scenes: Scene[] }
+  | { type: "done"; scenes: Scene[]; characters: Character[] }
 
 export type OnEvent = (event: PipelineEvent) => void
 
 /* ── 模型结构化输出 ── */
 
-interface RawScene {
-  id?: string
-  kind?: string
-  title?: string
-  body?: string
-  narration?: string
-  durationSec?: number
-}
-
-const SCENES_SCHEMA: JSONSchema7 = {
+const SCRIPT_SCHEMA: JSONSchema7 = {
   type: "object",
   additionalProperties: false,
   required: ["scenes"],
@@ -66,18 +77,24 @@ const SCENES_SCHEMA: JSONSchema7 = {
     scenes: {
       type: "array",
       minItems: 1,
-      maxItems: 12,
+      maxItems: 30,
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["id", "kind", "title", "body", "narration", "durationSec"],
+        required: ["id", "kind", "headline", "lines"],
         properties: {
           id: { type: "string" },
-          kind: { type: "string", enum: ["cover", "image", "quote"] },
-          title: { type: "string" },
-          body: { type: "string" },
-          narration: { type: "string" },
-          durationSec: { type: "number", minimum: 1, maximum: 15 },
+          kind: { type: "string", enum: ["hook", "story"] },
+          headline: { type: "string" },
+          lines: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["id", "text"],
+              properties: { id: { type: "string" }, text: { type: "string" } },
+            },
+          },
         },
       },
     },
@@ -95,21 +112,54 @@ const CRITIQUE_SCHEMA: JSONSchema7 = {
   },
 }
 
-const SUBJECTS_SCHEMA: JSONSchema7 = {
+const CHARACTERS_SCHEMA: JSONSchema7 = {
   type: "object",
   additionalProperties: false,
-  required: ["subjects"],
+  required: ["characters"],
   properties: {
-    subjects: {
+    characters: {
+      type: "array",
+      maxItems: 4,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "name", "appearance"],
+        properties: {
+          id: { type: "string" },
+          name: { type: "string" },
+          appearance: { type: "string" },
+        },
+      },
+    },
+  },
+}
+
+const SCENE_IMAGES_SCHEMA: JSONSchema7 = {
+  type: "object",
+  additionalProperties: false,
+  required: ["scenes"],
+  properties: {
+    scenes: {
       type: "array",
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["id", "subject"],
-        properties: { id: { type: "string" }, subject: { type: "string" } },
+        required: ["id", "imagePrompt", "characterIds"],
+        properties: {
+          id: { type: "string" },
+          imagePrompt: { type: "string" },
+          characterIds: { type: "array", items: { type: "string" } },
+        },
       },
     },
   },
+}
+
+interface RawScene {
+  id?: string
+  kind?: string
+  headline?: string
+  lines?: { id?: string; text?: string }[]
 }
 
 interface Critique {
@@ -129,26 +179,41 @@ async function llmObject<T>(system: string, prompt: string, schema: JSONSchema7)
   return result.output
 }
 
-/// 模型给的段落收敛成合法 Scene:补默认值、修正 kind、保证 id 稳定且唯一。
+/// 模型给的幕收敛成合法 Scene:补默认值、修正 kind、保证 id 稳定且唯一。
 ///
-/// 为什么要保 id:人在右边的手改是挂在 id 上的。模型可能重复、可能给 "s-new-1"
-/// 这种占位,必须在这里统一成唯一真 id,否则修订一轮就把对应关系搞乱。
+/// 为什么要保 id:人在右边的手改挂在 id 上。模型可能重复、可能给 "new-1" 这种占位,
+/// 必须在这里统一成唯一真 id,否则修订一轮就把对应关系搞乱。
 function normalizeScenes(raw: RawScene[]): Scene[] {
-  const used = new Set<string>()
+  const usedScene = new Set<string>()
+  const usedLine = new Set<string>()
+
   return raw.map((r, i) => {
     let id = typeof r.id === "string" ? r.id.trim() : ""
-    if (!id || id.startsWith("s-new") || used.has(id)) id = newSceneId()
-    used.add(id)
-    const kind: Scene["kind"] =
-      r.kind === "cover" || r.kind === "quote" ? r.kind : i === 0 ? "cover" : "image"
+    if (!id || id.startsWith("new") || usedScene.has(id)) id = newSceneId()
+    usedScene.add(id)
+
+    const kind: Scene["kind"] = r.kind === "hook" || i === 0 ? "hook" : "story"
+
+    const lines = (r.lines ?? [])
+      .map((l) => (l?.text ?? "").trim())
+      .filter(Boolean)
+      .map((text, j) => {
+        let lid = typeof r.lines?.[j]?.id === "string" ? r.lines[j].id!.trim() : ""
+        if (!lid || lid.startsWith("new") || usedLine.has(lid)) lid = newLineId()
+        usedLine.add(lid)
+        return { id: lid, text }
+      })
+
     return {
       id,
       kind,
-      title: (r.title ?? "").trim(),
-      body: (r.body ?? "").trim(),
-      narration: r.narration?.trim() || undefined,
-      durationSec: Math.min(15, Math.max(1, r.durationSec ?? 4)),
-      transition: "fade" as const,
+      headline: (r.headline ?? "").trim(),
+      imagePrompt: "",
+      characterIds: [],
+      lines,
+      // hook 没有旁白,给个固定停留;story 幕的时长由 lines 决定,这个值用不上
+      durationSec: kind === "hook" ? 2.5 : 3,
+      transition: (kind === "hook" ? "cut" : "fade") as Scene["transition"],
     }
   })
 }
@@ -158,14 +223,15 @@ const scenesJson = (scenes: Scene[]) =>
     scenes.map((s) => ({
       id: s.id,
       kind: s.kind,
-      title: s.title,
-      body: s.body,
-      narration: s.narration,
-      durationSec: s.durationSec,
+      headline: s.headline,
+      lines: s.lines.map((l) => ({ id: l.id, text: l.text })),
     })),
     null,
     2,
   )
+
+const charactersJson = (cs: Character[]) =>
+  JSON.stringify(cs.map((c) => ({ id: c.id, name: c.name, appearance: c.appearance })), null, 2)
 
 /* ── LangGraph 状态 ── */
 
@@ -174,10 +240,12 @@ const State = Annotation.Root({
   extra: Annotation<string | undefined>(),
   style: Annotation<StylePack>(),
   aspect: Annotation<VideoDoc["aspect"]>(),
+  targetSeconds: Annotation<number>(),
   projectId: Annotation<string>(),
   onEvent: Annotation<OnEvent>(),
 
   scenes: Annotation<Scene[]>({ reducer: (_, n) => n, default: () => [] }),
+  characters: Annotation<Character[]>({ reducer: (_, n) => n, default: () => [] }),
   critique: Annotation<Critique | null>({ reducer: (_, n) => n, default: () => null }),
   revisions: Annotation<number>({ reducer: (_, n) => n, default: () => 0 }),
 })
@@ -186,22 +254,22 @@ type PipelineState = typeof State.State
 
 /* ── 节点 ── */
 
-async function outline(state: PipelineState): Promise<Partial<PipelineState>> {
-  state.onEvent({ type: "stage", stage: "outline", message: "正在写分段文案…" })
-  const spec = stylePackSpec(state.style)
+async function script(state: PipelineState): Promise<Partial<PipelineState>> {
+  state.onEvent({ type: "stage", stage: "script", message: "正在写剧本…" })
   const out = await llmObject<{ scenes: RawScene[] }>(
-    OUTLINE_SYSTEM(spec),
-    outlineUser(state.topic, state.extra),
-    SCENES_SCHEMA,
+    SCRIPT_SYSTEM(stylePackSpec(state.style), state.targetSeconds),
+    scriptUser(state.topic, state.extra),
+    SCRIPT_SCHEMA,
   )
   const scenes = normalizeScenes(out.scenes ?? [])
-  // 文案一出来就抛给前端:此刻已经能预览一支纯文字视频了,不用等图
-  state.onEvent({ type: "scenes", scenes, message: `写好 ${scenes.length} 段` })
+  const lineCount = scenes.reduce((n, s) => n + s.lines.length, 0)
+  // 剧本一出来就抛给前端:此刻已经能预览一支「有字幕没画面」的视频了,不用等图
+  state.onEvent({ type: "scenes", scenes, message: `${scenes.length} 幕 / ${lineCount} 句` })
   return { scenes }
 }
 
 async function review(state: PipelineState): Promise<Partial<PipelineState>> {
-  state.onEvent({ type: "stage", stage: "review", message: "正在自评…" })
+  state.onEvent({ type: "stage", stage: "review", message: "正在自评剧本…" })
   const critique = await llmObject<Critique>(
     CRITIQUE_SYSTEM,
     critiqueUser(scenesJson(state.scenes)),
@@ -213,88 +281,157 @@ async function review(state: PipelineState): Promise<Partial<PipelineState>> {
 async function revise(state: PipelineState): Promise<Partial<PipelineState>> {
   const c = state.critique
   state.onEvent({ type: "stage", stage: "revise", message: "按自评意见修订…" })
-  const critique = c
-    ? `${c.suggestions}\n${(c.issues ?? []).map((x) => `- ${x}`).join("\n")}`
-    : ""
-  const spec = stylePackSpec(state.style)
+  const critique = c ? `${c.suggestions}\n${(c.issues ?? []).map((x) => `- ${x}`).join("\n")}` : ""
   const out = await llmObject<{ scenes: RawScene[] }>(
-    REVISE_SYSTEM(spec),
+    REVISE_SYSTEM(stylePackSpec(state.style)),
     reviseUser(scenesJson(state.scenes), critique),
-    SCENES_SCHEMA,
+    SCRIPT_SCHEMA,
   )
   const scenes = out.scenes?.length ? normalizeScenes(out.scenes) : state.scenes
   state.onEvent({ type: "scenes", scenes, message: "已按自评修订" })
   return { scenes, revisions: state.revisions + 1 }
 }
 
-function afterReview(state: PipelineState): "revise" | "images" {
-  return state.critique?.needsRevision && state.revisions < MAX_REVISIONS ? "revise" : "images"
+function afterReview(state: PipelineState): "revise" | "castCharacters" {
+  return state.critique?.needsRevision && state.revisions < MAX_REVISIONS
+    ? "revise"
+    : "castCharacters"
 }
 
-/// 配图描述 + 生图。生图是整条管线最慢的一步,所以逐张回吐。
+/// 抽角色 + 生成定妆图。**角色一致性的锚就在这一步。**
+async function castCharacters(state: PipelineState): Promise<Partial<PipelineState>> {
+  state.onEvent({ type: "stage", stage: "characters", message: "正在设定角色…" })
+
+  const out = await llmObject<{ characters: { id: string; name: string; appearance: string }[] }>(
+    CHARACTERS_SYSTEM,
+    charactersUser(scenesJson(state.scenes)),
+    CHARACTERS_SCHEMA,
+  )
+
+  const used = new Set<string>()
+  const characters: Character[] = (out.characters ?? []).map((c) => {
+    let id = (c.id ?? "").trim()
+    if (!id || used.has(id)) id = newCharacterId()
+    used.add(id)
+    return { id, name: (c.name ?? "").trim(), appearance: (c.appearance ?? "").trim() }
+  })
+
+  state.onEvent({
+    type: "characters",
+    characters,
+    message: `${characters.length} 个角色,正在生成定妆图…`,
+  })
+
+  // 定妆图串行生成:数量少(1-3 个),而且它是后续所有场景图的参考,
+  // 必须先全部拿到再往下走 —— 这里是整条管线唯一真正的「屏障」。
+  for (const c of characters) {
+    try {
+      const url = await generateSceneImage(state.projectId, {
+        prompt: buildCharacterSheetPrompt(state.style, c.appearance || c.name),
+        // 定妆图用方图:它只是参考,不进画面,方图对模型最友好
+        aspect: "1:1",
+      })
+      c.sheetUrl = url
+      state.onEvent({ type: "characterSheet", characterId: c.id, url })
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      // 定妆图失败不中断:退回纯文生图,代价是这个角色的形象会飘
+      state.onEvent({
+        type: "warn",
+        message: `角色「${c.name}」的定妆图失败,该角色形象可能不一致:${reason}`,
+      })
+    }
+  }
+
+  state.onEvent({ type: "characters", characters, message: "定妆完成" })
+  return { characters }
+}
+
+/// 画面描述 + 场景图。整条管线最慢的一步,所以逐张回吐。
 async function images(state: PipelineState): Promise<Partial<PipelineState>> {
   const scenes = state.scenes
   if (scenes.length === 0) return {}
 
-  state.onEvent({ type: "stage", stage: "imagePrompts", message: "正在构思配图…" })
-  const out = await llmObject<{ subjects: { id: string; subject: string }[] }>(
-    IMAGE_SUBJECT_SYSTEM,
-    imageSubjectUser(scenesJson(scenes)),
-    SUBJECTS_SCHEMA,
+  state.onEvent({ type: "stage", stage: "imagePrompts", message: "正在构思每一幕的画面…" })
+  const out = await llmObject<{
+    scenes: { id: string; imagePrompt: string; characterIds: string[] }[]
+  }>(
+    SCENE_IMAGE_SYSTEM,
+    sceneImageUser(scenesJson(scenes), charactersJson(state.characters)),
+    SCENE_IMAGES_SCHEMA,
   )
-  // 按 id 对齐;模型偶尔漏 id,退回按下标对齐
-  const byId = new Map((out.subjects ?? []).map((s) => [s.id, s.subject]))
-  const subjects = scenes.map((s, i) => byId.get(s.id) ?? out.subjects?.[i]?.subject ?? s.title)
 
+  // 按 id 对齐;模型偶尔漏 id,退回按下标对齐
+  const byId = new Map((out.scenes ?? []).map((s) => [s.id, s]))
+  const planned = scenes.map((s, i) => {
+    const hit = byId.get(s.id) ?? out.scenes?.[i]
+    return {
+      ...s,
+      imagePrompt: hit?.imagePrompt?.trim() || s.headline || s.lines[0]?.text || "",
+      characterIds: (hit?.characterIds ?? []).filter((id) =>
+        state.characters.some((c) => c.id === id),
+      ),
+    }
+  })
+
+  state.onEvent({ type: "scenes", scenes: planned, message: "画面构思完成,开始出图" })
   state.onEvent({
     type: "stage",
     stage: "images",
-    message: `正在生成 ${scenes.length} 张配图(每张十几秒,会逐张出现)…`,
+    message: `正在生成 ${planned.length} 张插画(每张十几秒,会逐张出现)…`,
   })
 
+  const sheetOf = new Map(state.characters.filter((c) => c.sheetUrl).map((c) => [c.id, c.sheetUrl!]))
   const urls = new Map<string, string>()
 
   // 小并发窗口串着跑:供应商有并发限制,而且一次打十几个请求,出错就是一大片。
-  for (let i = 0; i < scenes.length; i += IMAGE_CONCURRENCY) {
-    const batch = scenes.slice(i, i + IMAGE_CONCURRENCY)
+  for (let i = 0; i < planned.length; i += IMAGE_CONCURRENCY) {
+    const batch = planned.slice(i, i + IMAGE_CONCURRENCY)
     await Promise.all(
       batch.map(async (scene, j) => {
-        const subject = subjects[i + j]
         try {
+          // 这一幕出场角色的定妆图当参考 —— 形象一致性就靠这个
+          const refUrls = scene.characterIds
+            .map((id) => sheetOf.get(id))
+            .filter((u): u is string => Boolean(u))
+
           const url = await generateSceneImage(state.projectId, {
-            prompt: buildImagePrompt(state.style, subject),
+            prompt: buildImagePrompt(state.style, scene.imagePrompt),
             aspect: state.aspect,
+            refUrls,
           })
           urls.set(scene.id, url)
           // 一张一张回吐 —— 这是「逐渐成片」的关键
           state.onEvent({ type: "image", sceneId: scene.id, url })
         } catch (error) {
-          // 单张失败不拖垮整条:该段留空,渲染器会退回纯文字画面。
-          // 这也是 spec §3.5 说的「降级替代」在这条管线上的具体落地。
+          // 单张失败不拖垮整条:该幕留空,渲染器显示「配图待生成」占位。
+          // 这是 spec §3.5 说的「降级替代」在这条管线上的具体落地。
           const reason = error instanceof Error ? error.message : String(error)
           state.onEvent({
             type: "warn",
-            message: `第 ${i + j + 1} 段配图失败(该段暂时无图):${reason}`,
+            message: `第 ${i + j + 1} 幕配图失败(该幕暂时无图):${reason}`,
           })
         }
       }),
     )
   }
 
-  const withImages = scenes.map((s) => (urls.has(s.id) ? { ...s, imageUrl: urls.get(s.id) } : s))
-  state.onEvent({ type: "done", scenes: withImages })
+  const withImages = planned.map((s) => (urls.has(s.id) ? { ...s, imageUrl: urls.get(s.id) } : s))
+  state.onEvent({ type: "done", scenes: withImages, characters: state.characters })
   return { scenes: withImages }
 }
 
 const graph = new StateGraph(State)
-  .addNode("outline", outline)
+  .addNode("script", script)
   .addNode("review", review)
   .addNode("revise", revise)
+  .addNode("castCharacters", castCharacters)
   .addNode("images", images)
-  .addEdge(START, "outline")
-  .addEdge("outline", "review")
-  .addConditionalEdges("review", afterReview, ["revise", "images"])
+  .addEdge(START, "script")
+  .addEdge("script", "review")
+  .addConditionalEdges("review", afterReview, ["revise", "castCharacters"])
   .addEdge("revise", "review")
+  .addEdge("castCharacters", "images")
   .addEdge("images", END)
   .compile()
 
@@ -304,19 +441,24 @@ export interface RunPipelineInput {
   extra?: string
   style: StylePack
   aspect: VideoDoc["aspect"]
+  /// 目标时长(秒)。剧本长度按它折算 —— 先做 1 分钟验证形态,跑通了再放长。
+  targetSeconds: number
   onEvent: OnEvent
 }
 
-/// 跑一条图文视频管线,返回最终段落。
+/// 跑一条故事视频管线。
 /// 调用方必须已经在 withProjectAi 的凭证作用域里(所有模型/生图调用都靠它拿 key)。
-export async function runTextVideoPipeline(input: RunPipelineInput): Promise<Scene[]> {
+export async function runStoryVideoPipeline(
+  input: RunPipelineInput,
+): Promise<{ scenes: Scene[]; characters: Character[] }> {
   const final = await graph.invoke({
     projectId: input.projectId,
     topic: input.topic,
     extra: input.extra,
     style: input.style,
     aspect: input.aspect,
+    targetSeconds: input.targetSeconds,
     onEvent: input.onEvent,
   })
-  return final.scenes
+  return { scenes: final.scenes, characters: final.characters }
 }

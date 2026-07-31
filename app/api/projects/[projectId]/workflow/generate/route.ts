@@ -14,14 +14,14 @@
 
 import { prisma } from "@/lib/db"
 import { withProjectAi } from "@/lib/credentials/route"
-import { runTextVideoPipeline, type PipelineEvent } from "@/lib/workflow/graph"
-import { videoDocSchema, type VideoDoc } from "@/lib/video-dsl/schema"
+import { runStoryVideoPipeline, type PipelineEvent } from "@/lib/workflow/graph"
+import { parseVideoDoc, videoDocSchema, type VideoDoc } from "@/lib/video-dsl/schema"
 
 export const maxDuration = 300
 
 export const POST = withProjectAi(async (request, { projectId }) => {
   const body = (await request.json().catch(() => null)) as
-    | { topic?: string; extra?: string; doc?: unknown }
+    | { topic?: string; extra?: string; targetSeconds?: number; doc?: unknown }
     | null
 
   const topic = body?.topic?.trim()
@@ -29,9 +29,12 @@ export const POST = withProjectAi(async (request, { projectId }) => {
     return Response.json({ error: "请先说明这支视频要讲什么" }, { status: 400 })
   }
 
+  // 目标时长。先做 1 分钟验证形态,跑通了再放长 —— 一集 7 分钟意味着几十张图,
+  // 那个量级会真正需要队列 + 断点恢复(spec §3),不该在验证阶段就撞上去。
+  const targetSeconds = Math.min(600, Math.max(15, Math.round(body?.targetSeconds ?? 60)))
+
   // 画幅和风格包沿用当前文档的设置(用户已经在右边选过了,别覆盖他的选择)
-  const parsedDoc = videoDocSchema.safeParse(body?.doc)
-  const base: VideoDoc = parsedDoc.success ? parsedDoc.data : videoDocSchema.parse({})
+  const base: VideoDoc = parseVideoDoc(body?.doc) ?? videoDocSchema.parse({ scenes: [] })
 
   const encoder = new TextEncoder()
 
@@ -49,9 +52,9 @@ export const POST = withProjectAi(async (request, { projectId }) => {
         }
       }
 
-      // 每次段落有更新就存库:进度不依赖这个连接活着
-      const persist = async (scenes: VideoDoc["scenes"]) => {
-        const doc: VideoDoc = { ...base, scenes }
+      // 每次有更新就存库:进度不依赖这个连接活着
+      const persist = async (scenes: VideoDoc["scenes"], characters: VideoDoc["characters"]) => {
+        const doc: VideoDoc = { ...base, scenes, characters }
         try {
           await prisma.workflow.upsert({
             where: { projectId },
@@ -65,26 +68,44 @@ export const POST = withProjectAi(async (request, { projectId }) => {
       }
 
       // 逐张回填的图也要落库,否则跑到一半关页面,图就白生了
-      let current: VideoDoc["scenes"] = []
+      let scenes: VideoDoc["scenes"] = []
+      let characters: VideoDoc["characters"] = []
 
       try {
-        await runTextVideoPipeline({
+        await runStoryVideoPipeline({
           projectId,
           topic,
           extra: body?.extra,
           style: base.style,
           aspect: base.aspect,
-          onEvent: (event) => {
+          targetSeconds,
+          onEvent: (event: PipelineEvent) => {
             send(event)
-            if (event.type === "scenes" || event.type === "done") {
-              current = event.scenes
-              void persist(current)
-            } else if (event.type === "image") {
-              current = current.map((s) =>
-                s.id === event.sceneId ? { ...s, imageUrl: event.url } : s,
-              )
-              void persist(current)
+            switch (event.type) {
+              case "scenes":
+                scenes = event.scenes
+                break
+              case "characters":
+                characters = event.characters
+                break
+              case "done":
+                scenes = event.scenes
+                characters = event.characters
+                break
+              case "characterSheet":
+                characters = characters.map((c) =>
+                  c.id === event.characterId ? { ...c, sheetUrl: event.url } : c,
+                )
+                break
+              case "image":
+                scenes = scenes.map((s) =>
+                  s.id === event.sceneId ? { ...s, imageUrl: event.url } : s,
+                )
+                break
+              default:
+                return // stage / warn 不改文档,不用落库
             }
+            void persist(scenes, characters)
           },
         })
       } catch (error) {

@@ -3,7 +3,7 @@
 // 三层契约里的第一层,见 docs/specs/2026-07-29-production-pipeline-design.md:
 //
 //   L1  这个文件        语义。Agent 生成、人编辑。**没有帧号、没有渲染器概念**。
-//        ↓  compile.ts(需要素材实测信息:配音时长、图片尺寸…)
+//        ↓  compile.ts(需要素材实测信息:配音时长…)
 //   L2  绝对时间轴      帧号、层级。确定性产物。
 //        ↓  remotion/dsl/
 //   L3  渲染器入参      目前是 Remotion;将来可换。
@@ -11,78 +11,103 @@
 // 两条必须守住的纪律(违反了 DSL 就白做):
 //   ① **帧号和渲染器组件名不许进这一层。** 时间一律用秒;样式一律用语义名(style 风格包),
 //      不写 CSS 值、不写九宫格坐标。这样换渲染器时这一层不用动。
-//   ② **每个 scene 带稳定 id。** 将来人工微调要以「override 补丁」的形式挂在 id 上,
-//      Agent 重新生成后补丁才能重放。创作侧已经交过这个学费(@语义名 vs @图片N)。
+//   ② **每个 scene / line / character 带稳定 id。** 人工微调以「override 补丁」形式挂在
+//      id 上,Agent 重新生成后补丁才能重放。创作侧已经交过这个学费(@语义名 vs @图片N)。
 //
-// 为什么用 JSON 而不是 YAML:这份文档存在 Postgres 的 Json 列、由 LangGraph 用
-// Output.object + jsonSchema 生成、用 zod 校验——全程不需要额外 parser,而且 schema
-// 约束下的模型结构化输出可靠性明显更高。人要读时由控制台渲染,不靠手写。
+// ## v2 的结构变化(2026-07-31)
+//
+// v1 是「一段 = 一张图 + 一个标题」。研究了目标形态(抖音「剧本人生」这类第二人称
+// 代入式连载)之后改成:**一张插画覆盖多条字幕**。理由是算出来的——一集 7 分钟约 135 句
+// 旁白,若每句配一张图,一集就要 135 张,更新到 47 集的号不可能这么烧。所以必然是
+// 一张图配若干句。这个结构差异是根本性的,早改比晚改便宜。
+//
+// 同时新增 characters:同一个角色一集里出现几十次,**纯文生图做不到形象一致**,
+// 必须先生成「定妆图」,后续每张场景图都带它当参考。这不是锦上添花,是能不能看的前提。
 import { z } from "zod"
 import { uid } from "@/lib/uid"
 
-/// 画幅。竖屏是图文/推文视频的主场,横屏留给长内容。
+/// 画幅。
 export const aspectSchema = z.enum(["9:16", "16:9", "1:1"])
 
-/// 风格包 id(语义名,不是 CSS)。渲染器负责把它翻译成具体视觉。
+/// 风格包 id(语义名,不是 CSS)。渲染器和生图各自把它翻译成具体实现。
 /// 新增一种视频类型,多数情况下是加一个风格包,而不是加一个新模板。
-export const stylePackSchema = z.enum(["news", "minimal"])
+export const stylePackSchema = z.enum(["webtoon", "news", "minimal"])
 
 /// 段落之间的转场。语义名,具体时长/曲线由渲染器决定。
 export const transitionSchema = z.enum(["cut", "fade"])
 
-/// 一个段落(scene)= 时间的基本单位。
+/// 一条字幕 = 一句旁白。
 ///
-/// 设计取舍:narration / subtitle / transition 是 scene 的【属性】,不是并列的 scene。
-/// 用户最初的草图把它们并列,但那样有两个问题:一段配音跨越段落边界时归属不清,
-/// 而且「这一段多长」就没有单一答案了。作为属性,每个 scene 的时长可独立求解。
+/// 这个形式里字幕文字和旁白文字是同一份(念什么就显示什么),所以只有一个 text 字段。
+/// 时长优先用 TTS 返回的实测值;没有配音时由编译器按字数估算。
+export const lineSchema = z.object({
+  id: z.string().min(1),
+  text: z.string(),
+  /// TTS 产物(转存到自己 OSS 后的长期 URL)
+  audioUrl: z.string().optional(),
+  /// 该句配音的**实测**时长(秒)。有它则字幕与配音天然对齐,不需要供应商给时间戳。
+  durationSec: z.number().positive().optional(),
+})
+
+/// 一个角色。同一集里反复出现,靠定妆图锁住形象。
+export const characterSchema = z.object({
+  id: z.string().min(1),
+  /// 剧本里怎么称呼他(「你」「班主任」「同桌小林」)
+  name: z.string(),
+  /// 外观描述(生成定妆图用)。只写长相/穿着/气质,不写场景和动作。
+  appearance: z.string().default(""),
+  /// 定妆图 URL。生成一次,之后所有出场镜头都拿它当参考图。
+  sheetUrl: z.string().optional(),
+})
+
+/// 一个段落(scene)= **一张插画 + 若干句旁白**。
 export const sceneSchema = z.object({
-  /// 稳定 id。**不要用下标**——重新生成后下标会错位,挂在上面的人工修改就全废了。
   id: z.string().min(1),
 
-  /// 段落形态。cover=开场大字卡;image=配图讲述;quote=引述/金句。
-  kind: z.enum(["cover", "image", "quote"]),
+  /// hook = 开场钩子(大字 + 故障效果);story = 正片(插画 + 字幕)
+  kind: z.enum(["hook", "story"]),
 
-  /// 主文案(cover 的大标题 / image 的小标题 / quote 的引文)
-  title: z.string().default(""),
+  /// hook 段的大字文案。story 段不用。
+  headline: z.string().default(""),
 
-  /// 辅助文案(副标题 / 出处 / 补充说明)
-  body: z.string().default(""),
+  /// 画面内容描述(英文,只写「拍什么」)。留着便于重生同一张图。
+  imagePrompt: z.string().default(""),
 
-  /// 配图地址。kind=image 时用;其他形态可选作背景。
+  /// 插画 URL
   imageUrl: z.string().optional(),
 
-  /// 配音文案。**有它时段落时长由配音音频的实际长度决定**(编译期解析),
-  /// 而不是让模型猜——这是 DSL 相对「让模型直接输出帧号」最实在的一个好处。
-  narration: z.string().optional(),
+  /// 这一幕出现哪些角色 → 决定生图时带哪几张定妆图当参考
+  characterIds: z.array(z.string()).default([]),
 
-  /// 显式时长(秒)。没有配音时必须靠它;有配音时它作为上限/兜底。
-  durationSec: z.number().positive().max(60).default(4),
+  /// 这一幕配的旁白句。**段落时长 = 各句时长之和**(所以不用手填时长)。
+  lines: z.array(lineSchema).default([]),
 
-  /// 进入本段的转场
+  /// 没有 lines 时(纯画面段/hook)的时长兜底
+  durationSec: z.number().positive().max(60).default(3),
+
   transition: transitionSchema.default("fade"),
 })
 
 /// 整份视频文档。
 export const videoDocSchema = z.object({
-  /// schema 版本。第一天就带上——这份文档会持久化、会活得比 schema 久,
-  /// 以后改结构时必须能分辨老文档是按哪版写的。
-  version: z.literal(1).default(1),
+  /// schema 版本。持久化文档会活得比 schema 久,必须能分辨老文档按哪版写的。
+  version: z.literal(2).default(2),
 
-  /// 片名(也用作项目内展示)
   title: z.string().default(""),
+  aspect: aspectSchema.default("16:9"),
+  style: stylePackSchema.default("webtoon"),
 
-  aspect: aspectSchema.default("9:16"),
+  /// 本集出场的角色(定妆图挂在这里,跨 scene 复用)
+  characters: z.array(characterSchema).default([]),
 
-  /// 风格包
-  style: stylePackSchema.default("news"),
-
-  /// 有序段落
   scenes: z.array(sceneSchema).default([]),
 })
 
 export type Aspect = z.infer<typeof aspectSchema>
 export type StylePack = z.infer<typeof stylePackSchema>
 export type Transition = z.infer<typeof transitionSchema>
+export type Line = z.infer<typeof lineSchema>
+export type Character = z.infer<typeof characterSchema>
 export type Scene = z.infer<typeof sceneSchema>
 export type VideoDoc = z.infer<typeof videoDocSchema>
 
@@ -93,37 +118,111 @@ export const ASPECT_SIZE: Record<Aspect, { width: number; height: number }> = {
   "1:1": { width: 1080, height: 1080 },
 }
 
+/* ── id ── */
+
+/// 走 uid() 而不是 Math.random:任何上下文都能用且不撞。
+const shortId = () => uid().slice(0, 8)
+export const newSceneId = () => `s-${shortId()}`
+export const newLineId = () => `l-${shortId()}`
+export const newCharacterId = () => `c-${shortId()}`
+
+/* ── 默认文档 ── */
+
 /// 新建工作流时的起始文档:给一个能立刻看见画面的最小样例,而不是空白。
-/// (空白编辑器对新用户是劝退的——画布那边也是给了空状态引导。)
 export function defaultVideoDoc(): VideoDoc {
   return videoDocSchema.parse({
-    version: 1,
+    version: 2,
     title: "未命名的视频",
-    aspect: "9:16",
-    style: "news",
+    aspect: "16:9",
+    style: "webtoon",
+    characters: [],
     scenes: [
       {
-        id: "s-cover",
-        kind: "cover",
-        title: "在这里写你的标题",
-        body: "副标题 / 一句话说明",
-        durationSec: 3,
-        transition: "fade",
+        id: "s-hook",
+        kind: "hook",
+        headline: "今天体验的人生副本是",
+        durationSec: 2.5,
+        transition: "cut",
       },
       {
         id: "s-1",
-        kind: "image",
-        title: "第一段要点",
-        body: "配图 + 一句话。左边让 Agent 帮你写,右边随时手改。",
-        durationSec: 4,
+        kind: "story",
+        lines: [
+          { id: "l-1", text: "在左边告诉 Agent 你想讲什么故事" },
+          { id: "l-2", text: "它会写成剧本、配好插画,你在右边随时手改" },
+        ],
         transition: "fade",
       },
     ],
   })
 }
 
-/// 生成一个稳定 id。前缀让它在 JSON 里可读(调试时一眼看出是哪种东西)。
-/// 走 uid() 而不是 Math.random:同一个理由——它在任何上下文都能用且不撞。
-export function newSceneId(): string {
-  return `s-${uid().slice(0, 8)}`
+/* ── 版本迁移 ── */
+
+/// v1 文档结构(已废弃,只用于迁移)。v1 是「一段 = 一张图 + title + body」。
+const v1SceneSchema = z.object({
+  id: z.string().default(""),
+  kind: z.string().default("image"),
+  title: z.string().default(""),
+  body: z.string().default(""),
+  imageUrl: z.string().optional(),
+  narration: z.string().optional(),
+  durationSec: z.number().default(4),
+  transition: transitionSchema.default("fade"),
+})
+
+const v1DocSchema = z.object({
+  version: z.literal(1),
+  title: z.string().default(""),
+  aspect: aspectSchema.default("9:16"),
+  style: z.string().default("news"),
+  scenes: z.array(v1SceneSchema).default([]),
+})
+
+/// 把任意版本的存档解析成当前版本。**库里存着的老文档必须还能打开** ——
+/// 这正是第一天就加 version 字段的意义(那时加是零成本,现在加要迁移所有历史记录)。
+///
+/// 解析不出来时返回 null,由调用方决定回落策略(通常是给默认文档,而不是 500)。
+export function parseVideoDoc(raw: unknown): VideoDoc | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  const version = (raw as { version?: unknown }).version
+
+  if (version === 1) {
+    const v1 = v1DocSchema.safeParse(raw)
+    return v1.success ? upgradeV1(v1.data) : null
+  }
+
+  // ⚠️ 不能只靠 videoDocSchema.safeParse:它每个字段都有默认值,任意对象(甚至 {})
+  // 都能被默认值填成一份「空文档」而解析成功——那样垃圾输入会被静默存成空视频,
+  // 而不是被拒绝。所以这里先要求它长得像一份文档:版本号对得上、且带 scenes 数组。
+  if (version !== undefined && version !== 2) return null
+  if (!Array.isArray((raw as { scenes?: unknown }).scenes)) return null
+
+  const current = videoDocSchema.safeParse(raw)
+  return current.success ? current.data : null
+}
+
+function upgradeV1(doc: z.infer<typeof v1DocSchema>): VideoDoc {
+  return videoDocSchema.parse({
+    version: 2,
+    title: doc.title,
+    aspect: doc.aspect,
+    // v1 的 news/minimal 沿用;其余(不该存在)回落 webtoon
+    style: doc.style === "news" || doc.style === "minimal" ? doc.style : "webtoon",
+    characters: [],
+    scenes: doc.scenes.map((s, i) => ({
+      id: s.id || newSceneId(),
+      kind: i === 0 && s.kind === "cover" ? ("hook" as const) : ("story" as const),
+      headline: s.kind === "cover" ? s.title : "",
+      imageUrl: s.imageUrl,
+      characterIds: [],
+      // v1 的 title/body/narration 合成字幕行:能读懂就行,老文档不追求完美还原
+      lines: [s.narration, s.kind === "cover" ? "" : s.title, s.body]
+        .map((t) => (t ?? "").trim())
+        .filter(Boolean)
+        .map((text) => ({ id: newLineId(), text })),
+      durationSec: s.durationSec,
+      transition: s.transition,
+    })),
+  })
 }

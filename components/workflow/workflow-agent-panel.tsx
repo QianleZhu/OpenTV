@@ -8,7 +8,7 @@ import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
 import { ArrowUp, Check, Loader2, Sparkles } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { sceneSchema, type Scene, type VideoDoc } from "@/lib/video-dsl/schema"
+import { sceneSchema, type Character, type Scene, type VideoDoc } from "@/lib/video-dsl/schema"
 import { GeneratePanel } from "./generate-panel"
 
 /// 从消息 parts 里挖出 propose_scenes 的入参。AI SDK 把工具调用铺成
@@ -26,11 +26,15 @@ export function WorkflowAgentPanel({
   doc,
   onApplyScenes,
   onSceneImage,
+  onCharacters,
+  onCharacterSheet,
 }: {
   projectId: string
   doc: VideoDoc
   onApplyScenes: (scenes: Scene[]) => void
   onSceneImage: (sceneId: string, url: string) => void
+  onCharacters: (characters: Character[]) => void
+  onCharacterSheet: (characterId: string, url: string) => void
 }) {
   const [input, setInput] = useState("")
   const [applied, setApplied] = useState<Set<string>>(new Set())
@@ -71,6 +75,8 @@ export function WorkflowAgentPanel({
         doc={doc}
         onScenes={onApplyScenes}
         onSceneImage={onSceneImage}
+        onCharacters={onCharacters}
+        onCharacterSheet={onCharacterSheet}
       />
 
       <div ref={listRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
@@ -115,7 +121,8 @@ export function WorkflowAgentPanel({
                   return (
                     <div key={key} className="rounded-xl border border-border bg-paper p-3">
                       <div className="mb-2 text-[11px] font-medium text-ink">
-                        Agent 提议了 {scenes.length} 段
+                        Agent 提议了 {scenes.length} 幕 ·{" "}
+                        {scenes.reduce((n, s) => n + s.lines.length, 0)} 句
                       </div>
                       <ol className="mb-2.5 space-y-1">
                         {scenes.map((s, si) => (
@@ -123,10 +130,10 @@ export function WorkflowAgentPanel({
                             <span className="font-mono text-[10px]">
                               {String(si + 1).padStart(2, "0")}
                             </span>{" "}
-                            <span className="text-ink">{s.title || "(无标题)"}</span>
-                            <span className="ml-1">
-                              · {s.kind} · {s.durationSec}s
+                            <span className="text-ink">
+                              {s.kind === "hook" ? s.headline || "开场" : s.lines[0]?.text || "(空)"}
                             </span>
+                            {s.lines.length > 1 && <span className="ml-1">…+{s.lines.length - 1} 句</span>}
                           </li>
                         ))}
                       </ol>

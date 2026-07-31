@@ -6,9 +6,13 @@
 // 立刻重渲。不需要重新导出 mp4,所以改一个字的反馈是毫秒级的(导出是分钟级)。
 import { useMemo, useState } from "react"
 import dynamic from "next/dynamic"
-import { compile, timelineSeconds } from "@/lib/video-dsl/compile"
+import { compile, timelineLineCount, timelineSeconds, type TimelineScene } from "@/lib/video-dsl/compile"
 import { ASPECT_SIZE, type VideoDoc } from "@/lib/video-dsl/schema"
 import { cn } from "@/lib/utils"
+
+/// 段落条上的短标签:hook 用大字,story 用第一句旁白。
+const sceneLabel = (s: TimelineScene) =>
+  s.kind === "hook" ? s.headline || "开场" : s.lines[0]?.text || "(空)"
 
 const VideoPlayerStage = dynamic(() => import("./video-player-stage"), {
   ssr: false,
@@ -74,7 +78,9 @@ export function VideoPreview({
         <span>
           {width}×{height} @ {timeline.fps}fps
         </span>
-        <span>{timeline.scenes.length} 段</span>
+        <span>
+          {timeline.scenes.length} 幕 / {timelineLineCount(timeline)} 句
+        </span>
       </div>
 
       {/* 段落条:按时长占比排布,点一下选中该段去编辑。正在播的那段高亮。 */}
@@ -84,7 +90,7 @@ export function VideoPreview({
             <button
               key={s.id}
               onClick={() => onSelectScene(s.id)}
-              title={s.title || s.id}
+              title={sceneLabel(s)}
               style={{ flexGrow: s.durationInFrames, flexBasis: 0 }}
               className={cn(
                 "group relative h-9 min-w-0 overflow-hidden rounded-md border px-2 text-left text-[10px] transition-colors",
@@ -93,7 +99,7 @@ export function VideoPreview({
                   : "border-border bg-card text-muted-foreground hover:border-foreground/20 hover:text-ink",
               )}
             >
-              <span className="block truncate leading-9">{s.title || "(无标题)"}</span>
+              <span className="block truncate leading-9">{sceneLabel(s)}</span>
               {/* 正在播放的进度条 */}
               {s.id === playingId && (
                 <span

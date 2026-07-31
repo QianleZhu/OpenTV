@@ -10,7 +10,7 @@ import Link from "next/link"
 import { ArrowLeft, Check, Loader2, PanelLeftClose, PanelLeftOpen, TriangleAlert } from "lucide-react"
 import { useToast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
-import type { Scene, VideoDoc } from "@/lib/video-dsl/schema"
+import type { Character, Scene, VideoDoc } from "@/lib/video-dsl/schema"
 import { WorkflowAgentPanel } from "./workflow-agent-panel"
 import { VideoPreview } from "./video-preview"
 import { SceneEditor } from "./scene-editor"
@@ -117,6 +117,21 @@ export function WorkflowWorkspace({
     }))
   }, [])
 
+  // 角色表整体替换(抽角色那一步一次给全)
+  const applyCharacters = useCallback((characters: Character[]) => {
+    dirtyRef.current = true
+    setDoc((prev) => ({ ...prev, characters }))
+  }, [])
+
+  // 定妆图逐张回填。同样用函数式 setState:多张几乎同时到,闭包里的旧 doc 会覆盖前一张。
+  const applyCharacterSheet = useCallback((characterId: string, url: string) => {
+    dirtyRef.current = true
+    setDoc((prev) => ({
+      ...prev,
+      characters: prev.characters.map((c) => (c.id === characterId ? { ...c, sheetUrl: url } : c)),
+    }))
+  }, [])
+
   return (
     <div className="flex h-dvh flex-col bg-paper">
       {/* 顶栏 */}
@@ -156,6 +171,8 @@ export function WorkflowWorkspace({
               doc={doc}
               onApplyScenes={applyScenes}
               onSceneImage={applySceneImage}
+              onCharacters={applyCharacters}
+              onCharacterSheet={applyCharacterSheet}
             />
           </aside>
         )}

@@ -8,30 +8,45 @@
 import { useCallback, useRef, useState } from "react"
 import { Loader2, Sparkles, Square } from "lucide-react"
 import { cn } from "@/lib/utils"
-import type { Scene, VideoDoc } from "@/lib/video-dsl/schema"
+import type { Character, Scene, VideoDoc } from "@/lib/video-dsl/schema"
 
 /// 与 lib/workflow/graph.ts 的 PipelineEvent 对应(那边是服务端类型,这边独立声明,
 /// 避免把 server-only 模块拖进客户端 bundle)。
 type PipelineEvent =
   | { type: "stage"; stage: string; message: string }
   | { type: "scenes"; scenes: Scene[]; message: string }
+  | { type: "characters"; characters: Character[]; message: string }
+  | { type: "characterSheet"; characterId: string; url: string }
   | { type: "image"; sceneId: string; url: string }
   | { type: "warn"; message: string }
-  | { type: "done"; scenes: Scene[] }
+  | { type: "done"; scenes: Scene[]; characters: Character[] }
   | { type: "error"; message: string }
+
+/// 目标时长档位。先做 1 分钟验证形态 —— 一集 7 分钟意味着几十张图,
+/// 那个量级会真正需要队列 + 断点恢复,不该在验证阶段就撞上去。
+const LENGTH_CHOICES = [
+  { seconds: 60, label: "1 分钟", hint: "约 5-6 幕 / 20 句" },
+  { seconds: 180, label: "3 分钟", hint: "约 15 幕 / 60 句" },
+  { seconds: 420, label: "7 分钟", hint: "整集,图会很多、很慢" },
+]
 
 export function GeneratePanel({
   projectId,
   doc,
   onScenes,
   onSceneImage,
+  onCharacters,
+  onCharacterSheet,
 }: {
   projectId: string
   doc: VideoDoc
   onScenes: (scenes: Scene[]) => void
   onSceneImage: (sceneId: string, url: string) => void
+  onCharacters: (characters: Character[]) => void
+  onCharacterSheet: (characterId: string, url: string) => void
 }) {
   const [topic, setTopic] = useState("")
+  const [targetSeconds, setTargetSeconds] = useState(60)
   const [running, setRunning] = useState(false)
   const [log, setLog] = useState<{ kind: "stage" | "warn" | "error"; text: string }[]>([])
   const abortRef = useRef<AbortController | null>(null)
@@ -52,7 +67,7 @@ export function GeneratePanel({
       const res = await fetch(`/api/projects/${projectId}/workflow/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topic: t, doc }),
+        body: JSON.stringify({ topic: t, doc, targetSeconds }),
         signal: controller.signal,
       })
 
@@ -90,6 +105,13 @@ export function GeneratePanel({
               onScenes(event.scenes)
               append("stage", event.message)
               break
+            case "characters":
+              onCharacters(event.characters)
+              append("stage", event.message)
+              break
+            case "characterSheet":
+              onCharacterSheet(event.characterId, event.url)
+              break
             case "image":
               onSceneImage(event.sceneId, event.url)
               break
@@ -101,6 +123,7 @@ export function GeneratePanel({
               break
             case "done":
               onScenes(event.scenes)
+              onCharacters(event.characters)
               append("stage", "全部完成")
               break
           }
@@ -123,7 +146,7 @@ export function GeneratePanel({
       <div className="mb-2 flex items-center gap-1.5">
         <Sparkles className="h-3.5 w-3.5 text-vermilion" />
         <span className="text-xs font-semibold tracking-tight text-ink">一键生成</span>
-        <span className="ml-auto text-[10px] text-muted-foreground">文案 → 自评 → 配图</span>
+        <span className="ml-auto text-[10px] text-muted-foreground">剧本 → 自评 → 定妆 → 出图</span>
       </div>
 
       <textarea
@@ -131,9 +154,28 @@ export function GeneratePanel({
         value={topic}
         onChange={(e) => setTopic(e.target.value)}
         disabled={running}
-        placeholder="这支视频要讲什么?例:AI 会不会取代程序员"
+        placeholder="这一集讲谁的人生?例:初中生第一次被孤立"
         className="w-full resize-none rounded-lg border border-border bg-paper px-2.5 py-2 text-xs leading-relaxed text-ink outline-none transition-colors focus:border-vermilion disabled:opacity-60 placeholder:text-muted-foreground/60"
       />
+
+      <div className="mt-2 flex gap-1">
+        {LENGTH_CHOICES.map((c) => (
+          <button
+            key={c.seconds}
+            onClick={() => setTargetSeconds(c.seconds)}
+            disabled={running}
+            title={c.hint}
+            className={cn(
+              "flex-1 rounded-md border px-1.5 py-1 text-[10px] font-medium transition-colors disabled:opacity-50",
+              c.seconds === targetSeconds
+                ? "border-vermilion bg-vermilion/10 text-vermilion"
+                : "border-border text-muted-foreground hover:border-foreground/20 hover:text-ink",
+            )}
+          >
+            {c.label}
+          </button>
+        ))}
+      </div>
 
       <div className="mt-2 flex gap-1.5">
         <button
