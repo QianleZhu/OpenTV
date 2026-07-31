@@ -111,6 +111,20 @@ export const POST = withProjectAi(async (request, { projectId }) => {
                   s.id === event.sceneId ? { ...s, imageUrl: event.url } : s,
                 )
                 break
+              case "lineAudio":
+                scenes = scenes.map((s) =>
+                  s.id === event.sceneId
+                    ? {
+                        ...s,
+                        lines: s.lines.map((l) =>
+                          l.id === event.lineId
+                            ? { ...l, audioUrl: event.audioUrl, durationSec: event.durationSec }
+                            : l,
+                        ),
+                      }
+                    : s,
+                )
+                break
               default:
                 return // stage / warn 不改文档,不用落库
             }

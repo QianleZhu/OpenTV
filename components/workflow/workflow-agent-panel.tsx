@@ -28,6 +28,7 @@ export function WorkflowAgentPanel({
   onSceneImage,
   onCharacters,
   onCharacterSheet,
+  onLineAudio,
   onSaved,
   onRunningChange,
 }: {
@@ -37,6 +38,7 @@ export function WorkflowAgentPanel({
   onSceneImage: (sceneId: string, url: string) => void
   onCharacters: (characters: Character[]) => void
   onCharacterSheet: (characterId: string, url: string) => void
+  onLineAudio: (sceneId: string, lineId: string, audioUrl: string, durationSec: number) => void
   onSaved: (version: string) => void
   onRunningChange: (running: boolean) => void
 }) {
@@ -81,6 +83,7 @@ export function WorkflowAgentPanel({
         onSceneImage={onSceneImage}
         onCharacters={onCharacters}
         onCharacterSheet={onCharacterSheet}
+        onLineAudio={onLineAudio}
         onSaved={onSaved}
         onRunningChange={onRunningChange}
       />

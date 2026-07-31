@@ -129,6 +129,25 @@ export function WorkflowWorkspace({
     setDoc((prev) => ({ ...prev, characters }))
   }, [])
 
+  // 逐句配音回填:带回实测时长,时间轴立刻按真实长度重排
+  const applyLineAudio = useCallback(
+    (sceneId: string, lineId: string, audioUrl: string, durationSec: number) => {
+      dirtyRef.current = true
+      setDoc((prev) => ({
+        ...prev,
+        scenes: prev.scenes.map((s) =>
+          s.id === sceneId
+            ? {
+                ...s,
+                lines: s.lines.map((l) => (l.id === lineId ? { ...l, audioUrl, durationSec } : l)),
+              }
+            : s,
+        ),
+      }))
+    },
+    [],
+  )
+
   // 管线每存一次库就回传新版本号 —— 不接住的话客户端的 baseVersion 会一直是旧的,
   // 生成结束后第一次手改就 409。
   const acceptVersion = useCallback((version: string) => {
@@ -193,6 +212,7 @@ export function WorkflowWorkspace({
               onSceneImage={applySceneImage}
               onCharacters={applyCharacters}
               onCharacterSheet={applyCharacterSheet}
+              onLineAudio={applyLineAudio}
               onSaved={acceptVersion}
               onRunningChange={handleRunningChange}
             />

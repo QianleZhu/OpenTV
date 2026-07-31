@@ -1,6 +1,6 @@
 // 代入式故事视频管线(LangGraph)。
 //
-//   剧本 → 自评 → 修订↺ → 抽角色 → 定妆图 → 画面描述 → fan-out 场景图
+//   剧本 → 自评 → 修订↺ → 抽角色 → 定妆图 → 画面描述 → fan-out 场景图 → 逐句配音
 //
 // LangGraph 只做**编排**(状态 / 分支 / 反思回环);每次模型调用仍走 AI SDK + Evolink
 // (getAgentModel),和创作侧 lib/script/storyboard.ts 同一条纪律。
@@ -19,6 +19,7 @@ import { Annotation, END, START, StateGraph } from "@langchain/langgraph"
 import { Output, generateText, jsonSchema, type JSONSchema7 } from "ai"
 import { getAgentModel } from "@/lib/ai/agent-model"
 import { generateSceneImage } from "./image"
+import { synthesizeLine } from "./tts"
 import {
   newCharacterId,
   newLineId,
@@ -54,6 +55,9 @@ const MAX_REVISIONS = 1
 /// 慢一点总好过一半的图要重跑(重跑一样花钱花时间)。
 const IMAGE_CONCURRENCY = 2
 
+/// 配音并发。比生图高一些:单句 TTS 比生图轻得多,但仍别打太满。
+const TTS_CONCURRENCY = 3
+
 /* ── 进度事件 ── */
 
 export type PipelineEvent =
@@ -64,6 +68,8 @@ export type PipelineEvent =
   | { type: "characterSheet"; characterId: string; url: string }
   /// 单张场景图回填:让画面一张一张长出来
   | { type: "image"; sceneId: string; url: string }
+  /// 单句配音完成:带上实测时长,时间轴立刻按它重排
+  | { type: "lineAudio"; sceneId: string; lineId: string; audioUrl: string; durationSec: number }
   | { type: "warn"; message: string }
   | { type: "done"; scenes: Scene[]; characters: Character[] }
 
@@ -422,8 +428,66 @@ async function images(state: PipelineState): Promise<Partial<PipelineState>> {
   }
 
   const withImages = planned.map((s) => (urls.has(s.id) ? { ...s, imageUrl: urls.get(s.id) } : s))
-  state.onEvent({ type: "done", scenes: withImages, characters: state.characters })
+  state.onEvent({ type: "scenes", scenes: withImages, message: "插画完成" })
   return { scenes: withImages }
+}
+
+/// 逐句配音。放在出图之后:用户最想判断的是画面,让它先到。
+///
+/// 每句单独合成,因为供应商不返回时间戳 —— 逐句才能拿到精确时长,字幕才对得齐。
+async function voiceover(state: PipelineState): Promise<Partial<PipelineState>> {
+  const jobs = state.scenes.flatMap((s) => s.lines.map((l) => ({ sceneId: s.id, line: l })))
+  if (jobs.length === 0) {
+    state.onEvent({ type: "done", scenes: state.scenes, characters: state.characters })
+    return {}
+  }
+
+  state.onEvent({
+    type: "stage",
+    stage: "voiceover",
+    message: `正在配音 ${jobs.length} 句(逐句合成,时长会实时校准)…`,
+  })
+
+  const done = new Map<string, { audioUrl: string; durationSec: number }>()
+
+  for (let i = 0; i < jobs.length; i += TTS_CONCURRENCY) {
+    const batch = jobs.slice(i, i + TTS_CONCURRENCY)
+    await Promise.all(
+      batch.map(async ({ sceneId, line }) => {
+        if (!line.text.trim()) return
+        try {
+          const r = await synthesizeLine(state.projectId, line.text)
+          done.set(line.id, r)
+          // 逐句回吐:每来一句,时间轴就按真实时长重排一次
+          state.onEvent({
+            type: "lineAudio",
+            sceneId,
+            lineId: line.id,
+            audioUrl: r.audioUrl,
+            durationSec: r.durationSec,
+          })
+        } catch (error) {
+          console.error(`[workflow] 配音失败(${line.id}):`, error)
+          state.onEvent({
+            type: "warn",
+            // 降级说明白:这句没声音,但字幕还在,时长退回按字数估算
+            message: `一句配音失败(字幕保留,时长按字数估算):${line.text.slice(0, 12)}…`,
+          })
+        }
+      }),
+    )
+  }
+
+  const withAudio = state.scenes.map((s) => ({
+    ...s,
+    lines: s.lines.map((l) => {
+      const r = done.get(l.id)
+      return r ? { ...l, audioUrl: r.audioUrl, durationSec: r.durationSec } : l
+    }),
+  }))
+
+  state.onEvent({ type: "done", scenes: withAudio, characters: state.characters })
+  return { scenes: withAudio }
 }
 
 const graph = new StateGraph(State)
@@ -432,12 +496,14 @@ const graph = new StateGraph(State)
   .addNode("revise", revise)
   .addNode("castCharacters", castCharacters)
   .addNode("images", images)
+  .addNode("voiceover", voiceover)
   .addEdge(START, "script")
   .addEdge("script", "review")
   .addConditionalEdges("review", afterReview, ["revise", "castCharacters"])
   .addEdge("revise", "review")
   .addEdge("castCharacters", "images")
-  .addEdge("images", END)
+  .addEdge("images", "voiceover")
+  .addEdge("voiceover", END)
   .compile()
 
 export interface RunPipelineInput {

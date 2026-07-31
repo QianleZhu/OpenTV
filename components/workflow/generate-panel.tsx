@@ -18,6 +18,7 @@ type PipelineEvent =
   | { type: "characters"; characters: Character[]; message: string }
   | { type: "characterSheet"; characterId: string; url: string }
   | { type: "image"; sceneId: string; url: string }
+  | { type: "lineAudio"; sceneId: string; lineId: string; audioUrl: string; durationSec: number }
   | { type: "warn"; message: string }
   | { type: "done"; scenes: Scene[]; characters: Character[] }
   | { type: "saved"; version: string }
@@ -38,6 +39,7 @@ export function GeneratePanel({
   onSceneImage,
   onCharacters,
   onCharacterSheet,
+  onLineAudio,
   onSaved,
   onRunningChange,
 }: {
@@ -48,6 +50,7 @@ export function GeneratePanel({
   onCharacters: (characters: Character[]) => void
   onCharacterSheet: (characterId: string, url: string) => void
   /// 管线每存一次库就回传新版本号 —— 客户端据此刷新乐观锁的 baseVersion
+  onLineAudio: (sceneId: string, lineId: string, audioUrl: string, durationSec: number) => void
   onSaved: (version: string) => void
   /// 生成期间服务端是唯一写者,让工作台把自动保存让出去(否则两边抢同一行,必 409)
   onRunningChange: (running: boolean) => void
@@ -126,6 +129,9 @@ export function GeneratePanel({
             case "image":
               onSceneImage(event.sceneId, event.url)
               break
+            case "lineAudio":
+              onLineAudio(event.sceneId, event.lineId, event.audioUrl, event.durationSec)
+              break
             case "warn":
               append("warn", event.message)
               break
@@ -158,7 +164,7 @@ export function GeneratePanel({
       <div className="mb-2 flex items-center gap-1.5">
         <Sparkles className="h-3.5 w-3.5 text-vermilion" />
         <span className="text-xs font-semibold tracking-tight text-ink">一键生成</span>
-        <span className="ml-auto text-[10px] text-muted-foreground">剧本 → 自评 → 定妆 → 出图</span>
+        <span className="ml-auto text-[10px] text-muted-foreground">剧本 → 自评 → 定妆 → 出图 → 配音</span>
       </div>
 
       <textarea
