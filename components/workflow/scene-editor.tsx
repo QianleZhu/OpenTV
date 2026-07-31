@@ -10,6 +10,7 @@ import {
   newLineId,
   newSceneId,
   type Scene,
+  type ShowSettings,
   type VideoDoc,
 } from "@/lib/video-dsl/schema"
 import { STYLE_PACK_SPECS } from "@/lib/video-dsl/style-packs"
@@ -17,7 +18,7 @@ import { estimateLineSeconds } from "@/lib/video-dsl/compile"
 import { cn } from "@/lib/utils"
 import { ArrowDown, ArrowUp, ImageIcon, Plus, Trash2, Volume2 } from "lucide-react"
 
-const ASPECT_LABEL: Record<VideoDoc["aspect"], string> = {
+const ASPECT_LABEL: Record<ShowSettings["aspect"], string> = {
   "16:9": "横屏 16:9",
   "9:16": "竖屏 9:16",
   "1:1": "方形 1:1",
@@ -25,14 +26,20 @@ const ASPECT_LABEL: Record<VideoDoc["aspect"], string> = {
 
 export function SceneEditor({
   doc,
+  show,
   selectedSceneId,
   onSelectScene,
   onChange,
+  onShowChange,
 }: {
   doc: VideoDoc
+  /// 节目设定:画幅 / 风格包 / 角色库。**改这些影响整档节目所有集**,
+  /// 所以走单独的保存通道(onShowChange),不混进这一集的文档。
+  show: ShowSettings
   selectedSceneId: string | null
   onSelectScene: (id: string | null) => void
   onChange: (next: VideoDoc) => void
+  onShowChange: (patch: Partial<ShowSettings>) => void
 }) {
   const patchDoc = (patch: Partial<VideoDoc>) => onChange({ ...doc, ...patch })
 
@@ -71,40 +78,47 @@ export function SceneEditor({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* 整片设置 */}
+      {/* 这一集的标题 */}
       <div className="shrink-0 border-b border-border px-4 py-3">
         <input
           value={doc.title}
           onChange={(e) => patchDoc({ title: e.target.value })}
-          placeholder="片名"
+          placeholder="这一集叫什么"
           className="w-full bg-transparent text-sm font-semibold tracking-tight text-ink outline-none placeholder:text-muted-foreground/60"
         />
-        <div className="mt-3 space-y-2.5">
+      </div>
+
+      {/* 节目设定:整档节目共享。改这里会影响所有集,所以单独一块、标注清楚。 */}
+      <div className="shrink-0 border-b border-border px-4 py-3">
+        <div className="mb-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+          节目设定 · 影响所有集
+        </div>
+        <div className="space-y-2.5">
           <Row label="画幅">
-            {(Object.keys(ASPECT_SIZE) as VideoDoc["aspect"][]).map((a) => (
-              <Chip key={a} active={doc.aspect === a} onClick={() => patchDoc({ aspect: a })}>
+            {(Object.keys(ASPECT_SIZE) as ShowSettings["aspect"][]).map((a) => (
+              <Chip key={a} active={show.aspect === a} onClick={() => onShowChange({ aspect: a })}>
                 {ASPECT_LABEL[a]}
               </Chip>
             ))}
           </Row>
           <Row label="风格包">
-            {(Object.keys(STYLE_PACK_SPECS) as VideoDoc["style"][]).map((s) => (
-              <Chip key={s} active={doc.style === s} onClick={() => patchDoc({ style: s })}>
-                {STYLE_PACK_SPECS[s].label}
+            {(Object.keys(STYLE_PACK_SPECS) as ShowSettings["style"][]).map((k) => (
+              <Chip key={k} active={show.style === k} onClick={() => onShowChange({ style: k })}>
+                {STYLE_PACK_SPECS[k].label}
               </Chip>
             ))}
           </Row>
         </div>
       </div>
 
-      {/* 角色 + 定妆图。一集里同一个人出现几十次,定妆图是形象一致性的锚。 */}
-      {doc.characters.length > 0 && (
+      {/* 角色库(节目级):同一个角色跨集复用同一张定妆图 —— 每集重生成既费钱又会长得不一样 */}
+      {show.characters.length > 0 && (
         <div className="shrink-0 border-b border-border px-4 py-3">
           <div className="mb-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-            角色 · 定妆图
+            角色库 · 定妆图(跨集复用)
           </div>
           <div className="flex flex-wrap gap-2">
-            {doc.characters.map((c) => (
+            {show.characters.map((c) => (
               <div key={c.id} className="flex items-center gap-1.5" title={c.appearance}>
                 {c.sheetUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element -- 供应商/OSS 任意域名,不走 next/image

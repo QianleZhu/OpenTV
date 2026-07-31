@@ -4,12 +4,20 @@
 // 不直接改,因为用户此刻可能有未保存的手改,而且这样「Agent 改」和「人手改」
 // 走的是同一条保存路径,乐观锁与撤销才有统一语义。
 import { useEffect, useRef, useState } from "react"
+import type { UIMessage } from "ai"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
 import { ArrowUp, Check, Loader2, Sparkles } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { sceneSchema, type Character, type Scene, type VideoDoc } from "@/lib/video-dsl/schema"
+import {
+  sceneSchema,
+  type Character,
+  type Scene,
+  type ShowSettings,
+  type VideoDoc,
+} from "@/lib/video-dsl/schema"
 import { GeneratePanel } from "./generate-panel"
+import { VoicePanel } from "./voice-panel"
 
 /// 从消息 parts 里挖出 propose_scenes 的入参。AI SDK 把工具调用铺成
 /// `tool-<name>` 类型的 part,入参在 .input 上。
@@ -23,22 +31,31 @@ function extractProposal(part: unknown): Scene[] | null {
 
 export function WorkflowAgentPanel({
   projectId,
+  episodeId,
   doc,
+  show,
+  initialMessages,
   onApplyScenes,
   onSceneImage,
   onCharacters,
   onCharacterSheet,
   onLineAudio,
+  onShowChange,
   onSaved,
   onRunningChange,
 }: {
   projectId: string
+  episodeId: string
   doc: VideoDoc
+  show: ShowSettings
+  /// 服务端读出来的历史消息 —— 「切会话 = 切集」,所以每集自带自己的对话
+  initialMessages: UIMessage[]
   onApplyScenes: (scenes: Scene[]) => void
   onSceneImage: (sceneId: string, url: string) => void
   onCharacters: (characters: Character[]) => void
   onCharacterSheet: (characterId: string, url: string) => void
   onLineAudio: (sceneId: string, lineId: string, audioUrl: string, durationSec: number) => void
+  onShowChange: (patch: Partial<ShowSettings>) => void
   onSaved: (version: string) => void
   onRunningChange: (running: boolean) => void
 }) {
@@ -47,7 +64,12 @@ export function WorkflowAgentPanel({
   const listRef = useRef<HTMLDivElement>(null)
 
   const { messages, sendMessage, status, error } = useChat({
-    transport: new DefaultChatTransport({ api: `/api/projects/${projectId}/workflow/agent` }),
+    // 每集一份对话:id 绑定 episodeId,切集时 useChat 会换一份状态而不是接着上一集聊
+    id: episodeId,
+    messages: initialMessages,
+    transport: new DefaultChatTransport({
+      api: `/api/projects/${projectId}/episodes/${episodeId}/chat`,
+    }),
   })
 
   const busy = status === "submitted" || status === "streaming"
@@ -60,10 +82,9 @@ export function WorkflowAgentPanel({
     const text = input.trim()
     if (!text || busy) return
     setInput("")
-    // 每次发送时把当前文档一起带上 —— Agent 要看见现状(有哪些段落、各自的 id)才能做
-    // 增量修改而不是每次从零重写。在这里读 doc 而不是用 ref:提交是事件回调,
-    // 拿到的天然是最新的 props,也就不用在 render 期间写 ref(那是 React 规则禁止的)。
-    void sendMessage({ text }, { body: { doc } })
+    // 不用把文档传上去了:服务端按 episodeId 自己从库里读这一集的现状和节目设定,
+    // 比前端传更可靠(前端那份可能有未保存的改动,反而会让 Agent 看到不一致的状态)。
+    void sendMessage({ text })
   }
 
   return (
@@ -78,7 +99,7 @@ export function WorkflowAgentPanel({
           两条路都汇到同一份文档,不是两套数据。 */}
       <GeneratePanel
         projectId={projectId}
-        doc={doc}
+        episodeId={episodeId}
         onScenes={onApplyScenes}
         onSceneImage={onSceneImage}
         onCharacters={onCharacters}
@@ -88,17 +109,29 @@ export function WorkflowAgentPanel({
         onRunningChange={onRunningChange}
       />
 
+      {/* 换音色只重配音频,不重跑管线 —— 剧本/定妆图/插画都是花过钱的,不该被顺带重做 */}
+      <VoicePanel
+        projectId={projectId}
+        episodeId={episodeId}
+        doc={doc}
+        show={show}
+        onVoiceChange={(voice) => onShowChange({ voice })}
+        onLineAudio={onLineAudio}
+        onSaved={onSaved}
+        onRunningChange={onRunningChange}
+      />
+
       <div ref={listRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
         {messages.length === 0 && (
           <div className="space-y-3">
             <p className="text-xs leading-relaxed text-muted-foreground">
-              告诉我这支视频想讲什么,我会写成分段脚本,你在右边随时手改。
+              这一集的剧本可以让我改 —— 说哪里不对就行。整档节目的画幅/风格/音色在右边设定里改。
             </p>
             <div className="space-y-1.5">
               {[
-                "做一支介绍「AI 会不会取代程序员」的图文视频",
-                "把这条新闻做成 6 段的竖屏视频:OpenAI 发布了新模型",
-                "帮我把第一段的标题改短一点",
+                "把第 3 幕拆成两幕,场景跳得太快了",
+                "开场钩子再狠一点,现在太平了",
+                "第 5 幕的旁白太书面,改口语一些",
               ].map((s) => (
                 <button
                   key={s}

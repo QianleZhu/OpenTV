@@ -137,10 +137,10 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
       return body.id
     },
 
-    /// 提交 TTS 任务(doubao-seed-audio,内置默认音色),返回 taskId
+    /// 提交 TTS 任务(doubao-seed-audio),返回 taskId
     async createSpeechTask(params: {
       prompt: string
-      /// 供应商真实音色 ID(经音色注册表解析);缺省不传,用供应商默认音色
+      /// 供应商真实音色 ID;缺省不传,用供应商默认音色
       voice?: string
       speechRate?: number
       format?: string
@@ -150,7 +150,10 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
         body: JSON.stringify({
           model: "doubao-seed-audio-1-0",
           prompt: params.prompt,
-          ...(params.voice ? { voice: params.voice } : {}),
+          // ⚠️ 音色走 audio_references(数组),**不是** voice。
+          // 之前发的是 voice,供应商直接忽略 —— 所以选什么音色都没变化,一直是默认嗓子。
+          // 文档:该数组可混放预置音色 ID 和自定义音频 URL(克隆),最多 3 项。
+          ...(params.voice ? { audio_references: [params.voice] } : {}),
           ...(params.speechRate !== undefined
             ? { speech_rate: params.speechRate }
             : {}),

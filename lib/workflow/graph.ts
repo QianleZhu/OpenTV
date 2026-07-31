@@ -26,8 +26,8 @@ import {
   newSceneId,
   type Character,
   type Scene,
+  type ShowSettings,
   type StylePack,
-  type VideoDoc,
 } from "@/lib/video-dsl/schema"
 import {
   buildCharacterSheetPrompt,
@@ -249,8 +249,12 @@ const State = Annotation.Root({
   topic: Annotation<string>(),
   extra: Annotation<string | undefined>(),
   style: Annotation<StylePack>(),
-  aspect: Annotation<VideoDoc["aspect"]>(),
+  aspect: Annotation<ShowSettings["aspect"]>(),
   targetSeconds: Annotation<number>(),
+  voice: Annotation<string | undefined>(),
+  /// 节目已有的角色库。命中同名角色就复用定妆图,不重复生成 ——
+  /// 这是**跨集**一致性:同一个主角在第 1 集和第 40 集必须是同一张脸。
+  existingCharacters: Annotation<Character[]>({ reducer: (_, n) => n, default: () => [] }),
   projectId: Annotation<string>(),
   onEvent: Annotation<OnEvent>(),
 
@@ -318,12 +322,21 @@ async function castCharacters(state: PipelineState): Promise<Partial<PipelineSta
     CHARACTERS_SCHEMA,
   )
 
+  // 按**名字**认已有角色:模型每次生成的 id 都是新的,但「妈妈」还是那个「妈妈」。
+  // 命中就整条复用(含定妆图),这样同一个角色跨集是同一张脸,也省掉一次生图。
+  const known = new Map(state.existingCharacters.map((c) => [c.name.trim(), c]))
   const used = new Set<string>()
   const characters: Character[] = (out.characters ?? []).map((c) => {
+    const name = (c.name ?? "").trim()
+    const hit = known.get(name)
+    if (hit?.sheetUrl) {
+      used.add(hit.id)
+      return hit
+    }
     let id = (c.id ?? "").trim()
     if (!id || used.has(id)) id = newCharacterId()
     used.add(id)
-    return { id, name: (c.name ?? "").trim(), appearance: (c.appearance ?? "").trim() }
+    return { id, name, appearance: (c.appearance ?? "").trim() }
   })
 
   state.onEvent({
@@ -335,6 +348,7 @@ async function castCharacters(state: PipelineState): Promise<Partial<PipelineSta
   // 定妆图串行生成:数量少(1-3 个),而且它是后续所有场景图的参考,
   // 必须先全部拿到再往下走 —— 这里是整条管线唯一真正的「屏障」。
   for (const c of characters) {
+    if (c.sheetUrl) continue // 角色库里复用过来的,已经有定妆图
     try {
       const url = await generateSceneImage(state.projectId, {
         prompt: buildCharacterSheetPrompt(state.style, c.appearance || c.name),
@@ -460,7 +474,7 @@ async function voiceover(state: PipelineState): Promise<Partial<PipelineState>> 
       batch.map(async ({ sceneId, line }) => {
         if (!line.text.trim()) return
         try {
-          const r = await synthesizeLine(state.projectId, line.text)
+          const r = await synthesizeLine(state.projectId, line.text, { voice: state.voice })
           done.set(line.id, r)
           // 逐句回吐:每来一句,时间轴就按真实时长重排一次
           state.onEvent({
@@ -515,9 +529,13 @@ export interface RunPipelineInput {
   topic: string
   extra?: string
   style: StylePack
-  aspect: VideoDoc["aspect"]
+  aspect: ShowSettings["aspect"]
   /// 目标时长(秒)。剧本长度按它折算 —— 先做 1 分钟验证形态,跑通了再放长。
   targetSeconds: number
+  /// 旁白音色 ID(见 lib/workflow/voices.ts);留空走默认
+  voice?: string
+  /// 节目已有的角色库(跨集复用定妆图)
+  existingCharacters?: Character[]
   onEvent: OnEvent
 }
 
@@ -533,6 +551,8 @@ export async function runStoryVideoPipeline(
     style: input.style,
     aspect: input.aspect,
     targetSeconds: input.targetSeconds,
+    voice: input.voice,
+    existingCharacters: input.existingCharacters ?? [],
     onEvent: input.onEvent,
   })
   return { scenes: final.scenes, characters: final.characters }

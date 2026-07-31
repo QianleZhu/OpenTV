@@ -88,19 +88,33 @@ export const sceneSchema = z.object({
   transition: transitionSchema.default("fade"),
 })
 
-/// 整份视频文档。
+/// 一集的视频文档 = **这一集的内容**。
+///
+/// ⚠️ 画幅 / 风格包 / 音色 / 角色库**不在这里** —— 它们是节目级设定(ShowSettings),
+/// 一档节目几十集共享一份。放进每集会导致:改风格要改 N 次、同一个角色每集重新生成
+/// 定妆图(费钱且长得不一样)。这条分界是 2026-07-31 重新分层时定的。
 export const videoDocSchema = z.object({
   /// schema 版本。持久化文档会活得比 schema 久,必须能分辨老文档按哪版写的。
   version: z.literal(2).default(2),
 
+  /// 集标题(也冗余在 Episode.title 上,便于列表直接查)
   title: z.string().default(""),
-  aspect: aspectSchema.default("16:9"),
-  style: stylePackSchema.default("webtoon"),
-
-  /// 本集出场的角色(定妆图挂在这里,跨 scene 复用)
-  characters: z.array(characterSchema).default([]),
 
   scenes: z.array(sceneSchema).default([]),
+})
+
+/// 节目级设定 —— 一个工作流项目(= 一档节目)一份,所有集共享。
+export const showSettingsSchema = z.object({
+  /// 视频类型 id(对应代码里的类型注册表)。一个项目锁定一个类型。
+  typeId: z.string().default("story"),
+  aspect: aspectSchema.default("16:9"),
+  style: stylePackSchema.default("webtoon"),
+  /// 旁白音色(见 lib/workflow/voices.ts);空 = 默认音色
+  voice: z.string().default(""),
+  /// 片头钩子模板(如「今天体验的人生副本是」),每集沿用以保持节目辨识度
+  hookTemplate: z.string().default(""),
+  /// 角色库:跨集复用的定妆图挂在这里
+  characters: z.array(characterSchema).default([]),
 })
 
 export type Aspect = z.infer<typeof aspectSchema>
@@ -110,6 +124,7 @@ export type Line = z.infer<typeof lineSchema>
 export type Character = z.infer<typeof characterSchema>
 export type Scene = z.infer<typeof sceneSchema>
 export type VideoDoc = z.infer<typeof videoDocSchema>
+export type ShowSettings = z.infer<typeof showSettingsSchema>
 
 /// 画幅 → 像素。渲染分辨率是 L2/L3 的事,这里只做一次语义到具体的映射。
 export const ASPECT_SIZE: Record<Aspect, { width: number; height: number }> = {
@@ -129,13 +144,10 @@ export const newCharacterId = () => `c-${shortId()}`
 /* ── 默认文档 ── */
 
 /// 新建工作流时的起始文档:给一个能立刻看见画面的最小样例,而不是空白。
-export function defaultVideoDoc(): VideoDoc {
+export function defaultVideoDoc(title = "第 1 集"): VideoDoc {
   return videoDocSchema.parse({
     version: 2,
-    title: "未命名的视频",
-    aspect: "16:9",
-    style: "webtoon",
-    characters: [],
+    title,
     scenes: [
       {
         id: "s-hook",
@@ -203,13 +215,11 @@ export function parseVideoDoc(raw: unknown): VideoDoc | null {
 }
 
 function upgradeV1(doc: z.infer<typeof v1DocSchema>): VideoDoc {
+  // v1 里的 aspect/style 属于「节目设定」,不再进文档 —— 迁移时由 SQL 提到 workflow 表上,
+  // 这里只留内容。
   return videoDocSchema.parse({
     version: 2,
     title: doc.title,
-    aspect: doc.aspect,
-    // v1 的 news/minimal 沿用;其余(不该存在)回落 webtoon
-    style: doc.style === "news" || doc.style === "minimal" ? doc.style : "webtoon",
-    characters: [],
     scenes: doc.scenes.map((s, i) => ({
       id: s.id || newSceneId(),
       kind: i === 0 && s.kind === "cover" ? ("hook" as const) : ("story" as const),

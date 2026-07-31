@@ -71,7 +71,7 @@ export function RemotionRoot() {
       <Composition
         id="DslVideo"
         component={DslVideo}
-        defaultProps={{ timeline: compile(defaultVideoDoc()) }}
+        defaultProps={{ timeline: compile(defaultVideoDoc(), { aspect: "16:9", style: "webtoon" }) }}
         // 静态兜底(类型要求);真实值由 calculateMetadata 覆盖
         durationInFrames={210}
         fps={30}

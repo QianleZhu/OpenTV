@@ -9,7 +9,7 @@
 //
 // 编译是**纯函数**:同样的输入永远得到同样的时间轴。所以它可缓存、可测试,
 // 也让「预览看到的」和「最终渲染出来的」必然一致。
-import { ASPECT_SIZE, type Transition, type VideoDoc } from "./schema"
+import { ASPECT_SIZE, type ShowSettings, type Transition, type VideoDoc } from "./schema"
 
 /// 一条排好期的字幕。
 export interface TimelineLine {
@@ -41,7 +41,7 @@ export interface Timeline {
   width: number
   height: number
   fps: number
-  style: VideoDoc["style"]
+  style: ShowSettings["style"]
   durationInFrames: number
   scenes: TimelineScene[]
 }
@@ -50,6 +50,10 @@ export interface CompileOptions {
   /// 帧率。DSL 里没有 fps —— 帧率是渲染决策,不是内容属性。
   fps?: number
 }
+
+/// 编译需要的节目设定切片。画幅决定分辨率、风格包决定渲染 token ——
+/// 它们是**节目级**的,不在单集文档里,所以必须由调用方传进来。
+export type CompileSettings = Pick<ShowSettings, "aspect" | "style">
 
 /// 转场时长(秒)。语义名 → 具体数值的映射放在编译期,DSL 里只有名字。
 const TRANSITION_SEC: Record<Transition, number> = {
@@ -74,9 +78,13 @@ export function estimateLineSeconds(text: string): number {
   return Math.max(MIN_LINE_SEC, chars / CHARS_PER_SEC)
 }
 
-export function compile(doc: VideoDoc, options: CompileOptions = {}): Timeline {
+export function compile(
+  doc: VideoDoc,
+  settings: CompileSettings,
+  options: CompileOptions = {},
+): Timeline {
   const fps = options.fps ?? 30
-  const { width, height } = ASPECT_SIZE[doc.aspect]
+  const { width, height } = ASPECT_SIZE[settings.aspect]
 
   let cursor = 0
   const scenes: TimelineScene[] = doc.scenes.map((scene) => {
@@ -131,7 +139,7 @@ export function compile(doc: VideoDoc, options: CompileOptions = {}): Timeline {
     width,
     height,
     fps,
-    style: doc.style,
+    style: settings.style,
     // 空文档也要给 1 帧:Composition 不接受 0 帧,而空文档在新建时是常态。
     durationInFrames: Math.max(MIN_FRAMES, cursor),
     scenes,

@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import dynamic from "next/dynamic"
 import { compile, timelineLineCount, timelineSeconds, type TimelineScene } from "@/lib/video-dsl/compile"
-import { ASPECT_SIZE, type VideoDoc } from "@/lib/video-dsl/schema"
+import { ASPECT_SIZE, type ShowSettings, type VideoDoc } from "@/lib/video-dsl/schema"
 import { cn } from "@/lib/utils"
 
 /// 段落条上的短标签:hook 用大字,story 用第一句旁白。
@@ -25,10 +25,13 @@ const VideoPlayerStage = dynamic(() => import("./video-player-stage"), {
 
 export function VideoPreview({
   doc,
+  show,
   selectedSceneId,
   onSelectScene,
 }: {
   doc: VideoDoc
+  /// 画幅和风格包来自**节目设定**(整档共享),不在单集文档里
+  show: ShowSettings
   selectedSceneId: string | null
   onSelectScene: (id: string) => void
 }) {
@@ -52,8 +55,11 @@ export function VideoPreview({
 
   // 编译是纯函数,所以这里可以放心 memo:同一份文档永远得到同一条时间轴,
   // 也保证「预览看到的」和「将来导出的」必然一致。
-  const timeline = useMemo(() => compile(doc), [doc])
-  const { width, height } = ASPECT_SIZE[doc.aspect]
+  const timeline = useMemo(
+    () => compile(doc, { aspect: show.aspect, style: show.style }),
+    [doc, show.aspect, show.style],
+  )
+  const { width, height } = ASPECT_SIZE[show.aspect]
 
   // 等比缩放塞进可用区域(contain)。留 8px 余量,免得贴边被圆角/边框切掉。
   const fitted = useMemo(() => {

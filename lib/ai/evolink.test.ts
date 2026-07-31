@@ -90,7 +90,8 @@ describe("createSpeechTask", () => {
         prompt: "要合成的文案",
         speech_rate: 1.2,
         format: "mp3",
-        voice: "provider-voice-x",
+        // 音色走 audio_references 数组,不是 voice —— 发成 voice 会被供应商忽略
+        audio_references: ["provider-voice-x"],
       })
       return jsonResponse({ id: "task-a1", status: "pending" })
     })
@@ -103,9 +104,10 @@ describe("createSpeechTask", () => {
     expect(taskId).toBe("task-a1")
   })
 
-  it("omits voice from the body when not given (provider default)", async () => {
+  it("omits audio_references from the body when no voice given (provider default)", async () => {
     const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body))
+      expect("audio_references" in body).toBe(false)
       expect("voice" in body).toBe(false)
       return jsonResponse({ id: "task-a2", status: "pending" })
     })

@@ -383,6 +383,7 @@ model Project {
   agentConfigs AgentConfig[]
   canvas       Canvas?
   workflow     Workflow?
+  episodes     Episode[]
   storyboards  Storyboard[]
 
   @@index([organizationId, deletedAt])
@@ -415,10 +416,15 @@ model Canvas {
   @@map("canvas")
 }
 
-/// 工作流(生产形态:一个项目一份视频文档,1:1——和 Canvas 对称)。
-/// 存的是 **Video DSL 的语义层文档**(lib/video-dsl/schema.ts),不是渲染器入参:
-/// 没有帧号、没有 Remotion 概念,所以将来换渲染器这张表不用动。
-/// 见 docs/specs/2026-07-29-production-pipeline-design.md。
+/// 节目设定(生产形态:一个工作流项目 = **一档节目**,1:1)。
+///
+/// 2026-07-31 重新分层:原来这张表存的是「唯一那份视频文档」(项目↔视频 1:1)。
+/// 但目标形态是**连载**(参照抖音「人生副本」更新到 47 集),而画幅/风格/音色/片头
+/// 这些设定 47 集全都一样 —— 钉成 1:1 的话每集都要重设,改风格要改 47 次。
+/// 所以拆成:本表 = 节目级设定(跨集共享),Episode = 每一集。
+///
+/// 角色库也在这一层:固定主角的号,定妆图应当跨集复用 —— 每集重新生成既费钱,
+/// 又会导致同一个人每集长得不一样。
 model Workflow {
   /// CUID 主键
   id String @id @default(cuid())
@@ -428,20 +434,94 @@ model Workflow {
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
-  /// 视频文档(Video DSL):{ version, title, aspect, style, scenes[] }
-  doc Json
+  /// 视频类型 id(对应代码里的类型注册表)。一个项目锁定一个类型 ——
+  /// 「节目设定」只有在类型固定时才有意义。想做别的类型 → 另开项目。
+  typeId String @default("story")
 
-  /// 文档 schema 版本。冗余在列上(doc.version 里也有一份)是为了能直接按版本查/迁移,
-  /// 不用把整个 JSON 拉出来解析。这份文档会活得比 schema 久。
-  docVersion Int @default(1)
+  /// 画幅:9:16 | 16:9 | 1:1
+  aspect String @default("16:9")
 
-  /// 创建时间
+  /// 风格包 id:webtoon | news | minimal
+  style String @default("webtoon")
+
+  /// 旁白音色 ID(见 lib/workflow/voices.ts);空 = 用默认音色
+  voice String @default("")
+
+  /// 片头钩子模板(如「今天体验的人生副本是」)。每集沿用,保持节目辨识度。
+  hookTemplate String @default("")
+
+  /// 角色库:Character[]。跨集复用的定妆图挂在这里。
+  characters Json @default("[]")
+
   createdAt DateTime @default(now())
 
   /// 最后更新时间。同时充当乐观锁的 baseVersion(与 canvas 保存同一套做法)
   updatedAt DateTime @updatedAt
 
   @@map("workflow")
+}
+
+/// 一集 = 一支视频。
+///
+/// 「切换会话 = 切换集数」—— 会话不是独立实体,而是集的一个侧面,所以消息直接挂在
+/// 这里,不再有 session 这层概念(画布侧那套 ChatSession 是另一形态的,不复用)。
+model Episode {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属项目(节目)。**非唯一** —— 一档节目有多集。
+  projectId String
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  /// 第几集。用整数排序;插队/重排时重写这一列。
+  order Int
+
+  /// 集标题(如「第 44 集:初中生误入色途」)
+  title String @default("")
+
+  /// 这一集的视频文档(Video DSL 语义层):{ version, title, scenes[] }。
+  /// **不含**画幅/风格/音色/角色库 —— 那些在节目设定里,不该每集存一份。
+  doc Json
+
+  /// 文档 schema 版本。冗余在列上,便于按版本批量迁移而不必解析整个 JSON。
+  docVersion Int @default(2)
+
+  createdAt DateTime @default(now())
+
+  /// 乐观锁的 baseVersion
+  updatedAt DateTime @updatedAt
+
+  messages EpisodeMessage[]
+
+  @@index([projectId, order])
+  @@map("episode")
+}
+
+/// 某一集的 Agent 对话消息。parts 存 AI SDK UIMessage 的 parts(含工具调用轨迹),
+/// 刷新/回放不丢过程 —— 和画布侧 ChatMessage 同一个思路,但各自独立(两形态不耦合)。
+model EpisodeMessage {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属集
+  episodeId String
+
+  episode Episode @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+
+  /// user | assistant
+  role String
+
+  /// 纯文本投影(展示/检索用)
+  content String
+
+  /// AI SDK UIMessage parts,原样回放用
+  parts Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([episodeId, createdAt])
+  @@map("episode_message")
 }
 
 /// 风格 = 一组技巧的「命名捆绑 + 每步默认选择」(组织级)。

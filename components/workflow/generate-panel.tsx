@@ -8,7 +8,7 @@
 import { useCallback, useRef, useState } from "react"
 import { Loader2, Sparkles, Square } from "lucide-react"
 import { cn } from "@/lib/utils"
-import type { Character, Scene, VideoDoc } from "@/lib/video-dsl/schema"
+import type { Character, Scene } from "@/lib/video-dsl/schema"
 
 /// 与 lib/workflow/graph.ts 的 PipelineEvent 对应(那边是服务端类型,这边独立声明,
 /// 避免把 server-only 模块拖进客户端 bundle)。
@@ -34,7 +34,7 @@ const LENGTH_CHOICES = [
 
 export function GeneratePanel({
   projectId,
-  doc,
+  episodeId,
   onScenes,
   onSceneImage,
   onCharacters,
@@ -44,7 +44,7 @@ export function GeneratePanel({
   onRunningChange,
 }: {
   projectId: string
-  doc: VideoDoc
+  episodeId: string
   onScenes: (scenes: Scene[]) => void
   onSceneImage: (sceneId: string, url: string) => void
   onCharacters: (characters: Character[]) => void
@@ -75,10 +75,11 @@ export function GeneratePanel({
     abortRef.current = controller
 
     try {
-      const res = await fetch(`/api/projects/${projectId}/workflow/generate`, {
+      const res = await fetch(`/api/projects/${projectId}/episodes/${episodeId}/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topic: t, doc, targetSeconds }),
+        // 画幅/风格/音色/角色库都在节目设定里,服务端自己取 —— 不用前端传
+        body: JSON.stringify({ topic: t, targetSeconds }),
         signal: controller.signal,
       })
 

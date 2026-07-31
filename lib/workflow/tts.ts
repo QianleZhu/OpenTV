@@ -18,6 +18,7 @@ import path from "node:path"
 import os from "node:os"
 import { getConfiguredProvider } from "@/lib/ai/providers/registry"
 import { storageKeys } from "@/lib/storage/keys"
+import { resolveNarratorVoice } from "./voices"
 
 /// 单句最多试几次。和生图同理:失败多是瞬时限流。
 const MAX_ATTEMPTS = 3
@@ -32,7 +33,7 @@ export interface SynthesizedLine {
 export async function synthesizeLine(
   projectId: string,
   text: string,
-  options: { speechRate?: number } = {},
+  options: { voice?: string; speechRate?: number } = {},
 ): Promise<SynthesizedLine> {
   const gateway = getConfiguredProvider()?.gateway()
   if (!gateway) {
@@ -45,12 +46,10 @@ export async function synthesizeLine(
       const taskId = await gateway.createSpeechTask({
         prompt: text,
         format: "mp3",
+        // 音色 ID 来自 lib/workflow/voices.ts(官方音色列表里抄的真 ID)。
+        // 客户端会把它放进 audio_references —— 早先发成 voice 是无效的,供应商直接忽略。
+        voice: resolveNarratorVoice(options.voice),
         ...(options.speechRate !== undefined ? { speechRate: options.speechRate } : {}),
-        // ⚠️ 故意不传 voice,用供应商默认音色。
-        // 两个原因:① 文档里音色是走 audio_references 的,而客户端传的是 voice,
-        // 对不上;② lib/ai/voice-registry.ts 自己标注了「evolink 音色 ID 需校准」,
-        // 那几个 zh_male_narrator 很可能是猜的。先用默认音色把链路跑通,
-        // 等拿到真实音色列表再开放选择。
       })
 
       const [url] = await gateway.pollTask(taskId, { timeoutMs: 120_000 })
