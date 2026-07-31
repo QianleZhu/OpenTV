@@ -73,8 +73,8 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
 
   const isCanvas = project.kind === "canvas"
   const KindIcon = isCanvas ? LayoutGrid : Workflow
-  // 工作流的编排页还没建,点进去没东西——先只让画布可点
-  const href = isCanvas ? `/canvas/${project.id}` : undefined
+  // 两种形态各有自己的全屏工作区(都在 (app) 布局之外,没有侧边栏)
+  const href = isCanvas ? `/canvas/${project.id}` : `/workflow/${project.id}`
 
   useEffect(() => {
     if (!menuOpen) return
@@ -168,13 +168,9 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
           busy ? "opacity-60" : ""
         }`}
       >
-        {href ? (
-          <Link href={href} className="block">
-            {preview}
-          </Link>
-        ) : (
-          preview
-        )}
+        <Link href={href} className="block">
+          {preview}
+        </Link>
 
         <div className="flex items-start gap-2 p-4">
           <div className="min-w-0 flex-1">
@@ -195,16 +191,12 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
                 autoFocus
                 className="w-full rounded-md border border-vermilion bg-background px-2 py-1 font-heading text-base font-semibold tracking-tight text-ink outline-none"
               />
-            ) : href ? (
+            ) : (
               <Link href={href}>
                 <h3 className="truncate font-heading text-base font-semibold tracking-tight text-ink">
                   {name}
                 </h3>
               </Link>
-            ) : (
-              <h3 className="truncate font-heading text-base font-semibold tracking-tight text-ink">
-                {name}
-              </h3>
             )}
             <p className="mt-1.5 text-xs text-muted-foreground">{project.updatedAt}</p>
           </div>
