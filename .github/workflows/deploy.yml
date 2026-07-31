@@ -48,9 +48,9 @@ jobs:
       # (本地跑这些命令不会红,因为有 .env 兜着;第一次 CI 就是这样红的。)
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci?schema=public
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -86,7 +86,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: 准备 SSH
         env:
@@ -129,7 +129,9 @@ jobs:
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_KEY }}
           port: ${{ secrets.SSH_PORT || 22 }}
-          script_stop: true
+          # 这里原本还有个 script_stop: true —— 但 appleboy/ssh-action@v1 根本没有这个入参
+          # (它会打一条 "Unexpected input(s) 'script_stop'" 的告警然后静默忽略),
+          # 也就是说「任一步失败就中止」从来没生效过。下面脚本自己的 set -e 才是真正管用的那个。
           script: |
             set -e
             cd ${{ secrets.DEPLOY_DIR }}

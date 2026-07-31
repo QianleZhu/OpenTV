@@ -1,7 +1,8 @@
 // 技巧库种子:把正经的电影制作手艺(web 研究 + 权威来源蒸馏)写成 PromptSkill,存进项目技巧库,
 // 供用户查看/编辑、Agent 勾选后 read_skill 取用。免费(仅 DB 写),默认跳过。
 //   RUN_SEED_SKILLS=go npx vitest run lib/skills/seed-skills.integration.test.ts
-// 策略:先软删项目内 source=github 的旧种子(支持改名/重写),再全量重建。项目/用户用现有 IDs。
+// 策略:先软删工作区内 source=github 的旧种子(支持改名/重写),再全量重建。工作区/用户用现有 IDs。
+// (技巧库是工作区级共享,按 organizationId 划分 —— 没有项目维度。)
 
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
@@ -17,7 +18,6 @@ try {
   /* ignore */
 }
 
-const PROJECT_ID = process.env.SEED_PROJECT_ID || "cmrg4j6e10001x2pytuatgigk"
 const ORG_ID = process.env.SEED_ORG_ID || ""
 const USER_ID = process.env.SEED_USER_ID || "n4rorOLtx0oi4SK57tk3FHOrh3BZvHjs"
 const run = process.env.RUN_SEED_SKILLS === "go"
