@@ -107,6 +107,16 @@ export function WorkflowWorkspace({
     [toast],
   )
 
+  // 管线逐张回填配图。用函数式 setState:多张图可能几乎同时到,
+  // 闭包里捕获的 doc 会是旧的,直接覆盖就会丢掉前一张。
+  const applySceneImage = useCallback((sceneId: string, url: string) => {
+    dirtyRef.current = true
+    setDoc((prev) => ({
+      ...prev,
+      scenes: prev.scenes.map((s) => (s.id === sceneId ? { ...s, imageUrl: url } : s)),
+    }))
+  }, [])
+
   return (
     <div className="flex h-dvh flex-col bg-paper">
       {/* 顶栏 */}
@@ -141,7 +151,12 @@ export function WorkflowWorkspace({
         {/* 左:Agent */}
         {agentOpen && (
           <aside className="w-[340px] shrink-0 border-r border-border">
-            <WorkflowAgentPanel projectId={projectId} doc={doc} onApplyScenes={applyScenes} />
+            <WorkflowAgentPanel
+              projectId={projectId}
+              doc={doc}
+              onApplyScenes={applyScenes}
+              onSceneImage={applySceneImage}
+            />
           </aside>
         )}
 

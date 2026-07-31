@@ -9,6 +9,7 @@ import { DefaultChatTransport } from "ai"
 import { ArrowUp, Check, Loader2, Sparkles } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { sceneSchema, type Scene, type VideoDoc } from "@/lib/video-dsl/schema"
+import { GeneratePanel } from "./generate-panel"
 
 /// 从消息 parts 里挖出 propose_scenes 的入参。AI SDK 把工具调用铺成
 /// `tool-<name>` 类型的 part,入参在 .input 上。
@@ -24,10 +25,12 @@ export function WorkflowAgentPanel({
   projectId,
   doc,
   onApplyScenes,
+  onSceneImage,
 }: {
   projectId: string
   doc: VideoDoc
   onApplyScenes: (scenes: Scene[]) => void
+  onSceneImage: (sceneId: string, url: string) => void
 }) {
   const [input, setInput] = useState("")
   const [applied, setApplied] = useState<Set<string>>(new Set())
@@ -60,6 +63,15 @@ export function WorkflowAgentPanel({
         <span className="text-sm font-semibold tracking-tight text-ink">Agent</span>
         <span className="ml-auto text-[11px] text-muted-foreground">说想做什么内容</span>
       </div>
+
+      {/* 一键跑整条管线(文案→自评→修订→配图)。下面的对话用来做局部微调 ——
+          两条路都汇到同一份文档,不是两套数据。 */}
+      <GeneratePanel
+        projectId={projectId}
+        doc={doc}
+        onScenes={onApplyScenes}
+        onSceneImage={onSceneImage}
+      />
 
       <div ref={listRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
         {messages.length === 0 && (
