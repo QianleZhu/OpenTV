@@ -25,6 +25,27 @@ say() { echo "── $* ──"; }
 
 say "部署 $DEPLOY_SHA  $(date '+%F %T')"
 
+say "从飞书同步配置"
+# 线上配置的唯一事实来源是飞书表格:改配置只要改表格,下次部署自动生效,不用 ssh 上来改 .env。
+# 服务器上没装 node(也不该为了一个脚本装),借一个 node 镜像跑完就扔。
+# --user 是必须的:不加会让 .env 变成 root 所有,之后 ubuntu 用户改不动。
+if [ -f .feishu.env ]; then
+  # 复用 .env 里配的 node 镜像(带引号,得剥掉);没配就用官方名,daemon 层已配镜像源
+  NODE_IMG=$(sed -n 's/^NODE_IMAGE=["'\'']\{0,1\}\([^"'\'']*\).*/\1/p' .env 2>/dev/null | head -1)
+  cp .env .env.bak.deploy 2>/dev/null || true
+  if docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/w" -w /w \
+       "${NODE_IMG:-node:22-bookworm-slim}" node scripts/feishu-env.mjs pull --write; then
+    echo "✓ .env 已按表格更新"
+  else
+    # 拉取失败(飞书挂了、网络不通、或表格缺必填项)不该拦住部署:
+    # 脚本本身会在缺必填项时拒绝写盘,所以这里保留的一定是上一份能跑的配置。
+    echo "!! 从飞书拉取失败,保留服务器上原有的 .env 继续部署"
+    [ -f .env.bak.deploy ] && cp .env.bak.deploy .env
+  fi
+else
+  echo "· 没有 .feishu.env,跳过(用服务器上现有的 .env)"
+fi
+
 say "构建镜像"
 # 先在旧容器还跑着的情况下构建(乐观路径:零停机)。
 # 4GB 机器上 next build 峰值约 2.6GB(实测可用内存最低点 961MB),够但不宽裕;

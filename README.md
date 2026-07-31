@@ -431,16 +431,33 @@ APP_IMAGE=opentv-app:abc123def456 docker compose up -d app  # 命令行变量优
 
 ## 配置放在飞书表格里
 
-一张两列的飞书**多维表格**(第一列 `key`、第二列 `value`)当配置的唯一事实来源,
-服务器上只放三行飞书凭证,部署前把表格拉成 `.env`。改线上配置 = 改表格 + 重新部署,
+一张两列的飞书**多维表格**(第一列 `key`、第二列 `value`)是**线上配置的唯一事实来源**。
+**每次部署都会自动把表格拉成服务器上的 `.env`** —— 改线上配置 = 改表格 + 触发一次部署,
 不用再 ssh 上去 `vim .env`。
+
+**本地开发不参与这套**:`npm run dev` 用你本机的 `.env`,和表格互不干涉。
 
 ```bash
 cp .feishu.env.example .feishu.env   # 填 FEISHU_APP_ID / FEISHU_APP_SECRET / FEISHU_ENV_WIKI_URL
-npm run env:pull                     # 预览差异(值打码,不落盘)
+npm run env:pull                     # 预览表格与当前 .env 的差异(值打码,不落盘)
 npm run env:pull -- --write          # 写 .env(原文件备份成 .env.bak)
-npm run env:push                     # 反向:把本地 .env 推上表格(加 --dry 只看)
+npm run env:push                     # 反向:把 .env 推上表格(加 --dry 只看)
 ```
+
+两道防呆,都是踩出来的:
+
+- **`pull --write` 会校验必填项**(`REQUIRED_KEYS`:`BETTER_AUTH_SECRET` / `BETTER_AUTH_URL` /
+  `POSTGRES_PASSWORD` / `INVITE_CODES` / `OSS_*` / `RESEND_API_KEY`)。表格里少填一行 = 线上少一项配置,
+  所以缺了就拒绝写盘、保留原文件。`POSTGRES_PASSWORD` 尤其致命:一丢,compose 退回默认密码,
+  应用直接连不上库。
+- **`push` 默认跳过 `BETTER_AUTH_URL` / `DATABASE_URL` / `REDIS_URL`**。这三项本地线上本就不同
+  (本地 `localhost`、线上公网地址),不跳的话本地跑一次 push 就把线上地址覆盖成 localhost,
+  线上登录立刻报 `Invalid origin`。真要改就在表格里直接改,或加 `--force`。
+
+服务器上不用装 node:部署脚本借一个 node 镜像跑完就扔
+(`docker run --rm --user $(id -u):$(id -g) ... node scripts/feishu-env.mjs pull --write`)。
+`--user` 不能省 —— 不加会让 `.env` 变成 root 所有,之后普通用户改不动。
+拉取失败不拦部署,保留服务器上原有的 `.env` 继续跑。
 
 飞书应用要开 `bitable:app`(多维表格读写)和 `wiki:wiki:readonly`(读知识库),
 发布版本后**还要把这个应用加进那张表**:打开表格 → 右上「···」→「添加文档应用」。

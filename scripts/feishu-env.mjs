@@ -9,6 +9,9 @@
 //   npm run env:push            # 本地 .env → 表格(新键新增、旧键覆盖)
 //   npm run env:push -- --dry   # 只看会改什么
 //
+// 表格只管**线上**配置(第一列 key、第二列 value)。本地开发用本地的 .env,
+// 两者互不干涉——所以本地的值和表格里的不一样是正常的,见下面 ENV_SPECIFIC_KEYS。
+//
 // 安全前提:表格里都是生产密钥,它的可见范围就是密钥的可见范围——别开组织内可见/链接分享。
 // FEISHU_* 自身不进表格,也不会被 pull 覆盖掉。
 //
@@ -23,6 +26,26 @@ import path from "node:path"
 
 const ROOT = process.cwd()
 const ENV_PATH = path.join(ROOT, ".env")
+
+/// 缺了这几项,应用要么起不来、要么起来了也用不了。表格是唯一事实来源,
+/// 也就意味着「表格里少填一行」= 线上挂掉——所以写盘前拦一道。
+/// (真实教训:表格一度比服务器 .env 少 4 项,其中 POSTGRES_PASSWORD 一丢,
+///  compose 会退回默认密码,应用直接连不上库。)
+/// 这几项本地和线上**本来就该不同**:本地是 localhost,线上是公网地址/容器网络。
+/// push 默认跳过它们——否则本地跑一次 env:push 就会把线上地址覆盖成 localhost,
+/// 线上登录立刻报 Invalid origin。真要改线上的这几项,去表格里直接改,或加 --force。
+const ENV_SPECIFIC_KEYS = ["BETTER_AUTH_URL", "DATABASE_URL", "REDIS_URL"]
+
+const REQUIRED_KEYS = [
+  "BETTER_AUTH_SECRET",
+  "BETTER_AUTH_URL",
+  "POSTGRES_PASSWORD",
+  "INVITE_CODES",
+  "OSS_ACCESS_KEY_ID",
+  "OSS_ACCESS_KEY_SECRET",
+  "OSS_BUCKET",
+  "RESEND_API_KEY",
+]
 const BOOTSTRAP_PATH = path.join(ROOT, ".feishu.env")
 /// FEISHU_* 是「读表格用的自举凭证」,不属于业务配置:不推上去、pull 时也保留本地的
 const BOOTSTRAP_PREFIX = "FEISHU_"
@@ -197,7 +220,7 @@ async function resolveTable(cfg, token) {
   return { appToken, tableId: cfg.tableId ?? first.table_id, tableName: first.name }
 }
 
-/// 前两列即 key / value —— 按表格里的列顺序,不依赖列名叫什么
+/// 前两列即 key / value —— 按表格里的列顺序,不依赖列名叫什么。
 async function resolveFields(cfg, token, appToken, tableId) {
   const fields = await call(
     cfg,
@@ -257,6 +280,15 @@ async function pull(cfg) {
   }
   if (remote.size === 0) die("表格里没读到任何配置(检查第一列是不是 key、有没有填数据)")
 
+  // 表格是唯一事实来源 = 表格写漏一行就等于线上少一项配置。写盘前拦住。
+  const missing = REQUIRED_KEYS.filter((k) => !remote.has(k) || !remote.get(k).trim())
+  if (missing.length > 0) {
+    die(
+      `表格里缺少必填项(或值为空):${missing.join("、")}\n` +
+        `  这些缺了应用起不来。先去表格补上再拉取——现有的 .env 没有被动过。`,
+    )
+  }
+
   const local = readEnvFile(ENV_PATH)
   // 保留本地的 FEISHU_*(它们是读表格用的凭证,不该被表格内容冲掉)
   const preserved = [...local].filter(([k]) => k.startsWith(BOOTSTRAP_PREFIX))
@@ -296,7 +328,14 @@ async function pull(cfg) {
 
 async function push(cfg) {
   const local = readEnvFile(ENV_PATH)
-  const payload = [...local].filter(([k]) => !k.startsWith(BOOTSTRAP_PREFIX))
+  const skipped = flag("force") ? [] : [...local].map(([k]) => k).filter((k) => ENV_SPECIFIC_KEYS.includes(k))
+  const payload = [...local].filter(
+    ([k]) => !k.startsWith(BOOTSTRAP_PREFIX) && !skipped.includes(k),
+  )
+  if (skipped.length > 0) {
+    console.log(`\n跳过 ${skipped.length} 项本地/线上本就不同的键:${skipped.join("、")}`)
+    console.log(`  (要改线上的这几项就去表格里直接改;真想用本地值覆盖加 --force)`)
+  }
   if (payload.length === 0) die("本地 .env 里没有可推送的配置")
 
   const token = await tenantToken(cfg)

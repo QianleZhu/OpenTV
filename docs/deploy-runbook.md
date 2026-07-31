@@ -157,14 +157,29 @@ sudo mkdir -p /opt/opentv && sudo chown $USER:$USER /opt/opentv
 
 ## 阶段 2 · 把配置送上服务器
 
-服务器上只有 `.env` 需要你手动送过去 —— 代码和 `docker-compose.yml` 由 CI 每次 rsync 过去。
-`.env` 不进 git(里面是密钥),也在 rsync 的排除名单里,所以放上去就一直在。
+线上配置的**唯一事实来源是飞书表格**:以后改配置只要改表格,下次部署自动生效,不用 ssh 上来改 `.env`。
+服务器上要放两个文件(都不进 git,也都在 rsync 的排除名单里,放上去就一直在):
+
+| 文件 | 作用 |
+| --- | --- |
+| `.feishu.env` | 三行飞书凭证,部署时靠它去读表格 |
+| `.env` | 由表格生成。第一次要你手动送一份(表格还没成为真相时的引导),之后每次部署自动覆盖 |
 
 **在本机**(项目根目录)执行:
 
 ```bash
-scp .env ubuntu@111.231.166.169:/opt/opentv/.env
+scp .env        ubuntu@111.231.166.169:/opt/opentv/.env
+scp .feishu.env ubuntu@111.231.166.169:/opt/opentv/.feishu.env
+ssh ubuntu@111.231.166.169 'chmod 600 /opt/opentv/.feishu.env'
 ```
+
+**飞书同步是怎么跑的**:部署脚本在构建前借一个 node 镜像跑完就扔
+(`docker run --rm --user $(id -u):$(id -g) ... node scripts/feishu-env.mjs pull --write`)——
+服务器上不用装 node。`--user` 不能省,不加会让 `.env` 变成 root 所有,之后你自己改不动。
+
+拉取失败(飞书挂了/网络不通/表格缺必填项)**不会拦住部署**,而是保留服务器上原有的
+`.env` 继续跑。脚本本身在缺必填项时会拒绝写盘(`REQUIRED_KEYS`),所以保留下来的
+一定是上一份能跑的配置。
 
 `.env` 里这几项现在必须是线上的值:
 
@@ -184,6 +199,22 @@ NODE_IMAGE="node:22-bookworm-slim"
 ```
 
 `DATABASE_URL` / `REDIS_URL` **不用改** —— compose 会用容器网络里的 `db` / `redis` 覆盖它们。
+
+⚠️ **本地 `.env` 和线上不是一回事。** 本地开发(`npm run dev`)用本地那份,线上那份由表格生成。
+`BETTER_AUTH_URL` 就必然不同(本地 `http://localhost:3000`、线上是公网地址),
+所以 `env:push` **默认跳过** `BETTER_AUTH_URL` / `DATABASE_URL` / `REDIS_URL` 三项 ——
+否则本地跑一次 push 就会把线上地址覆盖成 localhost,线上登录立刻报 `Invalid origin`。
+真要改线上的这三项,就直接在表格里改。
+
+第一次把服务器 `.env` 灌进表格时,**以服务器为准**反着推一次最稳:
+
+```bash
+ssh ubuntu@111.231.166.169 'cd /opt/opentv && docker run --rm --user "$(id -u):$(id -g)" \
+  -v "$PWD:/w" -w /w node:22-bookworm-slim node scripts/feishu-env.mjs push --dry'
+```
+
+看清楚差异再把 `--dry` 换成 `--write`。(我第一次是从本机推的,结果把 `POSTGRES_PASSWORD`
+抄错了 4 个字符——那个值一错,应用就连不上数据库。以服务器为准就不会有这种事。)
 
 **在服务器上**改一处:
 
@@ -430,9 +461,13 @@ docker compose logs --tail=100 app   # 看最近 100 行
 # 备份数据库(建议加个 crontab 每天跑)
 docker compose exec db pg_dump -U postgres opentv > backup-$(date +%F).sql
 
-# 改配置:改飞书表格 → 服务器上重新拉 → 重启
-npm run env:pull -- --write && docker compose up -d app
-#（服务器没装 node 就直接 nano .env)
+# 改配置:改飞书表格 → 推一次空提交触发部署(部署时会自动拉表格)
+#   git commit --allow-empty -m "chore: 刷新线上配置" && git push
+# 不想走 CI、想立刻生效的话,在服务器上手动跑一遍部署脚本:
+#   cd /opt/opentv && bash docker/deploy.sh
+# 只想看表格会改什么(不落盘):
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/w" -w /w \
+  node:22-bookworm-slim node scripts/feishu-env.mjs pull --dry
 
 # 迁移状态(正常情况不用手动跑迁移)
 docker compose exec app node ./node_modules/prisma/build/index.js migrate status

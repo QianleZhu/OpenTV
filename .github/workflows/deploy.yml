@@ -111,6 +111,7 @@ jobs:
             --exclude '.git' \
             --exclude '.env' \
             --exclude '.env.bak*' \
+            --exclude '.feishu.env' \
             --exclude 'node_modules' \
             --exclude '.claude' \
             --exclude '.next' \
