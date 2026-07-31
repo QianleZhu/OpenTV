@@ -41,7 +41,15 @@ export const POST = withProjectAi(async (request, { projectId }) => {
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       let closed = false
-      const send = (event: PipelineEvent | { type: "error"; message: string }) => {
+      const send = (
+        event:
+          | PipelineEvent
+          | { type: "error"; message: string }
+          // 管线每存一次库就把新版本号回传:客户端据此刷新它的乐观锁 baseVersion。
+          // 不回传的话,客户端的 baseVersion 停在页面加载那一刻,而这边每存一次就把
+          // updatedAt 推新 —— 客户端之后每次自动保存都必然 409(实测刷屏)。
+          | { type: "saved"; version: string },
+      ) => {
         if (closed) return
         try {
           controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"))
@@ -56,11 +64,12 @@ export const POST = withProjectAi(async (request, { projectId }) => {
       const persist = async (scenes: VideoDoc["scenes"], characters: VideoDoc["characters"]) => {
         const doc: VideoDoc = { ...base, scenes, characters }
         try {
-          await prisma.workflow.upsert({
+          const saved = await prisma.workflow.upsert({
             where: { projectId },
             update: { doc, docVersion: doc.version },
             create: { projectId, doc, docVersion: doc.version },
           })
+          send({ type: "saved", version: saved.updatedAt.toISOString() })
         } catch (error) {
           console.error("[workflow/generate] 落库失败:", error)
           send({ type: "warn", message: "这一步的结果没能存进数据库(界面上仍然可见)" })

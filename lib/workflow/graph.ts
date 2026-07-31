@@ -50,7 +50,9 @@ import {
 const MAX_REVISIONS = 1
 
 /// 生图并发。**必须小** —— 供应商有并发限制,而且一次打十几个请求出错就是一大片。
-const IMAGE_CONCURRENCY = 3
+/// 从 3 降到 2:实测一批 9 张挂了 4 张,说明 3 并发已经在撞限流。
+/// 慢一点总好过一半的图要重跑(重跑一样花钱花时间)。
+const IMAGE_CONCURRENCY = 2
 
 /* ── 进度事件 ── */
 
@@ -335,6 +337,7 @@ async function castCharacters(state: PipelineState): Promise<Partial<PipelineSta
       state.onEvent({ type: "characterSheet", characterId: c.id, url })
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
+      console.error(`[workflow] 角色「${c.name}」定妆图最终失败:`, error)
       // 定妆图失败不中断:退回纯文生图,代价是这个角色的形象会飘
       state.onEvent({
         type: "warn",
@@ -407,6 +410,8 @@ async function images(state: PipelineState): Promise<Partial<PipelineState>> {
           // 单张失败不拖垮整条:该幕留空,渲染器显示「配图待生成」占位。
           // 这是 spec §3.5 说的「降级替代」在这条管线上的具体落地。
           const reason = error instanceof Error ? error.message : String(error)
+          // 服务端也记一笔:只推 warn 给前端的话,日志里查不到任何线索
+          console.error(`[workflow] 第 ${i + j + 1} 幕配图最终失败:`, error)
           state.onEvent({
             type: "warn",
             message: `第 ${i + j + 1} 幕配图失败(该幕暂时无图):${reason}`,

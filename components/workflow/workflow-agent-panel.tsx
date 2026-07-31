@@ -28,6 +28,8 @@ export function WorkflowAgentPanel({
   onSceneImage,
   onCharacters,
   onCharacterSheet,
+  onSaved,
+  onRunningChange,
 }: {
   projectId: string
   doc: VideoDoc
@@ -35,6 +37,8 @@ export function WorkflowAgentPanel({
   onSceneImage: (sceneId: string, url: string) => void
   onCharacters: (characters: Character[]) => void
   onCharacterSheet: (characterId: string, url: string) => void
+  onSaved: (version: string) => void
+  onRunningChange: (running: boolean) => void
 }) {
   const [input, setInput] = useState("")
   const [applied, setApplied] = useState<Set<string>>(new Set())
@@ -77,6 +81,8 @@ export function WorkflowAgentPanel({
         onSceneImage={onSceneImage}
         onCharacters={onCharacters}
         onCharacterSheet={onCharacterSheet}
+        onSaved={onSaved}
+        onRunningChange={onRunningChange}
       />
 
       <div ref={listRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">

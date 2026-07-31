@@ -20,6 +20,7 @@ type PipelineEvent =
   | { type: "image"; sceneId: string; url: string }
   | { type: "warn"; message: string }
   | { type: "done"; scenes: Scene[]; characters: Character[] }
+  | { type: "saved"; version: string }
   | { type: "error"; message: string }
 
 /// 目标时长档位。先做 1 分钟验证形态 —— 一集 7 分钟意味着几十张图,
@@ -37,6 +38,8 @@ export function GeneratePanel({
   onSceneImage,
   onCharacters,
   onCharacterSheet,
+  onSaved,
+  onRunningChange,
 }: {
   projectId: string
   doc: VideoDoc
@@ -44,6 +47,10 @@ export function GeneratePanel({
   onSceneImage: (sceneId: string, url: string) => void
   onCharacters: (characters: Character[]) => void
   onCharacterSheet: (characterId: string, url: string) => void
+  /// 管线每存一次库就回传新版本号 —— 客户端据此刷新乐观锁的 baseVersion
+  onSaved: (version: string) => void
+  /// 生成期间服务端是唯一写者,让工作台把自动保存让出去(否则两边抢同一行,必 409)
+  onRunningChange: (running: boolean) => void
 }) {
   const [topic, setTopic] = useState("")
   const [targetSeconds, setTargetSeconds] = useState(60)
@@ -59,6 +66,7 @@ export function GeneratePanel({
     const t = topic.trim()
     if (!t || running) return
     setRunning(true)
+    onRunningChange(true)
     setLog([])
     const controller = new AbortController()
     abortRef.current = controller
@@ -112,6 +120,9 @@ export function GeneratePanel({
             case "characterSheet":
               onCharacterSheet(event.characterId, event.url)
               break
+            case "saved":
+              onSaved(event.version)
+              break
             case "image":
               onSceneImage(event.sceneId, event.url)
               break
@@ -137,6 +148,7 @@ export function GeneratePanel({
       }
     } finally {
       setRunning(false)
+      onRunningChange(false)
       abortRef.current = null
     }
   }

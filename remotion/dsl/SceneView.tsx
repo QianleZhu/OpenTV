@@ -49,6 +49,13 @@ export function SceneView({
         <AbsoluteFill style={{ overflow: "hidden" }}>
           <Img
             src={resolveSrc(scene.imageUrl)}
+            // 生成过程中文档每来一张图就整体重渲,<Img> 的 decode() 会在元素被换掉时
+            // 以 EncodingError 拒绝(图本身是好的,只是解码被打断)。
+            // maxRetries 让它自己重来;onError 兜住,避免这种瞬时错误把预览打崩。
+            maxRetries={2}
+            onError={() => {
+              /* 预览期的瞬时解码失败,下一帧会重试;真的坏图会显示为空,不该中断整个 Player */
+            }}
             style={{
               width: "100%",
               height: "100%",

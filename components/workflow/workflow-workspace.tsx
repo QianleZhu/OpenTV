@@ -38,6 +38,8 @@ export function WorkflowWorkspace({
   )
   const [agentOpen, setAgentOpen] = useState(true)
   const [saveState, setSaveState] = useState<SaveState>("idle")
+  /// 生成管线是否在跑。跑的时候服务端是唯一写者,客户端让出自动保存。
+  const [generating, setGenerating] = useState(false)
   const toast = useToast()
 
   const versionRef = useRef(initialVersion)
@@ -81,15 +83,19 @@ export function WorkflowWorkspace({
     [projectId, toast],
   )
 
-  // 防抖自动保存
+  // 防抖自动保存。
+  //
+  // ⚠️ 生成期间必须让出写权:那时服务端管线是唯一写者(它每完成一步就存一次库),
+  // 客户端如果也存,两边就在抢同一行 —— 而客户端的 baseVersion 停在页面加载那一刻,
+  // 于是每次自动保存都必然 409(实测会刷屏)。管线结束后客户端再接管。
   useEffect(() => {
-    if (!dirtyRef.current) return
+    if (!dirtyRef.current || generating) return
     if (timerRef.current) clearTimeout(timerRef.current)
     timerRef.current = setTimeout(() => void save(doc), SAVE_DEBOUNCE_MS)
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current)
     }
-  }, [doc, save])
+  }, [doc, save, generating])
 
   const updateDoc = useCallback((next: VideoDoc) => {
     dirtyRef.current = true
@@ -121,6 +127,20 @@ export function WorkflowWorkspace({
   const applyCharacters = useCallback((characters: Character[]) => {
     dirtyRef.current = true
     setDoc((prev) => ({ ...prev, characters }))
+  }, [])
+
+  // 管线每存一次库就回传新版本号 —— 不接住的话客户端的 baseVersion 会一直是旧的,
+  // 生成结束后第一次手改就 409。
+  const acceptVersion = useCallback((version: string) => {
+    versionRef.current = version
+    setSaveState("saved")
+  }, [])
+
+  // 生成结束时把 dirty 清掉:那期间的所有改动都是服务端写的,已经在库里了,
+  // 客户端不需要再存一次(存了反而是拿本地状态去覆盖服务端的权威版本)。
+  const handleRunningChange = useCallback((running: boolean) => {
+    setGenerating(running)
+    if (!running) dirtyRef.current = false
   }, [])
 
   // 定妆图逐张回填。同样用函数式 setState:多张几乎同时到,闭包里的旧 doc 会覆盖前一张。
@@ -173,6 +193,8 @@ export function WorkflowWorkspace({
               onSceneImage={applySceneImage}
               onCharacters={applyCharacters}
               onCharacterSheet={applyCharacterSheet}
+              onSaved={acceptVersion}
+              onRunningChange={handleRunningChange}
             />
           </aside>
         )}
