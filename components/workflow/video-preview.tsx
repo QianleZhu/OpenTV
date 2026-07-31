@@ -1,0 +1,114 @@
+"use client"
+
+// 右侧预览区:Remotion Player + 时间轴读数 + 段落条。
+//
+// 「逐渐成片」的实现方式:文档一变 → 重新编译出时间轴 → Player 作为 props 收到新值 →
+// 立刻重渲。不需要重新导出 mp4,所以改一个字的反馈是毫秒级的(导出是分钟级)。
+import { useMemo, useState } from "react"
+import dynamic from "next/dynamic"
+import { compile, timelineSeconds } from "@/lib/video-dsl/compile"
+import { ASPECT_SIZE, type VideoDoc } from "@/lib/video-dsl/schema"
+import { cn } from "@/lib/utils"
+
+const VideoPlayerStage = dynamic(() => import("./video-player-stage"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-full w-full items-center justify-center text-xs text-muted-foreground">
+      正在加载预览…
+    </div>
+  ),
+})
+
+export function VideoPreview({
+  doc,
+  selectedSceneId,
+  onSelectScene,
+}: {
+  doc: VideoDoc
+  selectedSceneId: string | null
+  onSelectScene: (id: string) => void
+}) {
+  const [frame, setFrame] = useState(0)
+
+  // 编译是纯函数,所以这里可以放心 memo:同一份文档永远得到同一条时间轴,
+  // 也保证「预览看到的」和「将来导出的」必然一致。
+  const timeline = useMemo(() => compile(doc), [doc])
+  const { width, height } = ASPECT_SIZE[doc.aspect]
+
+  const playingId = useMemo(() => {
+    const hit = timeline.scenes.find(
+      (s) => frame >= s.fromFrame && frame < s.fromFrame + s.durationInFrames,
+    )
+    return hit?.id ?? null
+  }, [timeline, frame])
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      {/* 播放器:按画幅比例居中,竖屏时限高避免撑爆布局 */}
+      <div className="flex min-h-0 flex-1 items-center justify-center">
+        <div
+          className="overflow-hidden rounded-xl border border-border bg-black shadow-sm"
+          style={{ aspectRatio: `${width} / ${height}`, maxHeight: "100%", maxWidth: "100%" }}
+        >
+          {timeline.scenes.length > 0 ? (
+            <VideoPlayerStage timeline={timeline} onFrame={setFrame} />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center px-8 text-center text-xs leading-relaxed text-white/50">
+              还没有段落。
+              <br />
+              让左边的 Agent 帮你写,或点下面的「加一段」。
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 时间轴读数 */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border bg-card px-3 py-2 font-mono text-[11px] text-muted-foreground">
+        <span>
+          第 <span className="font-semibold text-vermilion">{(frame / timeline.fps).toFixed(2)}</span> s
+          / 共 {timelineSeconds(timeline).toFixed(2)} s
+        </span>
+        <span>
+          帧 {frame} / {timeline.durationInFrames}
+        </span>
+        <span>
+          {width}×{height} @ {timeline.fps}fps
+        </span>
+        <span>{timeline.scenes.length} 段</span>
+      </div>
+
+      {/* 段落条:按时长占比排布,点一下选中该段去编辑。正在播的那段高亮。 */}
+      {timeline.scenes.length > 0 && (
+        <div className="flex gap-1">
+          {timeline.scenes.map((s) => (
+            <button
+              key={s.id}
+              onClick={() => onSelectScene(s.id)}
+              title={s.title || s.id}
+              style={{ flexGrow: s.durationInFrames, flexBasis: 0 }}
+              className={cn(
+                "group relative h-9 min-w-0 overflow-hidden rounded-md border px-2 text-left text-[10px] transition-colors",
+                s.id === selectedSceneId
+                  ? "border-vermilion bg-vermilion/10 text-vermilion"
+                  : "border-border bg-card text-muted-foreground hover:border-foreground/20 hover:text-ink",
+              )}
+            >
+              <span className="block truncate leading-9">{s.title || "(无标题)"}</span>
+              {/* 正在播放的进度条 */}
+              {s.id === playingId && (
+                <span
+                  aria-hidden
+                  className="absolute inset-x-0 bottom-0 h-0.5 bg-vermilion"
+                  style={{
+                    transform: `scaleX(${Math.min(1, (frame - s.fromFrame) / s.durationInFrames)})`,
+                    transformOrigin: "left",
+                  }}
+                />
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

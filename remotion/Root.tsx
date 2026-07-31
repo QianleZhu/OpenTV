@@ -4,6 +4,9 @@ import { Composition } from "remotion"
 import { PromoVideo } from "./PromoVideo"
 import { SubtitleShowcase } from "./SubtitleShowcase"
 import { totalDurationInFrames, type PromoVideoProps } from "./schema"
+import { DslVideo } from "./dsl/DslVideo"
+import { compile } from "@/lib/video-dsl/compile"
+import { defaultVideoDoc } from "@/lib/video-dsl/schema"
 
 // 仅用于 Remotion Studio 预览的示例入参（真实渲染由 lib/video/render.ts 传入）。
 // 故意【不】填 videoSrc：片段走动态占位画面，这样在本地代理挡外网时也能离线预览
@@ -62,6 +65,26 @@ export function RemotionRoot() {
           fps: props.fps,
         })}
       />
+      {/* DSL 解释器:生产形态的通用合成。所有走 Video DSL 的视频类型都用它,
+          不为每种类型复制模板(类型差异在 LangGraph 图和风格包里,不在这)。
+          尺寸/时长全部由编译出的时间轴决定,所以 calculateMetadata 里再编译一次。 */}
+      <Composition
+        id="DslVideo"
+        component={DslVideo}
+        defaultProps={{ timeline: compile(defaultVideoDoc()) }}
+        // 静态兜底(类型要求);真实值由 calculateMetadata 覆盖
+        durationInFrames={210}
+        fps={30}
+        width={1080}
+        height={1920}
+        calculateMetadata={({ props }) => ({
+          durationInFrames: props.timeline.durationInFrames,
+          fps: props.timeline.fps,
+          width: props.timeline.width,
+          height: props.timeline.height,
+        })}
+      />
+
       {/* 高级字幕(黑金)展示合成:16:9,纯代码渲染可离线预览字幕样式 */}
       <Composition
         id="SubtitleShowcase"

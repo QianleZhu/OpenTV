@@ -382,6 +382,7 @@ model Project {
   chatSessions ChatSession[]
   agentConfigs AgentConfig[]
   canvas       Canvas?
+  workflow     Workflow?
   storyboards  Storyboard[]
 
   @@index([organizationId, deletedAt])
@@ -412,6 +413,35 @@ model Canvas {
   updatedAt DateTime @updatedAt
 
   @@map("canvas")
+}
+
+/// 工作流(生产形态:一个项目一份视频文档,1:1——和 Canvas 对称)。
+/// 存的是 **Video DSL 的语义层文档**(lib/video-dsl/schema.ts),不是渲染器入参:
+/// 没有帧号、没有 Remotion 概念,所以将来换渲染器这张表不用动。
+/// 见 docs/specs/2026-07-29-production-pipeline-design.md。
+model Workflow {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属项目 ID（1:1）
+  projectId String @unique
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  /// 视频文档(Video DSL):{ version, title, aspect, style, scenes[] }
+  doc Json
+
+  /// 文档 schema 版本。冗余在列上(doc.version 里也有一份)是为了能直接按版本查/迁移,
+  /// 不用把整个 JSON 拉出来解析。这份文档会活得比 schema 久。
+  docVersion Int @default(1)
+
+  /// 创建时间
+  createdAt DateTime @default(now())
+
+  /// 最后更新时间。同时充当乐观锁的 baseVersion(与 canvas 保存同一套做法)
+  updatedAt DateTime @updatedAt
+
+  @@map("workflow")
 }
 
 /// 风格 = 一组技巧的「命名捆绑 + 每步默认选择」(组织级)。
