@@ -350,44 +350,83 @@ APP_IMAGE=opentv-app:abc123def456 docker compose up -d app # 换成你要的那�
 
 ---
 
-## 阶段 5 · 上域名 + HTTPS(建议做)
+## 阶段 5 · 上域名 + HTTPS
 
-### 要不要装 nginx?
+### 5.0 先备案,这是硬门槛(中国大陆服务器)
+
+**没备案就别往下做。** 腾讯云官方原文:托管于中国境内服务器的网站需完成备案,
+**「不论设置哪个端口都能被监测到」** —— 判定依据是「域名 + 境内服务器」,
+换个非标端口绕不过去。未备案的域名访问会被拦截,Caddy 走 80 端口申请证书也会一直失败。
+
+- 入口:腾讯云控制台搜「备案」,免费代办,一般 1-20 个工作日
+- 需要:主体证件(个人身份证 / 企业营业执照),且服务器满足最短购买时长
+- `.fans` **可以备案** —— 工信部已批复 ZDNS 为该顶级域的注册管理机构,
+  各云厂商的可备案后缀清单里有它
+
+备案期间继续用 `http://IP:3000` 访问,不受影响。
+
+### 5.1 要不要装 nginx?
 
 | 情况 | 要不要反代 |
 | --- | --- |
 | 现在这样直连 `http://IP:3000` | **不用**。Next 自己听 3000,装 nginx 只是多一层 |
-| 要上域名 + HTTPS | **要一层**,但推荐 **Caddy** 而不是 nginx——证书自动申请和续期,配置三行 |
-| 80 端口还要给别的服务用 / 你已经很熟 nginx | 用 nginx 也行,但有四处必须改,见下面「用 nginx 的话」 |
+| 要上域名 + HTTPS | **要一层**,推荐 **Caddy**——证书自动申请和续期 |
+| 80 端口还要给别的服务用 / 你已经很熟 nginx | 用 nginx 也行,但有四处必须改,见「方案 B」 |
 
 反代**不解决**性能问题:Next 自己就能扛住这点流量,瓶颈在渲染的内存,不在 HTTP 层。
 它解决的是三件事:HTTPS、隐藏 3000 端口、以后想加别的服务时能共用 80/443。
 
-### 方案 A(推荐):Caddy
+### 5.2 方案 A(推荐):Caddy —— 已经配好了,备案通过后三步切换
 
-自动申请并续期证书:
+Caddy 已经作为一个 **compose service** 写在仓库里了(`docker-compose.yml` 的 `caddy` +
+`docker/Caddyfile`),但挂在 `profiles: ["web"]` 下面,**默认不启动**。备案通过后:
+
+**第 1 步:安全组放行 80 / 443**(腾讯云控制台,和之前放行 3000 一样)。
+先别急着收掉 3000 —— 等 HTTPS 确认能用了再收,不然出问题就没有后路了。
+
+**第 2 步:在飞书表格里加/改这几行**(线上配置的唯一事实来源就是那张表):
+
+| key | value |
+| --- | --- |
+| `COMPOSE_PROFILES` | `web` |
+| `SITE_DOMAIN` | `opentv.fans` |
+| `ACME_EMAIL` | 你的邮箱(证书过期提醒,可留空) |
+| `BETTER_AUTH_URL` | `https://opentv.fans` ← **必须改** |
+
+> ⚠️ `BETTER_AUTH_URL` 是登录的可信来源白名单。不改的话从新域名登录会被判
+> `Invalid origin` 直接 403(这个坑在本地验证时踩过一次)。
+
+**第 3 步:触发一次部署**
 
 ```bash
-sudo apt install -y caddy
-sudo tee /etc/caddy/Caddyfile > /dev/null <<'EOF'
-你的域名.com {
-    reverse_proxy 127.0.0.1:3000
-}
-EOF
-sudo systemctl restart caddy
+git commit --allow-empty -m "chore: 启用域名 + HTTPS" && git push
 ```
 
-然后:
+部署脚本会自动拉表格生成新 `.env`,发现 `COMPOSE_PROFILES=web` 就把 Caddy 一起拉起来
+(还会先检查 `SITE_DOMAIN` 有没有填,没填直接报错退出,不会起一个签不到证书的 Caddy)。
 
-1. 域名解析 A 记录指向 `111.231.166.169`
-2. 安全组放行 **80 / 443**,把 **3000 收掉**(只让 Caddy 对外)
-3. `.env` 的 `BETTER_AUTH_URL` 改成 `https://你的域名.com`
-4. `docker compose up -d app` 重启生效
+**确认**:
 
-> ⚠️ 第 3 步必须做。`BETTER_AUTH_URL` 是登录的可信来源白名单,不改的话从新域名登录会被判
-> `Invalid origin` 直接 403(这个坑我在本地验证时踩过一次)。
+```bash
+curl -sI https://opentv.fans | head -3          # 200,且是 https
+curl -sI http://opentv.fans | grep -i location  # 自动跳 https
+curl -sI https://www.opentv.fans | grep -i location  # 301 到裸域
+ssh ubuntu@111.231.166.169 'cd /opt/opentv && docker compose logs --tail=30 caddy'
+```
 
-### 方案 B:用 nginx 的话
+第一次签证书要几十秒。日志里出现 `certificate obtained successfully` 就成了。
+
+**都正常之后再把安全组里的 3000 删掉**,只留 80/443。
+
+几个已经替你处理好的细节:
+
+- **证书持久化**:`caddydata` 卷。不持久化的话每次重建容器都重新签发,
+  很快撞上 Let's Encrypt 的频率限制(每周 5 次/域名)
+- **`X-Forwarded-Proto` / `X-Forwarded-Host`**:better-auth 判断 origin、Next 生成绝对 URL 都要用
+- **上传体积上限 200MB**:默认值太小,传视频素材会直接失败
+- **www 301 到裸域**:两个 origin 会让登录 cookie 分裂
+
+### 5.3 方案 B:用 nginx 的话
 
 nginx 的默认值对**这个**应用有四处不合适,不改会出「看起来像 bug 其实是代理」的毛病:
 
@@ -506,3 +545,6 @@ docker system prune -af                   # 核选项:删掉所有未使用镜�
 | CI 的「部署」步失败 | `SSH_KEY` 贴少了 BEGIN/END 行、服务器没授权这把公钥,或 `/opt/opentv/.env` 没放 |
 | 部署时构建失败且日志有 OOM | workflow 会自动停掉 app 腾内存重试一次;还失败就 SSH 上去 `docker compose build app` 看真实报错 |
 | 磁盘满导致构建报 `input/output error` | 不是代码问题。`docker builder prune -f` 清构建缓存 |
+| 域名打不开、但 IP:3000 能开 | 十有八九是**没备案**(境内服务器,换端口也没用);其次查安全组 80/443 和 DNS |
+| Caddy 一直签不到证书 | 80 端口不通(安全组/备案),或 `SITE_DOMAIN` 和实际解析的域名对不上 |
+| 换域名后登录 403 `Invalid origin` | 飞书表格里的 `BETTER_AUTH_URL` 没跟着改成 `https://你的域名` |

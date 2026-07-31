@@ -46,6 +46,16 @@ else
   echo "· 没有 .feishu.env,跳过(用服务器上现有的 .env)"
 fi
 
+# 启用了 web profile(Caddy)就必须有域名,否则 Caddy 起来也不知道给谁签证书。
+# compose 里不能用 ${SITE_DOMAIN:?} 强制——那会让整份文件插值失败,连 up -d app 都跑不了。
+if grep -qE '^COMPOSE_PROFILES=.*web' .env 2>/dev/null; then
+  if ! grep -qE '^SITE_DOMAIN=["'\'']?[^"'\''[:space:]]+' .env 2>/dev/null; then
+    echo "✗ .env 里启用了 COMPOSE_PROFILES=web,但没设 SITE_DOMAIN。去飞书表格补上再部署。"
+    exit 1
+  fi
+  echo "· 已启用 web profile(Caddy),域名 $(sed -n 's/^SITE_DOMAIN=["'\'']\{0,1\}\([^"'\'']*\).*/\1/p' .env | head -1)"
+fi
+
 say "构建镜像"
 # 先在旧容器还跑着的情况下构建(乐观路径:零停机)。
 # 4GB 机器上 next build 峰值约 2.6GB(实测可用内存最低点 961MB),够但不宽裕;
@@ -66,8 +76,10 @@ if [ "$SHORT_SHA" != "manual" ]; then
 fi
 
 say "切到新版本"
-# 容器 entrypoint 会先跑 prisma migrate deploy 再起服务
-docker compose up -d app || exit 1
+# 容器 entrypoint 会先跑 prisma migrate deploy 再起服务。
+# 不带服务名 = 连 caddy 也一起拉起(前提是 .env 里设了 COMPOSE_PROFILES=web);
+# 没启用 web profile 时它不存在,这行的效果和 `up -d app` 一样。
+docker compose up -d || exit 1
 
 say "等健康检查转绿(最多 150 秒)"
 for i in $(seq 1 50); do

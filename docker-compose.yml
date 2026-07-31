@@ -77,6 +77,33 @@ services:
       redis:
         condition: service_healthy
 
+  # 域名 + HTTPS。默认**不启动**:profiles 里的服务只有显式启用才会跑。
+  # 启用 = 在 .env(飞书表格)里加 COMPOSE_PROFILES=web,并填好 SITE_DOMAIN。
+  # ⚠️ 中国大陆服务器要先完成 ICP 备案,否则 80/443 被拦,Caddy 签不到证书。
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2-alpine}
+    profiles: ["web"]
+    restart: unless-stopped
+    environment:
+      # 这里不能用 ${SITE_DOMAIN:?...} 强制必填:compose 是整份文件先做变量插值的,
+      # 哪怕 caddy 没启用也会报错,连 `up -d app` 都跑不了(试过,直接把部署卡死)。
+      # 必填检查放在 docker/deploy.sh 里——那儿才能给出有用的报错。
+      SITE_DOMAIN: ${SITE_DOMAIN:-}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      # 证书必须持久化:不然每次重建容器都重新签发,很快会撞上 Let's Encrypt 的频率限制
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on:
+      - app
+
 volumes:
   pgdata:
   redisdata:
+  caddydata:
+  caddyconfig:
