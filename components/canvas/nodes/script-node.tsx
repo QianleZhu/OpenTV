@@ -10,6 +10,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react"
 import { NodeToolbar, Position, useNodeConnections, useNodesData, useReactFlow, type Edge, type Node, type NodeProps } from "@xyflow/react"
 import { ArrowRight, ArrowUp, Check, ChevronDown, Clapperboard, FileText, Image as ImageIcon, Images, Languages, List, Loader2, Palette, ScrollText, Sparkles, User, Wand2, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { uid } from "@/lib/uid"
 import { modelOptions } from "@/lib/ai/model-registry"
 import type { AssetKind, ScriptAsset, ScriptData, Shot, StepSkills, StoryboardRecord } from "@/lib/script/types"
 import { collectAssetRefs } from "@/lib/script/refs"
@@ -291,7 +292,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const addAssetHandler = async (kind: AssetKind): Promise<string> => {
     const label = kind === "character" ? "人物" : kind === "scene" ? "场景" : "道具"
     const newAsset: ScriptAsset = {
-      id: `a-${crypto.randomUUID().slice(0, 8)}`,
+      id: `a-${uid().slice(0, 8)}`,
       kind,
       name: `新${label}`,
       description: "",
@@ -372,7 +373,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     const rows = Math.ceil(assets.length / cols)
     const shellW = GAP + cols * (IMG_W + GAP)
     const shellH = HEAD + rows * (IMG_H + GAP) + GAP
-    const shellId = crypto.randomUUID()
+    const shellId = uid()
     const nodes: Node[] = [
       {
         id: shellId,
@@ -386,7 +387,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     const edges: Edge[] = []
     const map: Record<string, string> = {}
     assets.forEach((a, i) => {
-      const nid = crypto.randomUUID()
+      const nid = uid()
       map[a.id] = nid
       nodes.push({
         id: nid,
@@ -421,7 +422,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     const ch = kind === "frames" ? IMG_H : VID_H
     const shellW = GAP + cols * (cw + GAP)
     const shellH = HEAD + rows * (ch + GAP) + GAP
-    const shellId = crypto.randomUUID()
+    const shellId = uid()
     const nodes: Node[] = [
       {
         id: shellId,
@@ -434,7 +435,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     ]
     const edges: Edge[] = [{ id: `e-${id}-${shellId}`, source: id, target: shellId, type: "flow", zIndex: -1 }]
     shots.forEach((s, i) => {
-      const nid = crypto.randomUUID()
+      const nid = uid()
       nodes.push({
         id: nid,
         // 分镜图=图片节点、分镜视频=视频节点(shotId 绑定 → 读写 Storyboard 记录)
@@ -466,7 +467,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       return
     }
     const pos = getNode(id)?.position ?? { x: 0, y: 0 }
-    const textId = crypto.randomUUID()
+    const textId = uid()
     addNodes({
       id: textId,
       type: "text",

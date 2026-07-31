@@ -56,6 +56,7 @@ import {
   Wand2,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { uid } from "@/lib/uid"
 import { modelOptions, videoModelOptions, videoDurationRange } from "@/lib/ai/model-registry"
 import { anchorPrompt, collectAssetRefs, refUrls } from "@/lib/script/refs"
 import { useCanvas, uploadMedia } from "../canvas-context"
@@ -403,7 +404,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   function duplicate() {
     const pos = getNode(id)?.position ?? { x: 0, y: 0 }
     addNodes({
-      id: crypto.randomUUID(),
+      id: uid(),
       type: kind,
       position: { x: pos.x + 40, y: pos.y + 40 },
       data: { ...d, scriptNodeId: undefined, assetId: undefined, shotId: undefined },
@@ -444,7 +445,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
     if (!url) return
     setMenu(null)
     const pos = getNode(id)?.position ?? { x: 0, y: 0 }
-    const newId = crypto.randomUUID()
+    const newId = uid()
     addNodes({
       id: newId,
       type: "image",

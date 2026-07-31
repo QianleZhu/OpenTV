@@ -21,6 +21,7 @@ import {
 import "@xyflow/react/dist/style.css"
 import { ArrowLeft, ChevronLeft, ChevronRight, Clock, FolderOpen, Plus, Sparkles, Upload } from "lucide-react"
 import { animate, stagger } from "animejs"
+import { uid } from "@/lib/uid"
 import { CanvasAgentPanel } from "./canvas-agent-panel"
 import { AssetLibrary } from "./asset-library"
 import { CanvasContext, uploadMedia } from "./canvas-context"
@@ -193,7 +194,7 @@ function CanvasInner({
       const position = rf.screenToFlowPosition(
         screen ?? { x: window.innerWidth / 2 - 200, y: window.innerHeight / 2 - 120 },
       )
-      const node: Node = { id: crypto.randomUUID(), type, position, data: { ...cat.defaultData } }
+      const node: Node = { id: uid(), type, position, data: { ...cat.defaultData } }
       // 文本节点可缩放:给个初始尺寸作 NodeResizer 基准(其余节点内容自适应)
       if (type === "text") {
         node.width = 340
@@ -226,7 +227,7 @@ function CanvasInner({
         setNodes((nds) => [
           ...nds,
           {
-            id: crypto.randomUUID(),
+            id: uid(),
             type: r.kind,
             position,
             // uploaded: 纯上传的展示节点(非 AI 生成节点),不显示提示词/模型 composer
@@ -559,7 +560,7 @@ function CanvasInner({
             setNodes((nds) => [
               ...nds,
               {
-                id: crypto.randomUUID(),
+                id: uid(),
                 type: item.kind,
                 position,
                 // 从资产库放入 = 展示节点(uploaded,不带生成 composer)
