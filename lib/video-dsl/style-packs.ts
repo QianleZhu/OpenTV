@@ -11,6 +11,12 @@ import type { StylePack } from "./schema"
 
 export interface StylePackSpec {
   label: string
+  /// 这个风格用哪个生图模型(模型注册表里的**规范 ID**,不是供应商 ID)。
+  ///
+  /// 为什么模型选择属于风格包:风格包定义「应该长什么样」,而哪个模型最擅长渲染那种
+  /// 长相是同一件事的一部分。漫画风用 Gemini 系(擅长插画/动漫);写实摄影风用
+  /// gpt-image-2(指令跟随强)。
+  imageModel: string
   /// 一句话说明,给 UI 显示
   hint: string
   /// 写文案时的口吻约束(拼进文案生成的 system)
@@ -65,6 +71,9 @@ const BANNED_ILLUSTRATION = [
 export const STYLE_PACK_SPECS: Record<StylePack, StylePackSpec> = {
   webtoon: {
     label: "漫画风",
+    // 实测 gpt-image-2 在这个题材上大面积失败(校园/未成年人),而且它的写实倾向
+    // 本来也和韩漫风冲突。换 Gemini 系生图,它对插画/动漫风的表现更好。
+    imageModel: "nano-banana-pro",
     hint: "韩漫插画 + 厚描边大字幕。第二人称代入式故事。",
     tone: [
       "口吻:**第二人称**,把观众当主角——「你」怎么样,而不是「他」怎么样。",
@@ -85,6 +94,7 @@ export const STYLE_PACK_SPECS: Record<StylePack, StylePackSpec> = {
 
   news: {
     label: "资讯风",
+    imageModel: "gpt-image-2",
     hint: "近黑底 + 白字 + 一条蓝线。严肃,信息密度高。",
     tone: [
       "口吻:克制、准确、像一个不煽情的记者。",
@@ -108,6 +118,7 @@ export const STYLE_PACK_SPECS: Record<StylePack, StylePackSpec> = {
 
   minimal: {
     label: "极简风",
+    imageModel: "gpt-image-2",
     hint: "米白底 + 近黑字。留白大,慢节奏。",
     tone: [
       "口吻:安静、有留白、像一段书摘旁边的注解。",

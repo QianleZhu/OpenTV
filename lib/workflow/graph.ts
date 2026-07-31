@@ -50,9 +50,11 @@ import {
 /// 反思上限。1 次足够去掉空话和长句,再多只是拖延迟(创作侧同一结论)。
 const MAX_REVISIONS = 1
 
-/// 生图并发。**必须小** —— 供应商有并发限制,而且一次打十几个请求出错就是一大片。
-/// 从 3 降到 2:实测一批 9 张挂了 4 张,说明 3 并发已经在撞限流。
-/// 慢一点总好过一半的图要重跑(重跑一样花钱花时间)。
+/// 生图并发。保守取 2:供应商有并发限制,一次打十几个请求出错就是一大片。
+///
+/// ⚠️ 更正一个先前的误判:曾把「9 张挂 4 张」归因为并发撞限流,但后来定妆图**串行**
+/// 跑也连失败,说明那批失败至少有一部分是确定性的(内容被拒),不是并发导致的。
+/// 并发留在 2 是出于稳妥,不是因为已经证明 3 会超限。
 const IMAGE_CONCURRENCY = 2
 
 /// 配音并发。比生图高一些:单句 TTS 比生图轻得多,但仍别打太满。
@@ -338,6 +340,7 @@ async function castCharacters(state: PipelineState): Promise<Partial<PipelineSta
         prompt: buildCharacterSheetPrompt(state.style, c.appearance || c.name),
         // 定妆图用方图:它只是参考,不进画面,方图对模型最友好
         aspect: "1:1",
+        model: stylePackSpec(state.style).imageModel,
       })
       c.sheetUrl = url
       state.onEvent({ type: "characterSheet", characterId: c.id, url })
@@ -408,6 +411,7 @@ async function images(state: PipelineState): Promise<Partial<PipelineState>> {
             prompt: buildImagePrompt(state.style, scene.imagePrompt),
             aspect: state.aspect,
             refUrls,
+            model: stylePackSpec(state.style).imageModel,
           })
           urls.set(scene.id, url)
           // 一张一张回吐 —— 这是「逐渐成片」的关键

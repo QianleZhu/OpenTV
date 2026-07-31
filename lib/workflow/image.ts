@@ -12,9 +12,12 @@ import { resolveModelId } from "@/lib/ai/model-registry"
 import { storageKeys } from "@/lib/storage/keys"
 import type { Aspect } from "@/lib/video-dsl/schema"
 
-/// 单张图最多试几次。实测一批 9 张里有 4 张一次就失败,靠重试把成功率拉上来。
+/// 单张图最多试几次。
+///
+/// ⚠️ 别把失败一概当成限流。实测定妆图**串行**跑照样连失败 3 次,说明至少有一类失败
+/// 是**确定性的**(同样的提示词重试多少次都失败)—— 多半是内容被模型策略拒掉。
+/// 重试只对瞬时故障有用;确定性失败要靠换模型 / 改提示词解决,所以次数不必给多。
 const MAX_ATTEMPTS = 3
-/// 退避基数(毫秒),按第几次线性放大。失败多是限流,立刻重来只会再撞一次。
 const RETRY_BACKOFF_MS = 1500
 
 /// 生一张图,返回可长期访问的 URL。
@@ -36,8 +39,8 @@ export async function generateSceneImage(
 
   const refs = (input.refUrls ?? []).filter((u) => typeof u === "string" && u.length > 0)
 
-  // 重试:实测一批 9 张里有 4 张失败,单次调用的成功率不够。
-  // 失败多是限流/瞬时错误,退避后重来通常就成 —— 这也是 spec §3.5 要求的「重试」。
+  // 重试(spec §3.5 要求的那条)。只救得了瞬时故障;确定性失败会原样失败三次,
+  // 这时日志里的 prompt 就是唯一线索。
   let lastError: unknown
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
@@ -58,9 +61,13 @@ export async function generateSceneImage(
       lastError = error
       // 服务端必须记一笔:之前只把 warn 推给前端,日志里什么都没有,
       // 失败了完全没法查是限流、内容审核还是超时。
+      // 把提示词一起打出来:供应商的失败文案是通用的(总在说「检查图片格式/URL」),
+      // 光看它分不清是**内容被拒**还是基建问题。看哪些提示词失败、哪些成功,才能判断。
       console.warn(
-        `[workflow/image] 第 ${attempt}/${MAX_ATTEMPTS} 次生图失败:`,
-        error instanceof Error ? error.message : error,
+        `[workflow/image] 第 ${attempt}/${MAX_ATTEMPTS} 次生图失败` +
+          ` [model=${resolveModelId("image", input.model)} size=${input.aspect} refs=${refs.length}]` +
+          `\n  prompt: ${input.prompt.slice(0, 220)}${input.prompt.length > 220 ? "…" : ""}` +
+          `\n  error: ${error instanceof Error ? error.message : String(error)}`,
       )
       if (attempt < MAX_ATTEMPTS) {
         await new Promise((r) => setTimeout(r, RETRY_BACKOFF_MS * attempt))
