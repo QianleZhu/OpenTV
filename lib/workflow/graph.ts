@@ -488,7 +488,12 @@ async function images(state: PipelineState): Promise<Partial<PipelineState>> {
             .filter((u): u is string => Boolean(u))
 
           const url = await generateSceneImage(state.projectId, {
-            prompt: buildImagePrompt(state.style, scene.imagePrompt),
+            // 台词原文一起喂给生图:画面必须画台词说的那个瞬间,这是「搭配」的最后一道保险
+            prompt: buildImagePrompt(
+              state.style,
+              scene.imagePrompt,
+              scene.kind === "hook" ? scene.headline : scene.lines.map((l) => l.text).join(" "),
+            ),
             aspect: state.aspect,
             refUrls,
             model: stylePackSpec(state.style).imageModel,

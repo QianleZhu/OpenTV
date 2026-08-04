@@ -148,8 +148,16 @@ export function stylePackSpec(style: StylePack): StylePackSpec {
 
 /// 场景图提示词:风格方向在前定调,具体内容在后。
 /// 顺序有讲究 —— 多数生图模型对提示词前段更敏感,调子必须先立住。
-export function buildImagePrompt(style: StylePack, subject: string): string {
-  return `${stylePackSpec(style).imageDirection}. Scene: ${subject.trim()}`
+///
+/// narration = 这一幕的台词原文(中文)。附在最后是**台词↔画面绑定的最后一道保险**:
+/// 分镜师的英文描述若漏了台词里的物件/动作,生图模型还能从台词本身把它捡回来
+/// (Gemini 系生图读中文语境没问题)。显式声明「不要把字画进图里」,别和 no text 禁令打架。
+export function buildImagePrompt(style: StylePack, subject: string, narration?: string): string {
+  const base = `${stylePackSpec(style).imageDirection}. Scene: ${subject.trim()}`
+  const lines = narration?.trim()
+  return lines
+    ? `${base}. This illustration accompanies this narration (depict what it describes, do NOT render any text in the image): "${lines}"`
+    : base
 }
 
 /// 定妆图提示词。生成一次,之后所有出场镜头都拿它当参考图 ——
