@@ -1,29 +1,40 @@
 "use client"
 
-// 工作流工作台:左 集列表 + Agent / 中 视频预览 / 右 幕编辑 + 节目设定。
+// 工作流工作台 —— 对话驱动的渐进式布局(v0 的模式):
+//
+//   这一集还是空的  →  只有对话,居中放大(先聊,聊成熟才开工)
+//   有内容 / 制作中 →  对话缩到左栏,中间视频预览,右栏节目设定
 //
 // ## 两个层次的状态,别混
 //   · 节目设定(show):画幅/风格/音色/角色库 —— **整档节目共享**,改它影响所有集
 //   · 这一集的文档(doc):幕和字幕 —— 只影响当前集
-// 两者分开保存(PATCH /show vs PUT /episodes/[id]),因为语义完全不同。
+// 两者分开保存(PATCH /show vs PUT /episodes/[id]),语义完全不同。
 //
-// 文档状态仍是唯一事实源:Agent 提议、人手改、管线回填,三条路都汇到同一个 setDoc。
+// 中间的预览消费的是**编译后的时间轴(L2)**,不直接读类型相关的文档结构 ——
+// 所以「一图配多句」只是当前类型的形状,换类型(比如 Seedance 片段)预览照常工作。
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import type { UIMessage } from "ai"
-import { ArrowLeft, Check, Loader2, PanelLeftClose, PanelLeftOpen, TriangleAlert } from "lucide-react"
+import {
+  ArrowLeft,
+  Check,
+  Loader2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  TriangleAlert,
+} from "lucide-react"
 import { useToast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
 import type { Character, Scene, ShowSettings, VideoDoc } from "@/lib/video-dsl/schema"
 import { EpisodeList, type EpisodeSummaryView } from "./episode-list"
 import { WorkflowAgentPanel } from "./workflow-agent-panel"
 import { VideoPreview } from "./video-preview"
-import { SceneEditor } from "./scene-editor"
+import { ShowSettingsPanel } from "./show-settings-panel"
 
 type SaveState = "idle" | "saving" | "saved" | "conflict" | "error"
 
-/// 自动保存的防抖窗口。拖时长滑块会连续触发,不防抖会打爆接口。
+/// 自动保存的防抖窗口。
 const SAVE_DEBOUNCE_MS = 900
 
 export interface EpisodeView extends EpisodeSummaryView {
@@ -51,32 +62,30 @@ export function WorkflowWorkspace({
 
   const [doc, setDoc] = useState<VideoDoc>(episode.doc)
   const [show, setShow] = useState<ShowSettings>(initialShow)
-  const [selectedSceneId, setSelectedSceneId] = useState<string | null>(
-    episode.doc.scenes[0]?.id ?? null,
-  )
-  const [agentOpen, setAgentOpen] = useState(true)
+  const [selectedSceneId, setSelectedSceneId] = useState<string | null>(null)
+  const [leftOpen, setLeftOpen] = useState(true)
   const [saveState, setSaveState] = useState<SaveState>("idle")
-  /// 生成/配音管线在跑。此时服务端是唯一写者:客户端让出自动保存,也禁止切集。
+  /// 管线(制作/重配)在跑:服务端是唯一写者,客户端让出自动保存,也禁止切集
   const [busy, setBusy] = useState(false)
 
   const versionRef = useRef<string | null>(episode.updatedAt)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const dirtyRef = useRef(false)
 
-  // 切集是 server 重渲(URL 的 ?ep= 变了),但组件会被复用 —— 必须显式重置本地状态,
+  // 切集是 server 重渲(?ep= 变了)但组件被复用 —— 必须显式重置本地状态,
   // 否则上一集的内容会被当成这一集的改动写进去。
   const epIdRef = useRef(episode.id)
   useEffect(() => {
     if (epIdRef.current === episode.id) return
     epIdRef.current = episode.id
     setDoc(episode.doc)
-    setSelectedSceneId(episode.doc.scenes[0]?.id ?? null)
+    setSelectedSceneId(null)
     versionRef.current = episode.updatedAt
     dirtyRef.current = false
     setSaveState("idle")
   }, [episode])
 
-  /* ── 保存这一集的文档 ── */
+  /* ── 保存这一集 ── */
 
   const save = useCallback(
     async (next: VideoDoc) => {
@@ -110,8 +119,7 @@ export function WorkflowWorkspace({
     [projectId, episode.id, toast],
   )
 
-  // 防抖自动保存。生成期间必须让出写权:那时服务端管线是唯一写者,
-  // 两边同时写会因 baseVersion 过期而 409 刷屏(实测踩过)。
+  // 防抖自动保存。管线期间让出写权(服务端是唯一写者),否则 baseVersion 过期 409 刷屏。
   useEffect(() => {
     if (!dirtyRef.current || busy) return
     if (timerRef.current) clearTimeout(timerRef.current)
@@ -131,7 +139,7 @@ export function WorkflowWorkspace({
   const updateShow = useCallback(
     async (patch: Partial<ShowSettings>) => {
       const before = show
-      setShow({ ...show, ...patch }) // 乐观更新:改画幅要立刻看到预览变化
+      setShow({ ...show, ...patch }) // 乐观:改画幅要立刻看到预览变化
       try {
         const res = await fetch(`/api/projects/${projectId}/show`, {
           method: "PATCH",
@@ -142,7 +150,7 @@ export function WorkflowWorkspace({
         if (!res.ok || !data.show) throw new Error(data.error ?? `HTTP ${res.status}`)
         setShow(data.show)
       } catch (e) {
-        setShow(before) // 回滚,别让界面显示一个没存上的设定
+        setShow(before)
         toast("节目设定没保存上", "error", {
           description: e instanceof Error ? e.message : "请稍后重试",
         })
@@ -151,17 +159,13 @@ export function WorkflowWorkspace({
     [projectId, show, toast],
   )
 
-  /* ── 管线回填 ── */
+  /* ── 管线回填(全部函数式 setState:多个事件几乎同时到,闭包旧值会互相覆盖)── */
 
   const applyScenes = useCallback((scenes: Scene[]) => {
-    dirtyRef.current = true
     setDoc((prev) => ({ ...prev, scenes }))
-    setSelectedSceneId(scenes[0]?.id ?? null)
   }, [])
 
-  // 逐张/逐句回填都用函数式 setState:多个几乎同时到,闭包里的旧 doc 会覆盖前一个
   const applySceneImage = useCallback((sceneId: string, url: string) => {
-    dirtyRef.current = true
     setDoc((prev) => ({
       ...prev,
       scenes: prev.scenes.map((s) => (s.id === sceneId ? { ...s, imageUrl: url } : s)),
@@ -170,7 +174,6 @@ export function WorkflowWorkspace({
 
   const applyLineAudio = useCallback(
     (sceneId: string, lineId: string, audioUrl: string, durationSec: number) => {
-      dirtyRef.current = true
       setDoc((prev) => ({
         ...prev,
         scenes: prev.scenes.map((s) =>
@@ -186,8 +189,7 @@ export function WorkflowWorkspace({
     [],
   )
 
-  // 角色库是**节目级**的:管线抽到的角色写回 show(服务端已同步落库),
-  // 下一集直接复用同一张定妆图 —— 这是跨集形象一致的关键。
+  // 角色库是节目级的:管线抽到的角色写回 show(服务端已同步落库)
   const applyCharacters = useCallback((characters: Character[]) => {
     setShow((prev) => ({ ...prev, characters }))
   }, [])
@@ -199,6 +201,12 @@ export function WorkflowWorkspace({
     }))
   }, [])
 
+  // Agent 的「应用这版剧本」走的是本地修改路径(要触发自动保存)
+  const applyProposal = useCallback((scenes: Scene[]) => {
+    dirtyRef.current = true
+    setDoc((prev) => ({ ...prev, scenes }))
+  }, [])
+
   const acceptVersion = useCallback((version: string) => {
     versionRef.current = version
     setSaveState("saved")
@@ -208,13 +216,32 @@ export function WorkflowWorkspace({
     (running: boolean) => {
       setBusy(running)
       if (!running) {
-        // 管线期间的改动都是服务端写的,已经在库里 —— 客户端不该再存一次
+        // 管线期间的改动都是服务端写的,已在库里 —— 客户端不该再存一次
         dirtyRef.current = false
-        // 刷新集列表:幕数 / 出图进度 / 配音状态都变了
-        router.refresh()
+        router.refresh() // 集列表的进度(幕数/图/配音)变了
       }
     },
     [router],
+  )
+
+  // v0 式渐进布局:空集 → 只有对话;有内容/制作中 → 三栏
+  const hasContent = doc.scenes.length > 0 || busy
+
+  const agentPanel = (
+    <WorkflowAgentPanel
+      // 换集时整个面板重建(useChat 状态、制作状态都不该跨集残留)
+      key={episode.id}
+      projectId={projectId}
+      episodeId={episode.id}
+      initialMessages={initialMessages}
+      onApplyScenes={busy ? applyScenes : applyProposal}
+      onSceneImage={applySceneImage}
+      onCharacters={applyCharacters}
+      onCharacterSheet={applyCharacterSheet}
+      onLineAudio={applyLineAudio}
+      onSaved={acceptVersion}
+      onRunningChange={handleBusy}
+    />
   )
 
   return (
@@ -228,71 +255,78 @@ export function WorkflowWorkspace({
           <ArrowLeft className="h-4 w-4" />
         </Link>
         <span className="h-4 w-px bg-border" />
-        <button
-          onClick={() => setAgentOpen((v) => !v)}
-          aria-label={agentOpen ? "收起左栏" : "展开左栏"}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
-        >
-          {agentOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}
-        </button>
+        {hasContent && (
+          <button
+            onClick={() => setLeftOpen((v) => !v)}
+            aria-label={leftOpen ? "收起左栏" : "展开左栏"}
+            className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
+          >
+            {leftOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}
+          </button>
+        )}
         <span className="truncate text-sm font-medium text-ink">{projectName}</span>
         <span className="shrink-0 rounded-md bg-accent px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
           节目 · {episodes.length} 集
         </span>
-        <span className="truncate text-xs text-muted-foreground">
-          正在编辑:第 {episode.order} 集
-        </span>
+        <span className="truncate text-xs text-muted-foreground">第 {episode.order} 集</span>
         <SaveBadge state={saveState} />
       </header>
 
-      <div className="flex min-h-0 flex-1">
-        {agentOpen && (
-          <aside className="flex w-[340px] shrink-0 flex-col border-r border-border bg-card">
-            {/* 集列表 = 会话列表:切集就是切会话,不另做一层 session 概念 */}
+      {hasContent ? (
+        /* 有内容:左对话 / 中预览 / 右设定 */
+        <div className="flex min-h-0 flex-1">
+          {leftOpen && (
+            <aside className="flex w-[360px] shrink-0 flex-col border-r border-border bg-card">
+              <EpisodeList
+                projectId={projectId}
+                episodes={episodes}
+                currentId={episode.id}
+                busy={busy}
+              />
+              <div className="min-h-0 flex-1">{agentPanel}</div>
+            </aside>
+          )}
+
+          <main className="min-w-0 flex-1 p-4">
+            <VideoPreview
+              doc={doc}
+              show={show}
+              selectedSceneId={selectedSceneId}
+              onSelectScene={setSelectedSceneId}
+            />
+          </main>
+
+          <aside className="w-[300px] shrink-0 border-l border-border bg-card">
+            <ShowSettingsPanel
+              projectId={projectId}
+              episodeId={episode.id}
+              doc={doc}
+              show={show}
+              onDocChange={updateDoc}
+              onShowChange={updateShow}
+              onLineAudio={applyLineAudio}
+              onSaved={acceptVersion}
+              onRunningChange={handleBusy}
+            />
+          </aside>
+        </div>
+      ) : (
+        /* 空集:对话就是全部 —— 聊成熟了它开工,画面出来后自动切到分栏 */
+        <div className="flex min-h-0 flex-1">
+          <aside className="flex w-[280px] shrink-0 flex-col border-r border-border bg-card">
             <EpisodeList
               projectId={projectId}
               episodes={episodes}
               currentId={episode.id}
               busy={busy}
             />
-            <WorkflowAgentPanel
-              projectId={projectId}
-              episodeId={episode.id}
-              doc={doc}
-              show={show}
-              initialMessages={initialMessages}
-              onApplyScenes={applyScenes}
-              onSceneImage={applySceneImage}
-              onCharacters={applyCharacters}
-              onCharacterSheet={applyCharacterSheet}
-              onLineAudio={applyLineAudio}
-              onShowChange={updateShow}
-              onSaved={acceptVersion}
-              onRunningChange={handleBusy}
-            />
+            <div className="flex-1" />
           </aside>
-        )}
-
-        <main className="min-w-0 flex-1 p-4">
-          <VideoPreview
-            doc={doc}
-            show={show}
-            selectedSceneId={selectedSceneId}
-            onSelectScene={setSelectedSceneId}
-          />
-        </main>
-
-        <aside className="w-[340px] shrink-0 border-l border-border bg-card">
-          <SceneEditor
-            doc={doc}
-            show={show}
-            selectedSceneId={selectedSceneId}
-            onSelectScene={setSelectedSceneId}
-            onChange={updateDoc}
-            onShowChange={updateShow}
-          />
-        </aside>
-      </div>
+          <main className="flex min-w-0 flex-1 justify-center">
+            <div className="flex w-full max-w-2xl flex-col border-x border-border">{agentPanel}</div>
+          </main>
+        </div>
+      )}
     </div>
   )
 }
@@ -306,7 +340,7 @@ function SaveBadge({ state }: { state: SaveState }) {
     error: { icon: <TriangleAlert className="h-3 w-3" />, text: "保存失败", cls: "text-destructive" },
   }[state]
   return (
-    <span className={cn("ml-auto shrink-0 flex items-center gap-1 text-[11px]", map.cls)}>
+    <span className={cn("ml-auto flex shrink-0 items-center gap-1 text-[11px]", map.cls)}>
       {map.icon}
       {map.text}
     </span>

@@ -33,10 +33,24 @@ import { appendEpisodeMessage, listEpisodeMessages, textOf } from "@/lib/workflo
 
 type Ctx = { params: Promise<{ projectId: string; episodeId: string }> }
 
-const SYSTEM = `你是代入式故事视频的编辑助手。用户已经有一份剧本(见下方现状),你帮他**局部微调**。
+const SYSTEM = `你是这档代入式故事视频节目的制作搭档。用户在左边跟你聊,你负责把想法聊成型,
+然后**开工制作**;做完之后继续陪他改。
 
-## 你产出什么
-调用 propose_scenes 工具,给出**完整的**幕数组(整份替换)。每一幕:
+## 工作方式(重要)
+1. **先聊,别急着开工。** 用户丢来一个念头时,先帮他把三件事聊清楚:讲什么(主题和角度)、
+   多长(默认 1 分钟)、口味(比如更扎心还是更温暖)。一两轮就够,不要开成需求评审会。
+2. **用户明确说「开始」「做吧」「可以了」之类,才调用 start_production。**
+   制作会真的花钱(生图、配音),没得到明确同意就开工是大忌。
+3. 制作完成后,用户说哪里不满意,用 propose_scenes 改剧本(只动文字和分幕,改完他确认)。
+
+## 工具一:start_production(开工)
+- topic:把聊定的东西浓缩成一句制作指令(含主题、角度、口味),这是给制作管线的唯一输入,写具体。
+- targetSeconds:聊到的时长,没聊就 60。
+- ⚠️ 这一集已有内容时,开工会**整体重做**(旧的幕会被替换)。用户要的是重做才调它,
+  只是改几句的话用 propose_scenes。
+
+## 工具二:propose_scenes(改剧本)
+给出**完整的**幕数组(整份替换)。每一幕:
 - kind:hook(开场钩子大字,只有第一幕是)| story(插画 + 旁白)
 - headline:hook 幕的大字文案。story 幕留空字符串
 - lines:这一幕的旁白句数组,每句 { id, text }。一句 = 一条字幕
@@ -55,11 +69,20 @@ const SYSTEM = `你是代入式故事视频的编辑助手。用户已经有一�
 
 ## 你不产出什么
 不要写 CSS、不要写 React、不要碰角色设定、画幅、风格包、音色 ——
-**那些是节目级设定,一改就影响整档节目所有集**,不归这轮对话管。`
+**那些是节目级设定,一改就影响整档节目所有集**,让用户去右边的「节目设定」里改。`
 
 const proposeScenesInput = z.object({
   scenes: z.array(sceneSchema).min(1).max(40),
   summary: z.string().default(""),
+})
+
+const startProductionInput = z.object({
+  /// 给制作管线的一句制作指令(主题 + 角度 + 口味),从对话里浓缩
+  topic: z.string().min(2),
+  /// 补充要求(可选)
+  extra: z.string().default(""),
+  /// 目标时长(秒)
+  targetSeconds: z.number().min(15).max(600).default(60),
 })
 
 /// 把当前这一集的现状 + 节目设定摘要成上下文。
@@ -146,6 +169,15 @@ export const POST = withProjectAi(async (request, { projectId }) => {
         system: SYSTEM + buildContext(episode.doc, show),
         messages: modelMessages,
         tools: {
+          // 开工。服务端不直接跑管线:工具只把参数确认回去,由**客户端**看到这个
+          // 工具调用后去请求 /generate(NDJSON 流)。这样制作进度(todo 卡片)在前端
+          // 有完整的流可渲染,聊天流也不用被一个几分钟的管线占着。
+          start_production: tool({
+            description:
+              "开始制作这一集(写剧本→定妆→插画→配音)。仅在用户明确同意开工后调用;已有内容时等于整体重做。",
+            inputSchema: startProductionInput,
+            execute: async ({ topic, targetSeconds }) => ({ ok: true, topic, targetSeconds }),
+          }),
           propose_scenes: tool({
             description:
               "提议新的幕数组(整份替换)。修改已有幕/句时沿用其原 id,新增才生成新 id。",

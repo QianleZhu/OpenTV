@@ -60,9 +60,24 @@ const IMAGE_CONCURRENCY = 2
 /// 配音并发。比生图高一些:单句 TTS 比生图轻得多,但仍别打太满。
 const TTS_CONCURRENCY = 3
 
+/// 「代入式故事」类型的制作计划。这是**类型声明的一部分**:将来接 Seedance 视频类型,
+/// 它声明自己的一份 steps(比如 剧本→分镜→生视频→配音),前端的 todo 卡片照渲染不误。
+export const STORY_STEPS = [
+  { id: "script", label: "写剧本" },
+  { id: "review", label: "自评与修订" },
+  { id: "characters", label: "角色定妆" },
+  { id: "images", label: "生成插画" },
+  { id: "voiceover", label: "逐句配音" },
+]
+
 /* ── 进度事件 ── */
 
 export type PipelineEvent =
+  /// 开工时先把「计划」整个发出去 —— todo 列表由**服务端(类型)声明**,客户端只负责渲染。
+  /// 这是「展示不写死视频类型」的关键:换一种类型 = 换一份 steps,前端一行不用改。
+  | { type: "plan"; steps: { id: string; label: string }[] }
+  /// 某一步开始执行。客户端按 plan 里的顺序,把它之前的步都标为完成。
+  | { type: "step"; id: string; status: "active" }
   | { type: "stage"; stage: string; message: string }
   | { type: "scenes"; scenes: Scene[]; message: string }
   | { type: "characters"; characters: Character[]; message: string }
@@ -269,6 +284,7 @@ type PipelineState = typeof State.State
 /* ── 节点 ── */
 
 async function script(state: PipelineState): Promise<Partial<PipelineState>> {
+  state.onEvent({ type: "step", id: "script", status: "active" })
   state.onEvent({ type: "stage", stage: "script", message: "正在写剧本…" })
   const out = await llmObject<{ scenes: RawScene[] }>(
     SCRIPT_SYSTEM(stylePackSpec(state.style), state.targetSeconds),
@@ -283,6 +299,7 @@ async function script(state: PipelineState): Promise<Partial<PipelineState>> {
 }
 
 async function review(state: PipelineState): Promise<Partial<PipelineState>> {
+  state.onEvent({ type: "step", id: "review", status: "active" })
   state.onEvent({ type: "stage", stage: "review", message: "正在自评剧本…" })
   const critique = await llmObject<Critique>(
     CRITIQUE_SYSTEM,
@@ -314,6 +331,7 @@ function afterReview(state: PipelineState): "revise" | "castCharacters" {
 
 /// 抽角色 + 生成定妆图。**角色一致性的锚就在这一步。**
 async function castCharacters(state: PipelineState): Promise<Partial<PipelineState>> {
+  state.onEvent({ type: "step", id: "characters", status: "active" })
   state.onEvent({ type: "stage", stage: "characters", message: "正在设定角色…" })
 
   const out = await llmObject<{ characters: { id: string; name: string; appearance: string }[] }>(
@@ -378,6 +396,7 @@ async function images(state: PipelineState): Promise<Partial<PipelineState>> {
   const scenes = state.scenes
   if (scenes.length === 0) return {}
 
+  state.onEvent({ type: "step", id: "images", status: "active" })
   state.onEvent({ type: "stage", stage: "imagePrompts", message: "正在构思每一幕的画面…" })
   const out = await llmObject<{
     scenes: { id: string; imagePrompt: string; characterIds: string[] }[]
@@ -460,6 +479,7 @@ async function voiceover(state: PipelineState): Promise<Partial<PipelineState>> 
     return {}
   }
 
+  state.onEvent({ type: "step", id: "voiceover", status: "active" })
   state.onEvent({
     type: "stage",
     stage: "voiceover",
@@ -544,6 +564,8 @@ export interface RunPipelineInput {
 export async function runStoryVideoPipeline(
   input: RunPipelineInput,
 ): Promise<{ scenes: Scene[]; characters: Character[] }> {
+  // 先把整个计划发出去:客户端据此渲染 todo 列表,后续 step 事件逐项点亮
+  input.onEvent({ type: "plan", steps: STORY_STEPS })
   const final = await graph.invoke({
     projectId: input.projectId,
     topic: input.topic,
