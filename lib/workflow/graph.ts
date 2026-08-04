@@ -304,6 +304,9 @@ const State = Annotation.Root({
   /// 定妆返工的用户反馈(「妈妈太年轻了」)。只在重跑 characters 阶段时有值:
   /// 被反馈点名的角色改 appearance 并重生成定妆图,其余原样保留(不多花一分钱)。
   characterFeedback: Annotation<string | undefined>(),
+  /// 跳过 AI 配音(节目设定 autoVoiceover=false):用户去剪映自己配,
+  /// 时长回落到按字数估算,字幕照常。
+  skipVoiceover: Annotation<boolean | undefined>(),
   projectId: Annotation<string>(),
   onEvent: Annotation<OnEvent>(),
 
@@ -523,6 +526,7 @@ async function images(state: PipelineState): Promise<Partial<PipelineState>> {
 ///
 /// 每句单独合成,因为供应商不返回时间戳 —— 逐句才能拿到精确时长,字幕才对得齐。
 async function voiceover(state: PipelineState): Promise<Partial<PipelineState>> {
+  if (state.skipVoiceover) return {} // 节目关了 AI 配音:去剪映自己配
   const jobs = state.scenes.flatMap((s) => s.lines.map((l) => ({ sceneId: s.id, line: l })))
   if (jobs.length === 0) return {}
 
@@ -627,6 +631,8 @@ export interface RunPhaseInput {
   voice?: string
   /// 文字模型(规范 ID);留空走注册表默认
   chatModel?: string
+  /// 跳过 AI 配音(计划里也不显示配音步)
+  skipVoiceover?: boolean
   /// 这一集当前的幕(characters / render 段的输入)
   initialScenes?: Scene[]
   /// 节目已有的角色库(跨集复用定妆图)
@@ -643,8 +649,11 @@ export async function runStoryPhase(
   const phases: PhaseId[] = input.phase === "all" ? PHASE_ORDER : [input.phase]
 
   // 计划永远发**全量** steps(带 phase 归属):todo 卡片始终显示完整旅程,
-  // 只是分段模式下每次请求只点亮其中一段。
-  input.onEvent({ type: "plan", steps: STORY_STEPS })
+  // 只是分段模式下每次请求只点亮其中一段。关了 AI 配音就别把配音步挂在计划里。
+  input.onEvent({
+    type: "plan",
+    steps: input.skipVoiceover ? STORY_STEPS.filter((s) => s.id !== "voiceover") : STORY_STEPS,
+  })
 
   let scenes: Scene[] = input.initialScenes ?? []
   let characters: Character[] = input.existingCharacters ?? []
@@ -660,6 +669,7 @@ export async function runStoryPhase(
       targetSeconds: input.targetSeconds,
       voice: input.voice,
       chatModel: input.chatModel,
+      skipVoiceover: input.skipVoiceover,
       scenes,
       characters,
       existingCharacters: characters,

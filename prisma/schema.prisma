@@ -451,6 +451,9 @@ model Workflow {
   /// 对话 Agent 和管线的所有 LLM 调用共用 —— 一档节目一个脑子。
   chatModel String @default("")
 
+  /// 制作时自动 AI 配音。false = 跳过配音步(用户导出素材包去剪映自己配)
+  autoVoiceover Boolean @default(true)
+
   /// 片头钩子模板(如「今天体验的人生副本是」)。每集沿用,保持节目辨识度。
   hookTemplate String @default("")
 

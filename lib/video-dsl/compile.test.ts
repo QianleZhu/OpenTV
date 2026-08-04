@@ -33,11 +33,11 @@ describe("compile", () => {
     const t = compile(doc([{ lines: lines(["a", 2], ["b", 1]) }, { lines: lines(["c", 3]) }]), S, {
       fps: 30,
     })
-    // 每句额外加 0.28s 呼吸:2.28→68 帧, 1.28→38 帧, 3.28→98 帧
+    // 每句额外加 0.12s 呼吸:2.12→64 帧, 1.12→34 帧, 3.12→94 帧
     expect(t.scenes[0].fromFrame).toBe(0)
-    expect(t.scenes[0].durationInFrames).toBe(68 + 38)
-    expect(t.scenes[1].fromFrame).toBe(106)
-    expect(t.durationInFrames).toBe(106 + 98)
+    expect(t.scenes[0].durationInFrames).toBe(64 + 34)
+    expect(t.scenes[1].fromFrame).toBe(98)
+    expect(t.durationInFrames).toBe(98 + 94)
   })
 
   it("幕长 = 本幕各句之和(不用手填时长)", () => {
@@ -183,10 +183,10 @@ describe("compile", () => {
         { fps: 30 },
       )
       expect(timelineLineCount(t)).toBe(3)
-      // 每句 1s + 0.28s 呼吸 = 1.28s → 38.4 帧,**逐句取整**到 38 帧。
-      // 所以总长是 114 帧 = 3.8s,而不是 3×1.28=3.84s —— 帧是整数,秒是算出来的。
-      expect(t.durationInFrames).toBe(114)
-      expect(timelineSeconds(t)).toBeCloseTo(3.8, 5)
+      // 每句 1s + 0.12s 呼吸 = 1.12s → 33.6 帧,**逐句取整**到 34 帧。
+      // 所以总长是 102 帧 = 3.4s —— 帧是整数,秒是算出来的。
+      expect(t.durationInFrames).toBe(102)
+      expect(timelineSeconds(t)).toBeCloseTo(3.4, 5)
     })
 
     it("所有帧号都是整数(Remotion 不接受小数帧)", () => {

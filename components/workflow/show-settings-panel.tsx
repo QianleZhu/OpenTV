@@ -7,7 +7,7 @@
 // Seedance 视频类型,幕里是视频片段),给每种类型手搓一套表单编辑器既写不完也养不起。
 // 右栏只放**类型无关**的东西:画幅 / 风格 / 音色 / 角色库,以及这一集的标题。
 import { useState } from "react"
-import { ImageIcon, Loader2, Volume2 } from "lucide-react"
+import { Download, ImageIcon, Loader2, Volume2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { ASPECT_SIZE, type ShowSettings, type VideoDoc } from "@/lib/video-dsl/schema"
 import { STYLE_PACK_SPECS } from "@/lib/video-dsl/style-packs"
@@ -152,9 +152,24 @@ export function ShowSettingsPanel({
         <div className="mb-2 flex items-center gap-1.5">
           <Volume2 className="h-3 w-3 text-muted-foreground" />
           <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-            旁白音色
+            AI 配音
           </span>
+          <div className="ml-auto flex gap-1">
+            <Chip active={show.autoVoiceover} onClick={() => onShowChange({ autoVoiceover: true })}>
+              开
+            </Chip>
+            <Chip active={!show.autoVoiceover} onClick={() => onShowChange({ autoVoiceover: false })}>
+              关
+            </Chip>
+          </div>
         </div>
+        {!show.autoVoiceover && (
+          <p className="mb-1 text-[10px] leading-relaxed text-muted-foreground">
+            已关闭 —— 制作时跳过配音,时长按字数估算。下面「导出素材包」拿插画和台词,
+            去剪映自己配音、配字幕。
+          </p>
+        )}
+        {show.autoVoiceover && (
         <div className="space-y-1">
           {NARRATOR_VOICES.map((v) => (
             <button
@@ -181,7 +196,8 @@ export function ShowSettingsPanel({
             </button>
           ))}
         </div>
-        {lineCount > 0 && (
+        )}
+        {show.autoVoiceover && lineCount > 0 && (
           <button
             onClick={revoice}
             disabled={run.running}
@@ -199,6 +215,27 @@ export function ShowSettingsPanel({
         )}
         {note && <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">{note}</p>}
       </div>
+
+      {/* 导出素材包:插画 + 台词 + SRT。给「去剪映自己配音/精剪」的工作流 */}
+      {doc.scenes.length > 0 && (
+        <div className="shrink-0 border-b border-border px-4 py-3">
+          <div className="mb-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+            导出
+          </div>
+          <a
+            href={`/api/projects/${projectId}/episodes/${episodeId}/export`}
+            download
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-[11px] font-medium text-ink transition-colors hover:border-foreground/20"
+          >
+            <Download className="h-3 w-3" />
+            导出素材包(插画 + 台词 + SRT)
+          </a>
+          <p className="mt-1.5 text-[10px] leading-relaxed text-muted-foreground">
+            拿去剪映:插画按序号拖上轨道,台词.txt 整段贴进「文本朗读」或自己念,
+            字幕用剪映「识别字幕」自动对齐。
+          </p>
+        </div>
+      )}
 
       {/* 角色库(节目级):跨集复用定妆图 —— 同一个人在第 1 集和第 40 集是同一张脸 */}
       {show.characters.length > 0 && (

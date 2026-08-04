@@ -48,6 +48,7 @@ export async function updateShow(
       ...(merged.style !== undefined ? { style: merged.style } : {}),
       ...(merged.voice !== undefined ? { voice: merged.voice } : {}),
       ...(merged.chatModel !== undefined ? { chatModel: merged.chatModel } : {}),
+      ...(merged.autoVoiceover !== undefined ? { autoVoiceover: merged.autoVoiceover } : {}),
       ...(merged.hookTemplate !== undefined ? { hookTemplate: merged.hookTemplate } : {}),
       ...(merged.characters !== undefined ? { characters: merged.characters } : {}),
     },
@@ -64,6 +65,7 @@ function toSettings(row: {
   style: string
   voice: string
   chatModel: string
+  autoVoiceover: boolean
   hookTemplate: string
   characters: unknown
 }): ShowSettings {

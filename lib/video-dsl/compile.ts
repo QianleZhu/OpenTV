@@ -65,10 +65,10 @@ const TRANSITION_SEC: Record<Transition, number> = {
 const MIN_FRAMES = 1
 
 /// 没有配音时按字数估算每句时长。
-/// 中文旁白约每秒 5 字(讲故事的语速,比播报慢)。
-const CHARS_PER_SEC = 5
-/// 每句之间的呼吸停顿(秒)。念完立刻接下一句听感很赶。
-const LINE_GAP_SEC = 0.28
+/// 每秒 6 字:抖音解说节奏。实测 5 字/秒 + 0.28s 句间隔「太拖沓」(2026-08-04 用户反馈)。
+const CHARS_PER_SEC = 6
+/// 每句之间的呼吸停顿(秒)。0.28 拖沓、0 又太赶,0.12 是收紧后的折中。
+const LINE_GAP_SEC = 0.12
 /// 句子再短也要够看清
 const MIN_LINE_SEC = 0.9
 

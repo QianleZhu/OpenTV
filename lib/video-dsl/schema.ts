@@ -113,6 +113,8 @@ export const showSettingsSchema = z.object({
   voice: z.string().default(""),
   /// 文字模型(规范 ID);空 = 注册表默认。对话与管线共用
   chatModel: z.string().default(""),
+  /// 制作时自动 AI 配音;false = 跳过配音步(导出素材包去剪映自己配)
+  autoVoiceover: z.boolean().default(true),
   /// 片头钩子模板(如「今天体验的人生副本是」),每集沿用以保持节目辨识度
   hookTemplate: z.string().default(""),
   /// 角色库:跨集复用的定妆图挂在这里
