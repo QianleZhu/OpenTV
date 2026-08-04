@@ -35,6 +35,32 @@ interface StartInput {
   topic: string
   extra?: string
   targetSeconds?: number
+  mode?: "step" | "auto"
+}
+
+interface ContinueInput {
+  phase: "characters" | "render"
+  feedback?: string
+}
+
+function extractContinue(part: unknown): { callId: string; input: ContinueInput } | null {
+  if (!part || typeof part !== "object") return null
+  const p = part as {
+    type?: string
+    toolCallId?: string
+    state?: string
+    input?: { phase?: unknown; feedback?: unknown }
+  }
+  if (p.type !== "tool-continue_production") return null
+  if (p.input?.phase !== "characters" && p.input?.phase !== "render") return null
+  if (p.state && p.state !== "output-available" && p.state !== "input-available") return null
+  return {
+    callId: p.toolCallId ?? "",
+    input: {
+      phase: p.input.phase,
+      feedback: typeof p.input.feedback === "string" ? p.input.feedback : undefined,
+    },
+  }
 }
 
 function extractStart(part: unknown): { callId: string; input: StartInput } | null {
@@ -46,6 +72,7 @@ function extractStart(part: unknown): { callId: string; input: StartInput } | nu
     input?: { topic?: unknown; extra?: unknown; targetSeconds?: unknown }
   }
   if (p.type !== "tool-start_production" || typeof p.input?.topic !== "string") return null
+  const mode = (p.input as { mode?: unknown }).mode
   // 只认输入已经齐了的调用(流式期间 input 会分片到达)
   if (p.state && p.state !== "output-available" && p.state !== "input-available") return null
   return {
@@ -55,6 +82,7 @@ function extractStart(part: unknown): { callId: string; input: StartInput } | nu
       extra: typeof p.input.extra === "string" ? p.input.extra : undefined,
       targetSeconds:
         typeof p.input.targetSeconds === "number" ? p.input.targetSeconds : undefined,
+      mode: mode === "auto" ? "auto" : "step",
     },
   }
 }
@@ -65,6 +93,8 @@ function extractStart(part: unknown): { callId: string; input: StartInput } | nu
 type ProdEvent =
   | { type: "plan"; steps: { id: string; label: string }[] }
   | { type: "step"; id: string; status: "active" }
+  | { type: "phase"; phase: string }
+  | { type: "phaseDone"; phase: string; next: string | null }
   | { type: "stage"; stage: string; message: string }
   | { type: "scenes"; scenes: Scene[]; message: string }
   | { type: "characters"; characters: Character[]; message: string }
@@ -120,20 +150,41 @@ export function WorkflowAgentPanel({
   const [prod, setProd] = useState<ProductionState>(initialProduction)
   const [prodTopic, setProdTopic] = useState("")
 
-  const startProduction = useCallback(
-    (start: StartInput) => {
+  /// 这次请求跑的段("all" = 全自动)。分段模式下 phaseDone 是否进入等确认要看它。
+  const requestPhaseRef = useRef<string>("all")
+
+  const runPhase = useCallback(
+    (requestPhase: string, body: Record<string, unknown>) => {
       if (run.running) return
-      setProdTopic(start.topic)
-      setProd({ ...initialProduction })
+      requestPhaseRef.current = requestPhase
+      // 继续下一段时不清空 completedPhases —— todo 卡片要跨请求保住已完成的勾
+      setProd((p) =>
+        requestPhase === "script" || requestPhase === "all"
+          ? { ...initialProduction }
+          : { ...p, awaitingNext: null, error: null, done: false },
+      )
       onRunningChange(true)
       void run
         .start(
           `/api/projects/${projectId}/episodes/${episodeId}/generate`,
-          { topic: start.topic, extra: start.extra, targetSeconds: start.targetSeconds ?? 60 },
+          { ...body, phase: requestPhase },
           (event: ProdEvent) => {
             switch (event.type) {
               case "plan":
                 setProd((p) => ({ ...p, steps: event.steps }))
+                break
+              case "phase":
+                setProd((p) => ({ ...p, awaitingNext: null }))
+                break
+              case "phaseDone":
+                setProd((p) => {
+                  const completedPhases = [...p.completedPhases, event.phase]
+                  if (event.next === null) return { ...p, completedPhases, done: true, message: null }
+                  // 分段模式(这次只跑了一段):停下等确认;全自动:继续跑,不进等待态
+                  return requestPhaseRef.current === "all"
+                    ? { ...p, completedPhases }
+                    : { ...p, completedPhases, awaitingNext: event.next, message: null }
+                })
                 break
               case "step":
                 setProd((p) => ({ ...p, activeId: event.id, message: null }))
@@ -166,9 +217,10 @@ export function WorkflowAgentPanel({
                 setProd((p) => ({ ...p, error: event.message }))
                 break
               case "done":
+                // 这里的 done 是「这次请求做完了」,不等于整条管线完成 ——
+                // 卡片的完成态由 phaseDone(next=null) 决定
                 onApplyScenes(event.scenes)
                 onCharacters(event.characters)
-                setProd((p) => ({ ...p, done: true, message: null }))
                 break
             }
           },
@@ -189,6 +241,25 @@ export function WorkflowAgentPanel({
     ],
   )
 
+  const startProduction = useCallback(
+    (start: StartInput) => {
+      setProdTopic(start.topic)
+      runPhase(start.mode === "auto" ? "all" : "script", {
+        topic: start.topic,
+        extra: start.extra,
+        targetSeconds: start.targetSeconds ?? 60,
+      })
+    },
+    [runPhase],
+  )
+
+  const continueProduction = useCallback(
+    (input: ContinueInput) => {
+      runPhase(input.phase, input.feedback ? { feedback: input.feedback } : {})
+    },
+    [runPhase],
+  )
+
   // Agent 调了 start_production → 自动开工。
   // 两道防重:① 历史消息里的旧调用不算(刷新回来不能把上一次的制作再跑一遍);
   // ② 同一个 toolCallId 只触发一次。
@@ -199,16 +270,22 @@ export function WorkflowAgentPanel({
     for (const m of messages) {
       if (m.role !== "assistant" || initialIds.has(m.id)) continue
       for (const part of m.parts) {
-        const hit = extractStart(part)
-        if (!hit) continue
-        const key = hit.callId || m.id
+        const started = extractStart(part)
+        const continued = started ? null : extractContinue(part)
+        if (!started && !continued) continue
+        const key = (started?.callId || continued?.callId) ?? m.id
         if (firedRef.current.has(key)) continue
         firedRef.current.add(key)
-        startProduction(hit.input)
+        // 推迟到微任务:开工会同步 setState(制作卡片状态),React 的 lint 规则
+        // 不允许在 effect 体里直接做;firedRef 已经防重,推迟不改变语义。
+        const fire = started
+          ? () => startProduction(started.input)
+          : () => continueProduction(continued!.input)
+        queueMicrotask(fire)
         return
       }
     }
-  }, [messages, chatBusy, run.running, initialIds, startProduction])
+  }, [messages, chatBusy, run.running, initialIds, startProduction, continueProduction])
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" })
@@ -284,6 +361,21 @@ export function WorkflowAgentPanel({
                   )
                 }
 
+                const continued = extractContinue(part)
+                if (continued) {
+                  return (
+                    <div
+                      key={`${m.id}-${i}`}
+                      className="rounded-lg border border-vermilion/30 bg-vermilion/[0.04] px-2.5 py-2 text-[11px] leading-relaxed text-ink"
+                    >
+                      ▶ 继续:{continued.input.phase === "characters" ? "角色定妆" : "插画 + 配音"}
+                      {continued.input.feedback && (
+                        <span className="ml-1 text-muted-foreground">(按反馈重做:{continued.input.feedback})</span>
+                      )}
+                    </div>
+                  )
+                }
+
                 const scenes = extractProposal(part)
                 if (scenes) {
                   const key = `${m.id}-${i}`
@@ -352,7 +444,15 @@ export function WorkflowAgentPanel({
 
         {/* 制作进度(todo)。挂在消息流末尾,时间线上跟着「开工」那条走 */}
         {showProduction && (
-          <ProductionCard state={prod} running={run.running} topic={prodTopic} onStop={run.stop} />
+          <ProductionCard
+            state={prod}
+            running={run.running}
+            topic={prodTopic}
+            onStop={run.stop}
+            // 「继续」= 发一条聊天消息,由 Agent 调 continue_production —— 和打字同一条路,
+            // Agent 因此始终知道进行到哪了(它的上下文里有这轮确认)
+            onContinue={() => void sendMessage({ text: "可以,继续下一步" })}
+          />
         )}
 
         {chatBusy && (

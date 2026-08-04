@@ -82,9 +82,22 @@ export const CHARACTERS_SYSTEM = `从旁白剧本里抽出**会在画面里反�
 - 要具体到能照着画:"a 14-year-old boy, short messy black hair, thick eyebrows, thin build,
   wears a navy-and-white school tracksuit"
 - **不要**写场景、动作、表情、情绪 —— 那些每个镜头都不同,写进去会污染定妆图。
-- **不要**写风格词(画风由系统统一附加)。`
+- **不要**写风格词(画风由系统统一附加)。
 
-export const charactersUser = (scenesJson: string) => `剧本:\n${scenesJson}`
+## 有「已有角色表」时(节目连载/定妆返工)
+- 已有角色能对上剧本里的人,就**沿用原 name**,别另起称呼(「妈妈」别写成「母亲」)。
+- **没被用户反馈点名的角色,appearance 必须逐字原样返回** —— 系统按「appearance 是否变化」
+  判断要不要重新生成定妆图,你随手改一个词,就白花一张图的钱。
+- 被反馈点名的角色,只按反馈改 appearance,其余部分尽量保留。`
+
+export const charactersUser = (scenesJson: string, existingJson?: string, feedback?: string) =>
+  [
+    `剧本:\n${scenesJson}`,
+    existingJson ? `\n已有角色表(没被点名的,name 和 appearance 逐字原样返回):\n${existingJson}` : "",
+    feedback ? `\n用户对定妆的反馈(只按此修改被点名角色):\n${feedback}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n")
 
 /* ── 阶段 5:每幕的画面描述 ── */
 

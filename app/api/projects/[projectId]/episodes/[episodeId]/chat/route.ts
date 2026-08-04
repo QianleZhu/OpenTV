@@ -41,13 +41,25 @@ const SYSTEM = `你是这档代入式故事视频节目的制作搭档。用户�
    多长(默认 1 分钟)、口味(比如更扎心还是更温暖)。一两轮就够,不要开成需求评审会。
 2. **用户明确说「开始」「做吧」「可以了」之类,才调用 start_production。**
    制作会真的花钱(生图、配音),没得到明确同意就开工是大忌。
-3. 制作完成后,用户说哪里不满意,用 propose_scenes 改剧本(只动文字和分幕,改完他确认)。
+3. **制作是分段的,段与段之间停下来等用户确认**(默认模式):
+   剧本(免费)→ 用户确认 → 角色定妆(几张图)→ 用户确认 → 插画+配音(大头开销)。
+   每段做完,系统会停下,用户会回来跟你说「继续」或提出修改 —— 你据此调 continue_production
+   或先改再继续。用户明确说「一口气做完/不用每步确认」时,才用 mode:"auto"。
+4. 剧本不满意 → propose_scenes 改(不花钱);定妆不满意 → continue_production 带 feedback 重做定妆。
 
 ## 工具一:start_production(开工)
 - topic:把聊定的东西浓缩成一句制作指令(含主题、角度、口味),这是给制作管线的唯一输入,写具体。
 - targetSeconds:聊到的时长,没聊就 60。
+- mode:"step"(默认,分段确认)| "auto"(一口气做完,仅当用户明确要求)。
 - ⚠️ 这一集已有内容时,开工会**整体重做**(旧的幕会被替换)。用户要的是重做才调它,
   只是改几句的话用 propose_scenes。
+
+## 工具三:continue_production(继续下一段 / 重做定妆)
+- 剧本确认后 → { phase: "characters" }(去做定妆)
+- 定妆确认后 → { phase: "render" }(去画插画 + 配音)
+- 定妆要返工 → { phase: "characters", feedback: "妈妈再年长一些" }(只重做被点名的角色,其余不花钱)
+- 怎么判断该哪段:看下方「当前这一集」—— 有剧本没定妆 → characters;定妆齐了没插画 → render。
+- 剧本被 propose_scenes 改过之后用户说继续,照样从 characters 走(除非插画早已生成)。
 
 ## 工具二:propose_scenes(改剧本)
 给出**完整的**幕数组(整份替换)。每一幕:
@@ -83,6 +95,15 @@ const startProductionInput = z.object({
   extra: z.string().default(""),
   /// 目标时长(秒)
   targetSeconds: z.number().min(15).max(600).default(60),
+  /// step = 分段确认(默认);auto = 一口气做完(仅当用户明确要求)
+  mode: z.enum(["step", "auto"]).default("step"),
+})
+
+const continueProductionInput = z.object({
+  /// characters = 定妆;render = 插画 + 配音
+  phase: z.enum(["characters", "render"]),
+  /// 定妆返工反馈(只对 characters 有意义;空 = 正常继续)
+  feedback: z.string().default(""),
 })
 
 /// 把当前这一集的现状 + 节目设定摘要成上下文。
@@ -108,7 +129,7 @@ function buildContext(doc: VideoDoc, show: ShowSettings): string {
     "\n## 节目设定(整档节目共享,不归你改)",
     `画幅 ${show.aspect} · 风格包 ${show.style}`,
     show.characters.length > 0
-      ? `角色库:${show.characters.map((c) => `${c.name}[id=${c.id}]`).join("、")}`
+      ? `角色库:${show.characters.map((c) => `${c.name}[id=${c.id}]${c.sheetUrl ? "(已定妆)" : "(未定妆)"}`).join("、")}`
       : "角色库:(还没设定)",
   ].join("\n")
 }
@@ -174,9 +195,16 @@ export const POST = withProjectAi(async (request, { projectId }) => {
           // 有完整的流可渲染,聊天流也不用被一个几分钟的管线占着。
           start_production: tool({
             description:
-              "开始制作这一集(写剧本→定妆→插画→配音)。仅在用户明确同意开工后调用;已有内容时等于整体重做。",
+              "开始制作这一集。默认分段(剧本→确认→定妆→确认→插画配音)。仅在用户明确同意开工后调用;已有内容时等于整体重做。",
             inputSchema: startProductionInput,
-            execute: async ({ topic, targetSeconds }) => ({ ok: true, topic, targetSeconds }),
+            execute: async ({ topic, targetSeconds, mode }) => ({ ok: true, topic, targetSeconds, mode }),
+          }),
+          // 同 start_production:服务端只确认参数,客户端看到调用后去请求 /generate 对应段
+          continue_production: tool({
+            description:
+              "进入制作的下一段(characters=定妆 / render=插画+配音),或带 feedback 重做定妆。在用户确认上一段之后调用。",
+            inputSchema: continueProductionInput,
+            execute: async ({ phase, feedback }) => ({ ok: true, phase, feedback }),
           }),
           propose_scenes: tool({
             description:

@@ -60,14 +60,26 @@ const IMAGE_CONCURRENCY = 2
 /// 配音并发。比生图高一些:单句 TTS 比生图轻得多,但仍别打太满。
 const TTS_CONCURRENCY = 3
 
+/// 阶段 = 人工审核的闸门粒度。切在「即将花更多钱」之前:
+///   script(免费产物)→ 闸 → characters(几张定妆图)→ 闸 → render(十几张插画+配音)
+/// 定妆那道闸最值:定妆图错了,后面所有插画全白花。
+export type PhaseId = "script" | "characters" | "render"
+
+const PHASE_ORDER: PhaseId[] = ["script", "characters", "render"]
+
+export function nextPhase(phase: PhaseId): PhaseId | null {
+  const i = PHASE_ORDER.indexOf(phase)
+  return PHASE_ORDER[i + 1] ?? null
+}
+
 /// 「代入式故事」类型的制作计划。这是**类型声明的一部分**:将来接 Seedance 视频类型,
-/// 它声明自己的一份 steps(比如 剧本→分镜→生视频→配音),前端的 todo 卡片照渲染不误。
+/// 它声明自己的一份 steps + phases,前端的 todo 卡片照渲染不误。
 export const STORY_STEPS = [
-  { id: "script", label: "写剧本" },
-  { id: "review", label: "自评与修订" },
-  { id: "characters", label: "角色定妆" },
-  { id: "images", label: "生成插画" },
-  { id: "voiceover", label: "逐句配音" },
+  { id: "script", label: "写剧本", phase: "script" },
+  { id: "review", label: "自评与修订", phase: "script" },
+  { id: "characters", label: "角色定妆", phase: "characters" },
+  { id: "images", label: "生成插画", phase: "render" },
+  { id: "voiceover", label: "逐句配音", phase: "render" },
 ]
 
 /* ── 进度事件 ── */
@@ -78,6 +90,11 @@ export type PipelineEvent =
   | { type: "plan"; steps: { id: string; label: string }[] }
   /// 某一步开始执行。客户端按 plan 里的顺序,把它之前的步都标为完成。
   | { type: "step"; id: string; status: "active" }
+  /// 一个阶段开始 / 结束。阶段 = 人工审核的闸门粒度:next 告诉客户端「下一段是什么」,
+  /// 分段模式下客户端据此进入「等确认」状态 —— 这就是路线 B 的人在环:不用 checkpointer,
+  /// 因为每步产物都已落库,库里的文档本身就是检查点。
+  | { type: "phase"; phase: PhaseId }
+  | { type: "phaseDone"; phase: PhaseId; next: PhaseId | null }
   | { type: "stage"; stage: string; message: string }
   | { type: "scenes"; scenes: Scene[]; message: string }
   | { type: "characters"; characters: Character[]; message: string }
@@ -270,6 +287,9 @@ const State = Annotation.Root({
   /// 节目已有的角色库。命中同名角色就复用定妆图,不重复生成 ——
   /// 这是**跨集**一致性:同一个主角在第 1 集和第 40 集必须是同一张脸。
   existingCharacters: Annotation<Character[]>({ reducer: (_, n) => n, default: () => [] }),
+  /// 定妆返工的用户反馈(「妈妈太年轻了」)。只在重跑 characters 阶段时有值:
+  /// 被反馈点名的角色改 appearance 并重生成定妆图,其余原样保留(不多花一分钱)。
+  characterFeedback: Annotation<string | undefined>(),
   projectId: Annotation<string>(),
   onEvent: Annotation<OnEvent>(),
 
@@ -323,10 +343,8 @@ async function revise(state: PipelineState): Promise<Partial<PipelineState>> {
   return { scenes, revisions: state.revisions + 1 }
 }
 
-function afterReview(state: PipelineState): "revise" | "castCharacters" {
-  return state.critique?.needsRevision && state.revisions < MAX_REVISIONS
-    ? "revise"
-    : "castCharacters"
+function afterReview(state: PipelineState): "revise" | "done" {
+  return state.critique?.needsRevision && state.revisions < MAX_REVISIONS ? "revise" : "done"
 }
 
 /// 抽角色 + 生成定妆图。**角色一致性的锚就在这一步。**
@@ -334,27 +352,40 @@ async function castCharacters(state: PipelineState): Promise<Partial<PipelineSta
   state.onEvent({ type: "step", id: "characters", status: "active" })
   state.onEvent({ type: "stage", stage: "characters", message: "正在设定角色…" })
 
+  const feedback = state.characterFeedback?.trim() || undefined
   const out = await llmObject<{ characters: { id: string; name: string; appearance: string }[] }>(
     CHARACTERS_SYSTEM,
-    charactersUser(scenesJson(state.scenes)),
+    charactersUser(
+      scenesJson(state.scenes),
+      state.existingCharacters.length > 0 ? charactersJson(state.existingCharacters) : undefined,
+      feedback,
+    ),
     CHARACTERS_SCHEMA,
   )
 
   // 按**名字**认已有角色:模型每次生成的 id 都是新的,但「妈妈」还是那个「妈妈」。
-  // 命中就整条复用(含定妆图),这样同一个角色跨集是同一张脸,也省掉一次生图。
+  // 无反馈时命中就整条复用(含定妆图)—— 跨集同一张脸,也省一次生图。
+  // 有反馈时只有 appearance 逐字未变的才复用:被点名修改的角色 appearance 变了 →
+  // 掉出复用 → 只重生成那一张,没被点名的一分钱不多花。
   const known = new Map(state.existingCharacters.map((c) => [c.name.trim(), c]))
   const used = new Set<string>()
   const characters: Character[] = (out.characters ?? []).map((c) => {
     const name = (c.name ?? "").trim()
+    const appearance = (c.appearance ?? "").trim()
     const hit = known.get(name)
-    if (hit?.sheetUrl) {
+    if (hit?.sheetUrl && (!feedback || hit.appearance.trim() === appearance)) {
       used.add(hit.id)
       return hit
+    }
+    if (hit) {
+      // 同一个角色改了长相:保住 id(场景引用、跨集身份都挂在 id 上),换外观、丢旧定妆图
+      used.add(hit.id)
+      return { id: hit.id, name, appearance }
     }
     let id = (c.id ?? "").trim()
     if (!id || used.has(id)) id = newCharacterId()
     used.add(id)
-    return { id, name, appearance: (c.appearance ?? "").trim() }
+    return { id, name, appearance }
   })
 
   state.onEvent({
@@ -474,10 +505,7 @@ async function images(state: PipelineState): Promise<Partial<PipelineState>> {
 /// 每句单独合成,因为供应商不返回时间戳 —— 逐句才能拿到精确时长,字幕才对得齐。
 async function voiceover(state: PipelineState): Promise<Partial<PipelineState>> {
   const jobs = state.scenes.flatMap((s) => s.lines.map((l) => ({ sceneId: s.id, line: l })))
-  if (jobs.length === 0) {
-    state.onEvent({ type: "done", scenes: state.scenes, characters: state.characters })
-    return {}
-  }
+  if (jobs.length === 0) return {}
 
   state.onEvent({ type: "step", id: "voiceover", status: "active" })
   state.onEvent({
@@ -524,58 +552,104 @@ async function voiceover(state: PipelineState): Promise<Partial<PipelineState>> 
     }),
   }))
 
-  state.onEvent({ type: "done", scenes: withAudio, characters: state.characters })
   return { scenes: withAudio }
 }
 
-const graph = new StateGraph(State)
+/* ── 三段小图:每段是一个可独立执行的阶段,闸门在段与段之间 ──
+   拆成三张而不是一张大图带开关:每张图各自 START→END,状态经由**库里的文档**跨段传递
+   (每步产物都落库,文档本身就是检查点)—— 这正是不需要 checkpointer 的原因。
+   将来上无人值守/断点恢复时,再把三段并回一张图、在段间放 interrupt()。 */
+
+const scriptGraph = new StateGraph(State)
   .addNode("script", script)
   .addNode("review", review)
   .addNode("revise", revise)
-  .addNode("castCharacters", castCharacters)
-  .addNode("images", images)
-  .addNode("voiceover", voiceover)
   .addEdge(START, "script")
   .addEdge("script", "review")
-  .addConditionalEdges("review", afterReview, ["revise", "castCharacters"])
+  .addConditionalEdges("review", afterReview, { revise: "revise", done: END })
   .addEdge("revise", "review")
-  .addEdge("castCharacters", "images")
+  .compile()
+
+const charactersGraph = new StateGraph(State)
+  .addNode("castCharacters", castCharacters)
+  .addEdge(START, "castCharacters")
+  .addEdge("castCharacters", END)
+  .compile()
+
+const renderGraph = new StateGraph(State)
+  .addNode("images", images)
+  .addNode("voiceover", voiceover)
+  .addEdge(START, "images")
   .addEdge("images", "voiceover")
   .addEdge("voiceover", END)
   .compile()
 
-export interface RunPipelineInput {
+// 三张编译产物的节点名泛型不同,没法收进一个 Record 类型 —— 我们只用 invoke,
+// 且三张图共享同一个 State,按「输入部分状态 → 输出完整状态」收窄即可。
+type PhaseGraph = { invoke: (state: Partial<PipelineState>) => Promise<PipelineState> }
+const PHASE_GRAPHS: Record<PhaseId, PhaseGraph> = {
+  script: scriptGraph as unknown as PhaseGraph,
+  characters: charactersGraph as unknown as PhaseGraph,
+  render: renderGraph as unknown as PhaseGraph,
+}
+
+export interface RunPhaseInput {
   projectId: string
-  topic: string
+  /// 跑哪一段;"all" = 三段连跑(全自动模式)
+  phase: PhaseId | "all"
+  /// 制作指令。只有 script 段需要;后两段的输入是库里已有的剧本
+  topic?: string
   extra?: string
   style: StylePack
   aspect: ShowSettings["aspect"]
-  /// 目标时长(秒)。剧本长度按它折算 —— 先做 1 分钟验证形态,跑通了再放长。
+  /// 目标时长(秒)
   targetSeconds: number
-  /// 旁白音色 ID(见 lib/workflow/voices.ts);留空走默认
+  /// 旁白音色 ID;留空走默认
   voice?: string
+  /// 这一集当前的幕(characters / render 段的输入)
+  initialScenes?: Scene[]
   /// 节目已有的角色库(跨集复用定妆图)
   existingCharacters?: Character[]
+  /// 定妆返工反馈(只对 characters 段有意义)
+  characterFeedback?: string
   onEvent: OnEvent
 }
 
-/// 跑一条故事视频管线。
-/// 调用方必须已经在 withProjectAi 的凭证作用域里(所有模型/生图调用都靠它拿 key)。
-export async function runStoryVideoPipeline(
-  input: RunPipelineInput,
+/// 跑一段或全部。调用方必须已在 withProjectAi 的凭证作用域里。
+export async function runStoryPhase(
+  input: RunPhaseInput,
 ): Promise<{ scenes: Scene[]; characters: Character[] }> {
-  // 先把整个计划发出去:客户端据此渲染 todo 列表,后续 step 事件逐项点亮
+  const phases: PhaseId[] = input.phase === "all" ? PHASE_ORDER : [input.phase]
+
+  // 计划永远发**全量** steps(带 phase 归属):todo 卡片始终显示完整旅程,
+  // 只是分段模式下每次请求只点亮其中一段。
   input.onEvent({ type: "plan", steps: STORY_STEPS })
-  const final = await graph.invoke({
-    projectId: input.projectId,
-    topic: input.topic,
-    extra: input.extra,
-    style: input.style,
-    aspect: input.aspect,
-    targetSeconds: input.targetSeconds,
-    voice: input.voice,
-    existingCharacters: input.existingCharacters ?? [],
-    onEvent: input.onEvent,
-  })
-  return { scenes: final.scenes, characters: final.characters }
+
+  let scenes: Scene[] = input.initialScenes ?? []
+  let characters: Character[] = input.existingCharacters ?? []
+
+  for (const phase of phases) {
+    input.onEvent({ type: "phase", phase })
+    const final = await PHASE_GRAPHS[phase].invoke({
+      projectId: input.projectId,
+      topic: input.topic ?? "",
+      extra: input.extra,
+      style: input.style,
+      aspect: input.aspect,
+      targetSeconds: input.targetSeconds,
+      voice: input.voice,
+      scenes,
+      characters,
+      existingCharacters: characters,
+      characterFeedback: phase === "characters" ? input.characterFeedback : undefined,
+      onEvent: input.onEvent,
+    })
+    scenes = final.scenes
+    if (final.characters?.length) characters = final.characters
+    // next 永远指「整条管线里的下一段」:分段模式下客户端据此进入等确认;全自动下它照样跑
+    input.onEvent({ type: "phaseDone", phase, next: nextPhase(phase) })
+  }
+
+  input.onEvent({ type: "done", scenes, characters })
+  return { scenes, characters }
 }

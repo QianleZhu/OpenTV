@@ -10,7 +10,7 @@
 // 画幅 / 风格包 / 音色 / 角色库从**节目设定**取,不从这一集取 —— 它们是跨集共享的。
 // 管线新产出的角色会回写到节目的角色库,下一集就能复用同一张定妆图。
 import { withProjectAi } from "@/lib/credentials/route"
-import { runStoryVideoPipeline, type PipelineEvent } from "@/lib/workflow/graph"
+import { runStoryPhase, type PhaseId, type PipelineEvent } from "@/lib/workflow/graph"
 import { getEpisode, getOrCreateShow, saveEpisodeDoc, updateShow } from "@/lib/workflow/store"
 import type { Character, VideoDoc } from "@/lib/video-dsl/schema"
 
@@ -21,17 +21,31 @@ export const POST = withProjectAi(async (request, { projectId }) => {
   const episodeId = request.nextUrl.pathname.split("/").at(-2) ?? ""
 
   const body = (await request.json().catch(() => null)) as
-    | { topic?: string; extra?: string; targetSeconds?: number }
+    | { topic?: string; extra?: string; targetSeconds?: number; phase?: string; feedback?: string }
     | null
 
+  // 阶段闸门(路线 B 的人在环):script(免费)→ 确认 → characters(定妆)→ 确认 → render。
+  // "all" = 全自动一口气跑完。不认识的值当 "all",别因为客户端小版本差异就拒服务。
+  const phase: PhaseId | "all" =
+    body?.phase === "script" || body?.phase === "characters" || body?.phase === "render"
+      ? body.phase
+      : "all"
+
   const topic = body?.topic?.trim()
-  if (!topic) return Response.json({ error: "请先说明这一集要讲什么" }, { status: 400 })
+  if ((phase === "script" || phase === "all") && !topic) {
+    return Response.json({ error: "请先说明这一集要讲什么" }, { status: 400 })
+  }
 
   const [episode, show] = await Promise.all([
     getEpisode(projectId, episodeId),
     getOrCreateShow(projectId),
   ])
   if (!episode) return Response.json({ error: "集不存在" }, { status: 404 })
+
+  // 后两段的输入是库里已有的剧本 —— 没有剧本就没得画、没得配
+  if ((phase === "characters" || phase === "render") && episode.doc.scenes.length === 0) {
+    return Response.json({ error: "这一集还没有剧本,先聊出剧本再继续" }, { status: 400 })
+  }
 
   // 目标时长。先做 1 分钟验证形态,跑通了再放长 —— 一集 7 分钟意味着几十张图,
   // 那个量级会真正需要队列 + 断点恢复(spec §3),不该在验证阶段就撞上去。
@@ -77,16 +91,21 @@ export const POST = withProjectAi(async (request, { projectId }) => {
       }
 
       try {
-        await runStoryVideoPipeline({
+        await runStoryPhase({
           projectId,
+          phase,
           topic,
           extra: body?.extra,
           style: show.style,
           aspect: show.aspect,
           voice: show.voice,
           targetSeconds,
+          // characters / render 段的输入 = 这一集当前的幕
+          initialScenes: episode.doc.scenes,
           // 已有角色库传进去:命中同名角色就复用定妆图,不重复生成
           existingCharacters: show.characters,
+          // 定妆返工:被反馈点名的角色改外观重生成,其余原样保留
+          characterFeedback: body?.feedback,
           onEvent: (event: PipelineEvent) => {
             send(event)
             switch (event.type) {

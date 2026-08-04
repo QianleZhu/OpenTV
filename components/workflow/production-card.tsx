@@ -9,10 +9,14 @@ import { Check, CircleDashed, Loader2, Square, TriangleAlert } from "lucide-reac
 import { cn } from "@/lib/utils"
 
 export interface ProductionState {
-  /// 服务端 plan 事件给的步骤;null = 还没收到计划(刚发起)
-  steps: { id: string; label: string }[] | null
+  /// 服务端 plan 事件给的步骤(带 phase 归属);null = 还没收到计划(刚发起)
+  steps: { id: string; label: string; phase?: string }[] | null
   /// 当前激活的步骤 id。按 plan 顺序,它之前的全算完成
   activeId: string | null
+  /// 已跑完的阶段(phaseDone 事件累积)—— 分段模式下跨请求标完成靠它
+  completedPhases: string[]
+  /// 分段模式:这一段做完了,等用户确认后要进的下一段
+  awaitingNext: string | null
   /// 全部完成
   done: boolean
   /// 当前步骤下面滚动的细粒度讯息(stage 事件)
@@ -24,10 +28,17 @@ export interface ProductionState {
 export const initialProduction: ProductionState = {
   steps: null,
   activeId: null,
+  completedPhases: [],
+  awaitingNext: null,
   done: false,
   message: null,
   warnings: [],
   error: null,
+}
+
+const PHASE_LABEL: Record<string, string> = {
+  characters: "角色定妆",
+  render: "插画 + 配音",
 }
 
 export function ProductionCard({
@@ -35,11 +46,14 @@ export function ProductionCard({
   running,
   topic,
   onStop,
+  onContinue,
 }: {
   state: ProductionState
   running: boolean
   topic: string
   onStop: () => void
+  /// 分段模式「继续」:发一条聊天消息让 Agent 走 continue_production —— 和打字走同一条路
+  onContinue: () => void
 }) {
   const steps = state.steps ?? []
   const activeIdx = state.activeId ? steps.findIndex((s) => s.id === state.activeId) : -1
@@ -69,14 +83,18 @@ export function ProductionCard({
       ) : (
         <ol className="space-y-1">
           {steps.map((step, i) => {
-            const status = state.done
+            // 完成判定:整体完成 / 所在阶段已跑完(跨请求) / 排在当前激活步之前(同请求)
+            const phaseDone = step.phase != null && state.completedPhases.includes(step.phase)
+            const status = state.done || phaseDone
               ? "done"
               : i < activeIdx
                 ? "done"
                 : i === activeIdx
                   ? running
                     ? "active"
-                    : "stopped"
+                    : state.awaitingNext
+                      ? "done"
+                      : "stopped"
                   : "pending"
             return (
               <li key={step.id} className="flex items-center gap-2 text-[11px]">
@@ -128,6 +146,20 @@ export function ProductionCard({
         <p className="mt-2 border-t border-border/60 pt-1.5 text-[10px] text-sage">
           全部完成 —— 右边可以直接播;哪里不满意继续跟我说。
         </p>
+      )}
+      {/* 分段闸门:这一段做完了,等人确认 —— 对话是审核界面,按钮只是「继续」的快捷方式 */}
+      {!running && state.awaitingNext && !state.error && (
+        <div className="mt-2 border-t border-border/60 pt-2">
+          <p className="text-[10px] leading-relaxed text-ink">
+            ⏸ 这一段做好了,看右边预览。满意就继续;要改就直接在下面说。
+          </p>
+          <button
+            onClick={onContinue}
+            className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-ink px-2.5 py-1.5 text-[11px] font-medium text-paper transition-opacity hover:opacity-90"
+          >
+            继续:{PHASE_LABEL[state.awaitingNext] ?? state.awaitingNext}
+          </button>
+        </div>
       )}
     </div>
   )
