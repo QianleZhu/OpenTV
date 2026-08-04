@@ -74,7 +74,9 @@ export async function GET(request: NextRequest, { params }: Ctx) {
     zip.file("注意.txt", "以下素材缺失,包里没有:\n" + missing.map((m) => `- ${m}`).join("\n") + "\n")
   }
 
-  const buffer = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" })
+  // STORE 不压缩:包体大头是 PNG(本来就是压缩格式),DEFLATE 压不小还要烧几十秒 CPU ——
+  // 实测 31 张图 152MB 的包,打包时长是「按钮像没生效」的主因之一。
+  const buffer = await zip.generateAsync({ type: "nodebuffer", compression: "STORE" })
   const filename = `${(doc.title || "素材包").replace(/[\\/:*?"<>|]/g, "_")}-素材包.zip`
 
   return new Response(new Uint8Array(buffer), {

@@ -6,11 +6,12 @@
 // 因为幕的内部结构是**类型相关的**(「一图配多句」只是代入式故事这一种;将来接
 // Seedance 视频类型,幕里是视频片段),给每种类型手搓一套表单编辑器既写不完也养不起。
 // 右栏只放**类型无关**的东西:画幅 / 风格 / 音色 / 角色库,以及这一集的标题。
-import { Download, ImageIcon } from "lucide-react"
+import { ImageIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { ASPECT_SIZE, type ShowSettings, type VideoDoc } from "@/lib/video-dsl/schema"
 import { STYLE_PACK_SPECS } from "@/lib/video-dsl/style-packs"
 import { modelOptions } from "@/lib/ai/model-registry"
+import { ExportButton } from "./export-button"
 
 /// 文字模型选项来自注册表(和画布侧同一个来源)。规范 ID 存节目设定,运行时解析成供应商 ID。
 const CHAT_MODELS = modelOptions("chat")
@@ -103,14 +104,13 @@ export function ShowSettingsPanel({
           <div className="mb-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
             导出
           </div>
-          <a
-            href={`/api/projects/${projectId}/episodes/${episodeId}/export`}
-            download
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-[11px] font-medium text-ink transition-colors hover:border-foreground/20"
-          >
-            <Download className="h-3 w-3" />
-            导出素材包(插画 + 台词 + SRT)
-          </a>
+          <ExportButton
+            projectId={projectId}
+            episodeId={episodeId}
+            filename={doc.title || "素材包"}
+            label="导出素材包(插画 + 台词 + SRT)"
+            className="w-full justify-center px-3 py-1.5"
+          />
           <p className="mt-1.5 text-[10px] leading-relaxed text-muted-foreground">
             拿去剪映:插画按序号拖上轨道,台词.txt 整段贴进「文本朗读」或自己念,
             字幕用剪映「识别字幕」自动对齐。

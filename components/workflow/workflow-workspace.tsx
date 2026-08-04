@@ -19,7 +19,6 @@ import type { UIMessage } from "ai"
 import {
   ArrowLeft,
   Check,
-  Download,
   Loader2,
   PanelLeftClose,
   PanelLeftOpen,
@@ -32,6 +31,7 @@ import { EpisodeList, type EpisodeSummaryView } from "./episode-list"
 import { WorkflowAgentPanel } from "./workflow-agent-panel"
 import { VideoPreview } from "./video-preview"
 import { ShowSettingsPanel } from "./show-settings-panel"
+import { ExportButton } from "./export-button"
 
 type SaveState = "idle" | "saving" | "saved" | "conflict" | "error"
 
@@ -253,15 +253,12 @@ export function WorkflowWorkspace({
         </span>
         <span className="truncate text-xs text-muted-foreground">第 {episode.order} 集</span>
         {doc.scenes.length > 0 && (
-          <a
-            href={`/api/projects/${projectId}/episodes/${episode.id}/export`}
-            download
-            title="导出素材包:插画 + 台词 + SRT,去剪映配音精剪"
-            className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-[11px] font-medium text-ink transition-colors hover:border-foreground/20"
-          >
-            <Download className="h-3 w-3" />
-            导出素材包
-          </a>
+          <ExportButton
+            projectId={projectId}
+            episodeId={episode.id}
+            filename={doc.title || `第${episode.order}集`}
+            className="ml-auto shrink-0"
+          />
         )}
         <SaveBadge state={saveState} hasExport={doc.scenes.length > 0} />
       </header>

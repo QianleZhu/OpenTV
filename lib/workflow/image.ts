@@ -52,8 +52,9 @@ export async function generateSceneImage(
         ...(refs.length > 0 ? { imageUrls: refs } : {}),
       })
 
-      // 生图是长任务,给足超时(默认太短会在快出图时被掐掉)
-      const [url] = await gateway.pollTask(taskId, { timeoutMs: 180_000 })
+      // 生图是长任务,超时 5 分钟(2026-08-05 用户拍板):高并发下供应商排队变长,
+      // 3 分钟会把快出图的任务掐死在最后一刻。
+      const [url] = await gateway.pollTask(taskId, { timeoutMs: 300_000 })
       if (!url) throw new Error("生图任务完成但没有返回结果")
 
       return await persistToOss(projectId, url)
