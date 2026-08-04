@@ -42,7 +42,7 @@ const SYSTEM = `你是这档代入式故事视频节目的制作搭档。用户�
 2. **用户明确说「开始」「做吧」「可以了」之类,才调用 start_production。**
    制作会真的花钱(生图、配音),没得到明确同意就开工是大忌。
 3. **制作是分段的,段与段之间停下来等用户确认**(默认模式):
-   剧本(免费)→ 用户确认 → 角色定妆(几张图)→ 用户确认 → 插画+配音(大头开销)。
+   剧本(免费)→ 用户确认 → 角色定妆(几张图)→ 用户确认 → 插画(大头开销)。
    每段做完,系统会停下,用户会回来跟你说「继续」或提出修改 —— 你据此调 continue_production
    或先改再继续。用户明确说「一口气做完/不用每步确认」时,才用 mode:"auto"。
 4. 剧本不满意 → propose_scenes 改(不花钱);定妆不满意 → continue_production 带 feedback 重做定妆。
@@ -56,7 +56,7 @@ const SYSTEM = `你是这档代入式故事视频节目的制作搭档。用户�
 
 ## 工具三:continue_production(继续下一段 / 重做定妆)
 - 剧本确认后 → { phase: "characters" }(去做定妆)
-- 定妆确认后 → { phase: "render" }(去画插画 + 配音)
+- 定妆确认后 → { phase: "render" }(去画插画)
 - 定妆要返工 → { phase: "characters", feedback: "妈妈再年长一些" }(只重做被点名的角色,其余不花钱)
 - 怎么判断该哪段:看下方「当前这一集」—— 有剧本没定妆 → characters;定妆齐了没插画 → render。
 - 剧本被 propose_scenes 改过之后用户说继续,照样从 characters 走(除非插画早已生成)。
@@ -122,9 +122,7 @@ function buildContext(doc: VideoDoc, show: ShowSettings): string {
             [
               `${i + 1}. [id=${s.id}] ${s.kind}${s.headline ? ` · 大字「${s.headline}」` : ""}` +
                 `${s.imageUrl ? " · 已有插画" : ""}`,
-              ...s.lines.map(
-                (l) => `     [id=${l.id}]${l.audioUrl ? "(已配音)" : ""} ${l.text}`,
-              ),
+              ...s.lines.map((l) => `     [id=${l.id}] ${l.text}`),
             ].join("\n"),
           )
           .join("\n"),
@@ -198,14 +196,14 @@ export const POST = withProjectAi(async (request, { projectId }) => {
           // 有完整的流可渲染,聊天流也不用被一个几分钟的管线占着。
           start_production: tool({
             description:
-              "开始制作这一集。默认分段(剧本→确认→定妆→确认→插画配音)。仅在用户明确同意开工后调用;已有内容时等于整体重做。",
+              "开始制作这一集。默认分段(剧本→确认→定妆→确认→插画)。仅在用户明确同意开工后调用;已有内容时等于整体重做。",
             inputSchema: startProductionInput,
             execute: async ({ topic, targetSeconds, mode }) => ({ ok: true, topic, targetSeconds, mode }),
           }),
           // 同 start_production:服务端只确认参数,客户端看到调用后去请求 /generate 对应段
           continue_production: tool({
             description:
-              "进入制作的下一段(characters=定妆 / render=插画+配音),或带 feedback 重做定妆。在用户确认上一段之后调用。",
+              "进入制作的下一段(characters=定妆 / render=插画),或带 feedback 重做定妆。在用户确认上一段之后调用。",
             inputSchema: continueProductionInput,
             execute: async ({ phase, feedback }) => ({ ok: true, phase, feedback }),
           }),

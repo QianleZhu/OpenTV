@@ -100,7 +100,6 @@ type ProdEvent =
   | { type: "characters"; characters: Character[]; message: string }
   | { type: "characterSheet"; characterId: string; url: string }
   | { type: "image"; sceneId: string; url: string }
-  | { type: "lineAudio"; sceneId: string; lineId: string; audioUrl: string; durationSec: number }
   | { type: "saved"; version: string }
   | { type: "warn"; message: string }
   | { type: "done"; scenes: Scene[]; characters: Character[] }
@@ -114,7 +113,6 @@ export function WorkflowAgentPanel({
   onSceneImage,
   onCharacters,
   onCharacterSheet,
-  onLineAudio,
   onSaved,
   onRunningChange,
 }: {
@@ -126,7 +124,6 @@ export function WorkflowAgentPanel({
   onSceneImage: (sceneId: string, url: string) => void
   onCharacters: (characters: Character[]) => void
   onCharacterSheet: (characterId: string, url: string) => void
-  onLineAudio: (sceneId: string, lineId: string, audioUrl: string, durationSec: number) => void
   onSaved: (version: string) => void
   onRunningChange: (running: boolean) => void
 }) {
@@ -204,9 +201,6 @@ export function WorkflowAgentPanel({
               case "image":
                 onSceneImage(event.sceneId, event.url)
                 break
-              case "lineAudio":
-                onLineAudio(event.sceneId, event.lineId, event.audioUrl, event.durationSec)
-                break
               case "saved":
                 onSaved(event.version)
                 break
@@ -235,7 +229,6 @@ export function WorkflowAgentPanel({
       onCharacters,
       onCharacterSheet,
       onSceneImage,
-      onLineAudio,
       onSaved,
       onRunningChange,
     ],
@@ -314,7 +307,7 @@ export function WorkflowAgentPanel({
           <div className="space-y-3">
             <p className="text-xs leading-relaxed text-muted-foreground">
               这一集想讲什么?先跟我聊 —— 聊到你说「开始做」,我才会真的开工
-              (写剧本 → 定妆 → 插画 → 配音,会花生成额度)。
+              (写剧本 → 定妆 → 插画,会花生成额度)。
             </p>
             <div className="space-y-1.5">
               {[
@@ -368,7 +361,7 @@ export function WorkflowAgentPanel({
                       key={`${m.id}-${i}`}
                       className="rounded-lg border border-vermilion/30 bg-vermilion/[0.04] px-2.5 py-2 text-[11px] leading-relaxed text-ink"
                     >
-                      ▶ 继续:{continued.input.phase === "characters" ? "角色定妆" : "插画 + 配音"}
+                      ▶ 继续:{continued.input.phase === "characters" ? "角色定妆" : "生成插画"}
                       {continued.input.feedback && (
                         <span className="ml-1 text-muted-foreground">(按反馈重做:{continued.input.feedback})</span>
                       )}

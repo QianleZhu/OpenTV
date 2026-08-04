@@ -38,7 +38,7 @@ export const initialProduction: ProductionState = {
 
 const PHASE_LABEL: Record<string, string> = {
   characters: "角色定妆",
-  render: "插画 + 配音",
+  render: "生成插画",
 }
 
 export function ProductionCard({

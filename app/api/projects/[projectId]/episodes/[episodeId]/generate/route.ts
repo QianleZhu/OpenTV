@@ -98,9 +98,7 @@ export const POST = withProjectAi(async (request, { projectId }) => {
           extra: body?.extra,
           style: show.style,
           aspect: show.aspect,
-          voice: show.voice,
           chatModel: show.chatModel,
-          skipVoiceover: !show.autoVoiceover,
           targetSeconds,
           // characters / render 段的输入 = 这一集当前的幕
           initialScenes: episode.doc.scenes,
@@ -128,21 +126,6 @@ export const POST = withProjectAi(async (request, { projectId }) => {
               case "image":
                 scenes = scenes.map((s) =>
                   s.id === event.sceneId ? { ...s, imageUrl: event.url } : s,
-                )
-                void persistDoc()
-                break
-              case "lineAudio":
-                scenes = scenes.map((s) =>
-                  s.id === event.sceneId
-                    ? {
-                        ...s,
-                        lines: s.lines.map((l) =>
-                          l.id === event.lineId
-                            ? { ...l, audioUrl: event.audioUrl, durationSec: event.durationSec }
-                            : l,
-                        ),
-                      }
-                    : s,
                 )
                 void persistDoc()
                 break

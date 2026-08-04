@@ -1,6 +1,9 @@
 // 代入式故事视频管线(LangGraph)。
 //
-//   剧本 → 自评 → 修订↺ → 抽角色 → 定妆图 → 画面描述 → fan-out 场景图 → 逐句配音
+//   剧本 → 自评 → 修订↺ → 抽角色 → 定妆图 → 画面描述 → fan-out 场景图
+//
+// 配音不在管线里(2026-08-04 删):AI 配音节奏拖沓且偶发台词重复,产品路线改为
+// 「导出素材包 → 剪映配音」—— 画面与台词我们产,声音与节奏由人控。
 //
 // LangGraph 只做**编排**(状态 / 分支 / 反思回环);每次模型调用仍走 AI SDK + Evolink
 // (getAgentModel),和创作侧 lib/script/storyboard.ts 同一条纪律。
@@ -19,7 +22,6 @@ import { Annotation, END, START, StateGraph } from "@langchain/langgraph"
 import { Output, jsonSchema, streamText, type JSONSchema7 } from "ai"
 import { getAgentModel } from "@/lib/ai/agent-model"
 import { generateSceneImage } from "./image"
-import { synthesizeLine } from "./tts"
 import {
   newCharacterId,
   newLineId,
@@ -57,9 +59,6 @@ const MAX_REVISIONS = 1
 /// 并发留在 2 是出于稳妥,不是因为已经证明 3 会超限。
 const IMAGE_CONCURRENCY = 2
 
-/// 配音并发。比生图高一些:单句 TTS 比生图轻得多,但仍别打太满。
-const TTS_CONCURRENCY = 3
-
 /// 阶段 = 人工审核的闸门粒度。切在「即将花更多钱」之前:
 ///   script(免费产物)→ 闸 → characters(几张定妆图)→ 闸 → render(十几张插画+配音)
 /// 定妆那道闸最值:定妆图错了,后面所有插画全白花。
@@ -79,7 +78,6 @@ export const STORY_STEPS = [
   { id: "review", label: "自评与修订", phase: "script" },
   { id: "characters", label: "角色定妆", phase: "characters" },
   { id: "images", label: "生成插画", phase: "render" },
-  { id: "voiceover", label: "逐句配音", phase: "render" },
 ]
 
 /* ── 进度事件 ── */
@@ -102,8 +100,6 @@ export type PipelineEvent =
   | { type: "characterSheet"; characterId: string; url: string }
   /// 单张场景图回填:让画面一张一张长出来
   | { type: "image"; sceneId: string; url: string }
-  /// 单句配音完成:带上实测时长,时间轴立刻按它重排
-  | { type: "lineAudio"; sceneId: string; lineId: string; audioUrl: string; durationSec: number }
   | { type: "warn"; message: string }
   | { type: "done"; scenes: Scene[]; characters: Character[] }
 
@@ -304,9 +300,6 @@ const State = Annotation.Root({
   /// 定妆返工的用户反馈(「妈妈太年轻了」)。只在重跑 characters 阶段时有值:
   /// 被反馈点名的角色改 appearance 并重生成定妆图,其余原样保留(不多花一分钱)。
   characterFeedback: Annotation<string | undefined>(),
-  /// 跳过 AI 配音(节目设定 autoVoiceover=false):用户去剪映自己配,
-  /// 时长回落到按字数估算,字幕照常。
-  skipVoiceover: Annotation<boolean | undefined>(),
   projectId: Annotation<string>(),
   onEvent: Annotation<OnEvent>(),
 
@@ -522,61 +515,6 @@ async function images(state: PipelineState): Promise<Partial<PipelineState>> {
   return { scenes: withImages }
 }
 
-/// 逐句配音。放在出图之后:用户最想判断的是画面,让它先到。
-///
-/// 每句单独合成,因为供应商不返回时间戳 —— 逐句才能拿到精确时长,字幕才对得齐。
-async function voiceover(state: PipelineState): Promise<Partial<PipelineState>> {
-  if (state.skipVoiceover) return {} // 节目关了 AI 配音:去剪映自己配
-  const jobs = state.scenes.flatMap((s) => s.lines.map((l) => ({ sceneId: s.id, line: l })))
-  if (jobs.length === 0) return {}
-
-  state.onEvent({ type: "step", id: "voiceover", status: "active" })
-  state.onEvent({
-    type: "stage",
-    stage: "voiceover",
-    message: `正在配音 ${jobs.length} 句(逐句合成,时长会实时校准)…`,
-  })
-
-  const done = new Map<string, { audioUrl: string; durationSec: number }>()
-
-  for (let i = 0; i < jobs.length; i += TTS_CONCURRENCY) {
-    const batch = jobs.slice(i, i + TTS_CONCURRENCY)
-    await Promise.all(
-      batch.map(async ({ sceneId, line }) => {
-        if (!line.text.trim()) return
-        try {
-          const r = await synthesizeLine(state.projectId, line.text, { voice: state.voice })
-          done.set(line.id, r)
-          // 逐句回吐:每来一句,时间轴就按真实时长重排一次
-          state.onEvent({
-            type: "lineAudio",
-            sceneId,
-            lineId: line.id,
-            audioUrl: r.audioUrl,
-            durationSec: r.durationSec,
-          })
-        } catch (error) {
-          console.error(`[workflow] 配音失败(${line.id}):`, error)
-          state.onEvent({
-            type: "warn",
-            // 降级说明白:这句没声音,但字幕还在,时长退回按字数估算
-            message: `一句配音失败(字幕保留,时长按字数估算):${line.text.slice(0, 12)}…`,
-          })
-        }
-      }),
-    )
-  }
-
-  const withAudio = state.scenes.map((s) => ({
-    ...s,
-    lines: s.lines.map((l) => {
-      const r = done.get(l.id)
-      return r ? { ...l, audioUrl: r.audioUrl, durationSec: r.durationSec } : l
-    }),
-  }))
-
-  return { scenes: withAudio }
-}
 
 /* ── 三段小图:每段是一个可独立执行的阶段,闸门在段与段之间 ──
    拆成三张而不是一张大图带开关:每张图各自 START→END,状态经由**库里的文档**跨段传递
@@ -601,10 +539,8 @@ const charactersGraph = new StateGraph(State)
 
 const renderGraph = new StateGraph(State)
   .addNode("images", images)
-  .addNode("voiceover", voiceover)
   .addEdge(START, "images")
-  .addEdge("images", "voiceover")
-  .addEdge("voiceover", END)
+  .addEdge("images", END)
   .compile()
 
 // 三张编译产物的节点名泛型不同,没法收进一个 Record 类型 —— 我们只用 invoke,
@@ -627,12 +563,8 @@ export interface RunPhaseInput {
   aspect: ShowSettings["aspect"]
   /// 目标时长(秒)
   targetSeconds: number
-  /// 旁白音色 ID;留空走默认
-  voice?: string
   /// 文字模型(规范 ID);留空走注册表默认
   chatModel?: string
-  /// 跳过 AI 配音(计划里也不显示配音步)
-  skipVoiceover?: boolean
   /// 这一集当前的幕(characters / render 段的输入)
   initialScenes?: Scene[]
   /// 节目已有的角色库(跨集复用定妆图)
@@ -649,11 +581,8 @@ export async function runStoryPhase(
   const phases: PhaseId[] = input.phase === "all" ? PHASE_ORDER : [input.phase]
 
   // 计划永远发**全量** steps(带 phase 归属):todo 卡片始终显示完整旅程,
-  // 只是分段模式下每次请求只点亮其中一段。关了 AI 配音就别把配音步挂在计划里。
-  input.onEvent({
-    type: "plan",
-    steps: input.skipVoiceover ? STORY_STEPS.filter((s) => s.id !== "voiceover") : STORY_STEPS,
-  })
+  // 只是分段模式下每次请求只点亮其中一段。
+  input.onEvent({ type: "plan", steps: STORY_STEPS })
 
   let scenes: Scene[] = input.initialScenes ?? []
   let characters: Character[] = input.existingCharacters ?? []
@@ -667,9 +596,7 @@ export async function runStoryPhase(
       style: input.style,
       aspect: input.aspect,
       targetSeconds: input.targetSeconds,
-      voice: input.voice,
       chatModel: input.chatModel,
-      skipVoiceover: input.skipVoiceover,
       scenes,
       characters,
       existingCharacters: characters,

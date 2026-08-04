@@ -19,6 +19,7 @@ import type { UIMessage } from "ai"
 import {
   ArrowLeft,
   Check,
+  Download,
   Loader2,
   PanelLeftClose,
   PanelLeftOpen,
@@ -172,23 +173,6 @@ export function WorkflowWorkspace({
     }))
   }, [])
 
-  const applyLineAudio = useCallback(
-    (sceneId: string, lineId: string, audioUrl: string, durationSec: number) => {
-      setDoc((prev) => ({
-        ...prev,
-        scenes: prev.scenes.map((s) =>
-          s.id === sceneId
-            ? {
-                ...s,
-                lines: s.lines.map((l) => (l.id === lineId ? { ...l, audioUrl, durationSec } : l)),
-              }
-            : s,
-        ),
-      }))
-    },
-    [],
-  )
-
   // 角色库是节目级的:管线抽到的角色写回 show(服务端已同步落库)
   const applyCharacters = useCallback((characters: Character[]) => {
     setShow((prev) => ({ ...prev, characters }))
@@ -238,7 +222,6 @@ export function WorkflowWorkspace({
       onSceneImage={applySceneImage}
       onCharacters={applyCharacters}
       onCharacterSheet={applyCharacterSheet}
-      onLineAudio={applyLineAudio}
       onSaved={acceptVersion}
       onRunningChange={handleBusy}
     />
@@ -269,7 +252,18 @@ export function WorkflowWorkspace({
           节目 · {episodes.length} 集
         </span>
         <span className="truncate text-xs text-muted-foreground">第 {episode.order} 集</span>
-        <SaveBadge state={saveState} />
+        {doc.scenes.length > 0 && (
+          <a
+            href={`/api/projects/${projectId}/episodes/${episode.id}/export`}
+            download
+            title="导出素材包:插画 + 台词 + SRT,去剪映配音精剪"
+            className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-[11px] font-medium text-ink transition-colors hover:border-foreground/20"
+          >
+            <Download className="h-3 w-3" />
+            导出素材包
+          </a>
+        )}
+        <SaveBadge state={saveState} hasExport={doc.scenes.length > 0} />
       </header>
 
       {hasContent ? (
@@ -304,9 +298,6 @@ export function WorkflowWorkspace({
               show={show}
               onDocChange={updateDoc}
               onShowChange={updateShow}
-              onLineAudio={applyLineAudio}
-              onSaved={acceptVersion}
-              onRunningChange={handleBusy}
             />
           </aside>
         </div>
@@ -331,7 +322,7 @@ export function WorkflowWorkspace({
   )
 }
 
-function SaveBadge({ state }: { state: SaveState }) {
+function SaveBadge({ state, hasExport }: { state: SaveState; hasExport?: boolean }) {
   if (state === "idle") return null
   const map = {
     saving: { icon: <Loader2 className="h-3 w-3 animate-spin" />, text: "保存中", cls: "text-muted-foreground" },
@@ -340,7 +331,7 @@ function SaveBadge({ state }: { state: SaveState }) {
     error: { icon: <TriangleAlert className="h-3 w-3" />, text: "保存失败", cls: "text-destructive" },
   }[state]
   return (
-    <span className={cn("ml-auto flex shrink-0 items-center gap-1 text-[11px]", map.cls)}>
+    <span className={cn("flex shrink-0 items-center gap-1 text-[11px]", !hasExport && "ml-auto", map.cls)}>
       {map.icon}
       {map.text}
     </span>
