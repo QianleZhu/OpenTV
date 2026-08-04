@@ -7,7 +7,7 @@
 // 服务端专用(仅被 storyboard 路由引用)。反思上限 1 次,控制延迟。非流式(invoke)。
 // 后续要「生成中途停下等用户改」时,再引入 interrupt + checkpointer。
 
-import { generateText, jsonSchema, Output, type JSONSchema7 } from "ai"
+import { jsonSchema, Output, streamText, type JSONSchema7 } from "ai"
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph"
 import { getAgentModel } from "@/lib/ai/agent-model"
 import { SHOT_SIZES, type ScriptAsset, type Shot } from "./types"
@@ -118,13 +118,17 @@ const ASSET_IMAGE_SCHEMA: JSONSchema7 = {
 async function llmObject<T>(model: string | undefined, system: string, prompt: string, schema: JSONSchema7): Promise<T> {
   // 不下发 temperature:GPT-5.x / 推理型模型只接受默认值(1),显式传 0.8 会 400;
   // 用各模型默认即可(创意度靠提示词 + few-shots,不靠温度)。
-  const result = await generateText({
+  //
+  // 用 streamText 而不是 generateText(2026-08-04,生产侧实测的教训搬过来):
+  // 推理型模型思考期间非流式连接一个字节不动,网关 ~60s idle 就掐 socket
+  // (「other side closed」);流式让 token 持续回流保活。语义不变,照样等完整对象。
+  const result = streamText({
     model: getAgentModel(model),
     system,
     prompt,
     output: Output.object({ schema: jsonSchema<T>(schema) }),
   })
-  return result.output
+  return await result.output
 }
 
 const assetsJson = (assets: RawAsset[]) => JSON.stringify(assets, null, 2)

@@ -16,7 +16,7 @@
 import "server-only"
 
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph"
-import { Output, generateText, jsonSchema, type JSONSchema7 } from "ai"
+import { Output, jsonSchema, streamText, type JSONSchema7 } from "ai"
 import { getAgentModel } from "@/lib/ai/agent-model"
 import { generateSceneImage } from "./image"
 import { synthesizeLine } from "./tts"
@@ -217,13 +217,20 @@ async function llmObject<T>(
   schema: JSONSchema7,
 ): Promise<T> {
   // 不下发 temperature:推理型模型只接受默认值,显式传会 400(创作侧踩过)。
-  const result = await generateText({
+  //
+  // ⚠️ 必须用 streamText 而不是 generateText(2026-08-04 实测):
+  // 深度推理模型(deepseek-v4-pro)一口气写整集剧本要思考很久,非流式请求在拿到
+  // 完整回复前连接上一个字节都不动 —— 中间的网关/代理到 idle 超时(~60s)就把 socket
+  // 掐了,报「Cannot connect to API: other side closed」,而且重试三次每次都死在同一刀。
+  // 流式则推理 token 持续往回流,连接一直是活的。结果照样等完整对象(result.output),
+  // 对调用方语义不变。
+  const result = streamText({
     model: getAgentModel(chatModel || undefined),
     system,
     prompt,
     output: Output.object({ schema: jsonSchema<T>(schema) }),
   })
-  return result.output
+  return await result.output
 }
 
 /// 模型给的幕收敛成合法 Scene:补默认值、修正 kind、保证 id 稳定且唯一。
