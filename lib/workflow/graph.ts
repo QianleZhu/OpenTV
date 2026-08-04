@@ -115,7 +115,8 @@ const SCRIPT_SCHEMA: JSONSchema7 = {
     scenes: {
       type: "array",
       minItems: 1,
-      maxItems: 30,
+      // 2 句/幕的粒度下,3 分钟一集就有 30+ 幕,上限放宽
+      maxItems: 60,
       items: {
         type: "object",
         additionalProperties: false,
