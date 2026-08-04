@@ -16,7 +16,7 @@ import { requireAiCredentials } from "../credentials"
 import { getEvolinkClient, isEvolinkConfigured } from "../evolink"
 import type { ChatModelSpec, ProviderAdapter } from "./types"
 
-const DEFAULT_CHAT_MODEL = "gpt-5.1-chat"
+const DEFAULT_CHAT_MODEL = "gpt-5.1"
 const THINKING_BUDGET = 2048
 
 /// 凭证来自请求上下文(组织的配置表),不读 .env——见 lib/ai/credentials.ts。

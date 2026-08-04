@@ -58,7 +58,8 @@ export type ModelEntry = {
 export const MODEL_REGISTRY: ModelEntry[] = [
   // ── 文本(chat completions,OpenAI 兼容)──
   // OpenAI 族(OpenAI 兼容口):GPT 无可见思考;DeepSeek 思考内容走 reasoning_content 可见可关
-  { id: "gpt-5.1", label: "GPT-5.1", capability: "chat", family: "openai", reasoning: "none", vision: true, providers: { evolink: "gpt-5.1-chat" } },
+  // 实测(2026-08-04):用户 key 分组里没有 "gpt-5.1-chat",API 明确提示该用 "gpt-5.1"。
+  { id: "gpt-5.1", label: "GPT-5.1", capability: "chat", family: "openai", reasoning: "none", vision: true, providers: { evolink: "gpt-5.1" } },
   { id: "gpt-5.6", label: "GPT-5.6", capability: "chat", family: "openai", reasoning: "none", vision: true, providers: { evolink: "gpt-5.6-sol" } },
   { id: "deepseek-v4-flash", label: "DeepSeek V4 Flash", capability: "chat", family: "openai", reasoning: "optional", vision: false, providers: { evolink: "deepseek-v4-flash" } },
   { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro(深度推理)", capability: "chat", family: "openai", reasoning: "optional", vision: false, providers: { evolink: "deepseek-v4-pro" } },

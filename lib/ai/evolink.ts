@@ -46,7 +46,7 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
   // 用 || 而非 ??:.env.example 的占位是空字符串,必须一并回落默认值
   const baseUrl = (config.baseUrl || "https://api.evolink.ai").replace(/\/$/, "")
   const chatBaseUrl = (config.chatBaseUrl || "https://direct.evolink.ai").replace(/\/$/, "")
-  const chatModel = config.chatModel || "gpt-5.1-chat"
+  const chatModel = config.chatModel || "gpt-5.1"
   const fetchImpl: EvolinkFetch = config.fetchImpl ?? fetch
   const pollIntervalMs = config.pollIntervalMs ?? 3000
 

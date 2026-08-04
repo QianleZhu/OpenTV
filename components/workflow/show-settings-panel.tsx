@@ -12,7 +12,11 @@ import { cn } from "@/lib/utils"
 import { ASPECT_SIZE, type ShowSettings, type VideoDoc } from "@/lib/video-dsl/schema"
 import { STYLE_PACK_SPECS } from "@/lib/video-dsl/style-packs"
 import { NARRATOR_VOICES, DEFAULT_VOICE_ID } from "@/lib/workflow/voices"
+import { modelOptions } from "@/lib/ai/model-registry"
 import { useNdjsonRun } from "./use-ndjson-run"
+
+/// 文字模型选项来自注册表(和画布侧同一个来源)。规范 ID 存节目设定,运行时解析成供应商 ID。
+const CHAT_MODELS = modelOptions("chat")
 
 const ASPECT_LABEL: Record<ShowSettings["aspect"], string> = {
   "16:9": "横屏 16:9",
@@ -126,6 +130,19 @@ export function ShowSettingsPanel({
                 {STYLE_PACK_SPECS[k].label}
               </Chip>
             ))}
+          </Row>
+          <Row label="文字模型(对话 + 剧本共用)">
+            <select
+              value={show.chatModel || CHAT_MODELS[0]?.value || ""}
+              onChange={(e) => onShowChange({ chatModel: e.target.value })}
+              className="w-full rounded-md border border-border bg-paper px-2 py-1.5 text-[11px] text-ink outline-none transition-colors focus:border-vermilion"
+            >
+              {CHAT_MODELS.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
           </Row>
         </div>
       </div>

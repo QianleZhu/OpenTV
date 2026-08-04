@@ -99,6 +99,7 @@ export const POST = withProjectAi(async (request, { projectId }) => {
           style: show.style,
           aspect: show.aspect,
           voice: show.voice,
+          chatModel: show.chatModel,
           targetSeconds,
           // characters / render 段的输入 = 这一集当前的幕
           initialScenes: episode.doc.scenes,

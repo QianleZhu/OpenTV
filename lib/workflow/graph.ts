@@ -210,10 +210,15 @@ interface Critique {
   suggestions: string
 }
 
-async function llmObject<T>(system: string, prompt: string, schema: JSONSchema7): Promise<T> {
+async function llmObject<T>(
+  chatModel: string | undefined,
+  system: string,
+  prompt: string,
+  schema: JSONSchema7,
+): Promise<T> {
   // 不下发 temperature:推理型模型只接受默认值,显式传会 400(创作侧踩过)。
   const result = await generateText({
-    model: getAgentModel(),
+    model: getAgentModel(chatModel || undefined),
     system,
     prompt,
     output: Output.object({ schema: jsonSchema<T>(schema) }),
@@ -284,6 +289,8 @@ const State = Annotation.Root({
   aspect: Annotation<ShowSettings["aspect"]>(),
   targetSeconds: Annotation<number>(),
   voice: Annotation<string | undefined>(),
+  /// 文字模型(规范 ID,节目设定);空/未设 = 注册表默认
+  chatModel: Annotation<string | undefined>(),
   /// 节目已有的角色库。命中同名角色就复用定妆图,不重复生成 ——
   /// 这是**跨集**一致性:同一个主角在第 1 集和第 40 集必须是同一张脸。
   existingCharacters: Annotation<Character[]>({ reducer: (_, n) => n, default: () => [] }),
@@ -307,6 +314,7 @@ async function script(state: PipelineState): Promise<Partial<PipelineState>> {
   state.onEvent({ type: "step", id: "script", status: "active" })
   state.onEvent({ type: "stage", stage: "script", message: "正在写剧本…" })
   const out = await llmObject<{ scenes: RawScene[] }>(
+    state.chatModel,
     SCRIPT_SYSTEM(stylePackSpec(state.style), state.targetSeconds),
     scriptUser(state.topic, state.extra),
     SCRIPT_SCHEMA,
@@ -322,6 +330,7 @@ async function review(state: PipelineState): Promise<Partial<PipelineState>> {
   state.onEvent({ type: "step", id: "review", status: "active" })
   state.onEvent({ type: "stage", stage: "review", message: "正在自评剧本…" })
   const critique = await llmObject<Critique>(
+    state.chatModel,
     CRITIQUE_SYSTEM,
     critiqueUser(scenesJson(state.scenes)),
     CRITIQUE_SCHEMA,
@@ -334,6 +343,7 @@ async function revise(state: PipelineState): Promise<Partial<PipelineState>> {
   state.onEvent({ type: "stage", stage: "revise", message: "按自评意见修订…" })
   const critique = c ? `${c.suggestions}\n${(c.issues ?? []).map((x) => `- ${x}`).join("\n")}` : ""
   const out = await llmObject<{ scenes: RawScene[] }>(
+    state.chatModel,
     REVISE_SYSTEM(stylePackSpec(state.style)),
     reviseUser(scenesJson(state.scenes), critique),
     SCRIPT_SCHEMA,
@@ -354,6 +364,7 @@ async function castCharacters(state: PipelineState): Promise<Partial<PipelineSta
 
   const feedback = state.characterFeedback?.trim() || undefined
   const out = await llmObject<{ characters: { id: string; name: string; appearance: string }[] }>(
+    state.chatModel,
     CHARACTERS_SYSTEM,
     charactersUser(
       scenesJson(state.scenes),
@@ -432,6 +443,7 @@ async function images(state: PipelineState): Promise<Partial<PipelineState>> {
   const out = await llmObject<{
     scenes: { id: string; imagePrompt: string; characterIds: string[] }[]
   }>(
+    state.chatModel,
     SCENE_IMAGE_SYSTEM,
     sceneImageUser(scenesJson(scenes), charactersJson(state.characters)),
     SCENE_IMAGES_SCHEMA,
@@ -606,6 +618,8 @@ export interface RunPhaseInput {
   targetSeconds: number
   /// 旁白音色 ID;留空走默认
   voice?: string
+  /// 文字模型(规范 ID);留空走注册表默认
+  chatModel?: string
   /// 这一集当前的幕(characters / render 段的输入)
   initialScenes?: Scene[]
   /// 节目已有的角色库(跨集复用定妆图)
@@ -638,6 +652,7 @@ export async function runStoryPhase(
       aspect: input.aspect,
       targetSeconds: input.targetSeconds,
       voice: input.voice,
+      chatModel: input.chatModel,
       scenes,
       characters,
       existingCharacters: characters,

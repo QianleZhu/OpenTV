@@ -188,7 +188,8 @@ export const POST = withProjectAi(async (request, { projectId }) => {
     },
     execute: async ({ writer }) => {
       const result = streamText({
-        model: getAgentModel(),
+        // 文字模型是节目设定(和音色同级):对话和管线共用一个脑子,在右栏「节目设定」里选
+        model: getAgentModel(show.chatModel || undefined),
         system: SYSTEM + buildContext(episode.doc, show),
         messages: modelMessages,
         tools: {

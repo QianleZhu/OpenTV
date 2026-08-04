@@ -447,6 +447,10 @@ model Workflow {
   /// 旁白音色 ID(见 lib/workflow/voices.ts);空 = 用默认音色
   voice String @default("")
 
+  /// 文字模型(规范 ID,见 lib/ai/model-registry.ts);空 = 注册表默认。
+  /// 对话 Agent 和管线的所有 LLM 调用共用 —— 一档节目一个脑子。
+  chatModel String @default("")
+
   /// 片头钩子模板(如「今天体验的人生副本是」)。每集沿用,保持节目辨识度。
   hookTemplate String @default("")
 
