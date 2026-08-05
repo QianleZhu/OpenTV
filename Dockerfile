@@ -47,6 +47,11 @@ COPY . .
 # 构建期不连数据库,只要 URL 语法合法(Prisma Client 构造时会解析它)
 ARG DATABASE_URL="postgresql://build:build@127.0.0.1:5432/build"
 ENV DATABASE_URL=$DATABASE_URL
+# 备案号必须走构建参数:落地页是构建期预渲染的静态页(X-Nextjs-Prerender),
+# 页脚的 process.env.ICP_LICENSE 在 build 时求值,运行时 env_file 对它无效 ——
+# 实测切域名后页脚不显示备案号就是这个原因。它本来就是要求公开展示的信息,进镜像无妨。
+ARG ICP_LICENSE=""
+ENV ICP_LICENSE=$ICP_LICENSE
 RUN npx prisma generate && npm run build
 
 

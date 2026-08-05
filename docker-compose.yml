@@ -50,6 +50,8 @@ services:
         NODE_IMAGE: ${NODE_IMAGE:-docker.1ms.run/library/node:22-bookworm-slim}
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
         APT_MIRROR: ${APT_MIRROR-mirrors.aliyun.com}
+        # 备案号(构建期预渲染进落地页页脚,运行时改不了它 —— 改了要重新构建)
+        ICP_LICENSE: ${ICP_LICENSE:-}
     restart: unless-stopped
     env_file:
       - .env
