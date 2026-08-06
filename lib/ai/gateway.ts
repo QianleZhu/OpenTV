@@ -7,6 +7,14 @@ export type ChatMessage = {
   content: string
 }
 
+/// 账户额度快照。供应商只给「已用 / 剩余」,没有月度配额——别在上层编一个分母出来。
+export type AiCredits = {
+  /// 这把 API key 自己的额度。unlimited=true 时 remaining 无意义(不设上限)
+  token: { remaining: number; used: number; unlimited: boolean }
+  /// 账户余额(整个账号的钱袋子,与用哪把 key 无关)
+  user: { remaining: number; used: number }
+}
+
 export type AiGateway = {
   /// 同步文本生成
   chatComplete(params: {
@@ -51,4 +59,8 @@ export type AiGateway = {
 
   /// 轮询任务直到完成,返回结果 URL 列表
   pollTask(taskId: string, options?: { timeoutMs?: number }): Promise<string[]>
+
+  /// 账户额度。**两级都要**:token = 这把密钥自己的额度(可能不限),user = 账户余额。
+  /// 注意供应商这里没有「本月配额」的概念,只有「已用 / 剩余」,所以上层不要凭空造月度百分比。
+  getCredits(): Promise<AiCredits>
 }

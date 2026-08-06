@@ -10,13 +10,12 @@ import {
   User,
   Settings,
   LifeBuoy,
-  ChevronRight,
   Compass,
   Wand2,
 } from "lucide-react"
-import { CREDIT_ACCOUNT } from "@/lib/mock/app-data"
 import { useSession } from "@/lib/auth-client"
 import { UserAvatar } from "@/components/auth/user-avatar"
+import { CreditsCard } from "@/components/app/credits-card"
 
 const nav = [
   { href: "/workspace", label: "工作台", icon: LayoutGrid, hint: "你的所有创作" },
@@ -34,7 +33,6 @@ export function AppSidebar() {
   const pathname = usePathname()
   const { data: session } = useSession()
   const user = session?.user
-  const pct = Math.round((CREDIT_ACCOUNT.monthlyUsed / CREDIT_ACCOUNT.monthlyGranted) * 100)
 
   return (
     <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-border bg-sidebar lg:flex">
@@ -64,25 +62,8 @@ export function AppSidebar() {
 
         <div className="mt-auto" />
 
-        {/* credits widget */}
-        <Link
-          href="/billing"
-          className="group mx-1 mb-2 rounded-xl border border-border bg-card p-3.5 shadow-sm transition-colors hover:border-foreground/20"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-muted-foreground">本月积分</span>
-            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-          </div>
-          <p className="mt-1 font-heading text-2xl font-semibold text-ink tabular-nums">
-            {CREDIT_ACCOUNT.balance.toLocaleString()}
-          </p>
-          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
-            <div className="h-full rounded-full bg-vermilion" style={{ width: `${pct}%` }} />
-          </div>
-          <p className="mt-1.5 text-[11px] text-muted-foreground">
-            已用 {pct}% · 还剩 {(CREDIT_ACCOUNT.monthlyGranted - CREDIT_ACCOUNT.monthlyUsed).toLocaleString()}
-          </p>
-        </Link>
+        {/* 额度卡片:真查供应商(GET /v1/credits),不再用 mock */}
+        <CreditsCard />
 
         <a
           href="https://vercel.com/help"
