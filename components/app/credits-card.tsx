@@ -4,11 +4,12 @@
 //
 // ⚠️ 供应商**没有「本月配额」这个概念**,只给「已用 / 剩余」(而且分 token 与 user 两级)。
 // 所以这张卡不能写「本月积分 · 已用 65%」——那个百分比需要一个月度分母,而分母不存在。
-// 显示的是「真正会先卡住你的那个数」= min(账户余额, 密钥剩余),理由见 spendableCredits。
+// 显示的是「真正会先卡住你的那个数」= min(密钥剩余, 账户余额),理由见 spendableCredits。
+// 「已用」一律取 **apikey 维度**(token.used):user.used 是整个账号的历史累计,不是这把密钥的消耗。
 
 import Link from "next/link"
 import { ChevronRight, Loader2, Wallet } from "lucide-react"
-import { fmtCredits, keyIsBinding, spendableCredits, useCredits } from "./use-credits"
+import { bindingSide, fmtCredits, keyUsedPercent, spendableCredits, usedCredits, useCredits } from "./use-credits"
 
 const SHELL =
   "group mx-1 mb-2 block rounded-xl border border-border bg-card p-3.5 shadow-sm transition-colors hover:border-foreground/20"
@@ -59,10 +60,7 @@ export function CreditsCard() {
   }
 
   const { credits } = state
-  const binding = keyIsBinding(credits)
-  // 只有「密钥额度是更紧的那一头」时进度条才有意义:那时分母(已用+剩余)真实存在
-  const tokenTotal = credits.token.used + credits.token.remaining
-  const usedPct = binding && tokenTotal > 0 ? Math.min(100, Math.round((credits.token.used / tokenTotal) * 100)) : 0
+  const pct = keyUsedPercent(credits)
 
   return (
     <Link href="/billing" className={SHELL}>
@@ -73,20 +71,20 @@ export function CreditsCard() {
       <p className="mt-1 font-heading text-2xl font-semibold text-ink tabular-nums">
         {fmtCredits(spendableCredits(credits))}
       </p>
-      {binding ? (
-        <>
-          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
-            <div className="h-full rounded-full bg-vermilion" style={{ width: `${usedPct}%` }} />
-          </div>
-          <p className="mt-1.5 text-[11px] text-muted-foreground">
-            受本密钥额度限制(已用 {usedPct}%)· 账户余额 {fmtCredits(credits.user.remaining)}
-          </p>
-        </>
-      ) : (
-        <p className="mt-1.5 text-[11px] text-muted-foreground">
-          账户累计已用 {fmtCredits(credits.user.used)}
-          {credits.token.unlimited && " · 本密钥不限额"}
-        </p>
+      {/* 进度条 = 本密钥额度的消耗比例;不限额的密钥没有分母,不画 */}
+      {pct !== null && (
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+          <div className="h-full rounded-full bg-vermilion" style={{ width: `${pct}%` }} />
+        </div>
+      )}
+      <p className="mt-1.5 text-[11px] text-muted-foreground">
+        本密钥已用 {fmtCredits(usedCredits(credits))}
+        {pct !== null && ` (${pct}%)`}
+        {credits.token.unlimited && " · 不限额"}
+      </p>
+      {/* 可用额度低于密钥剩余时要说明原因,否则用户会以为密钥额度算错了 */}
+      {bindingSide(credits) === "account" && !credits.token.unlimited && (
+        <p className="mt-0.5 text-[11px] text-muted-foreground">受账户余额限制</p>
       )}
     </Link>
   )

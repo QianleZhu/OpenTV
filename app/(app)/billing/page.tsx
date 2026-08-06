@@ -12,7 +12,14 @@ import { useState } from "react"
 import Link from "next/link"
 import { AlertCircle, ArrowRight, Check, Loader2, Receipt, Sparkles, Wallet } from "lucide-react"
 import { RECHARGE_PACKAGES } from "@/lib/mock/app-data"
-import { fmtCredits, keyIsBinding, spendableCredits, useCredits } from "@/components/app/use-credits"
+import {
+  bindingSide,
+  fmtCredits,
+  keyUsedPercent,
+  spendableCredits,
+  usedCredits,
+  useCredits,
+} from "@/components/app/use-credits"
 import { cn } from "@/lib/utils"
 
 const PAY_METHODS = [
@@ -92,11 +99,13 @@ export default function BillingPage() {
                   {fmtCredits(spendableCredits(state.credits))}
                 </p>
                 <p className="mt-1.5 text-xs text-muted-foreground">
-                  {keyIsBinding(state.credits)
-                    ? `受本密钥额度限制 · 账户余额 ${fmtCredits(state.credits.user.remaining)}`
-                    : `账户累计已用 ${fmtCredits(state.credits.user.used)}${
-                        state.credits.token.unlimited ? " · 本密钥不限额" : ""
-                      }`}
+                  {/* 「已用」是 apikey 维度(这把密钥的消耗),不是账号历史累计 */}
+                  本密钥已用 {fmtCredits(usedCredits(state.credits))}
+                  {keyUsedPercent(state.credits) !== null && ` (${keyUsedPercent(state.credits)}%)`}
+                  {state.credits.token.unlimited && " · 不限额"}
+                  {bindingSide(state.credits) === "account" &&
+                    !state.credits.token.unlimited &&
+                    " · 可用额度受账户余额限制"}
                 </p>
               </>
             )}

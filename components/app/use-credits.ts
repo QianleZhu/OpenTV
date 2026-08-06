@@ -18,16 +18,37 @@ export type CreditsState =
   | { kind: "error"; message: string }
   | { kind: "ok"; credits: Credits }
 
-/// 真正能花的额度 = min(账户余额, 这把密钥的剩余)。
+// ── 口径:一切以 **apikey(token)维度** 为准 ──
+// 我们的用量、消耗、额度都是围绕「这把密钥」的。user 那一级是整个 Evolink 账号的钱袋子,
+// 只在一个地方有意义:它是可用额度的另一道上限(账上没钱,密钥额度再高也花不出去)。
+// 所以「已用」永远取 token.used——user.used 是账号历史累计(实测 371 万),
+// 跟这把密钥无关,拿它当「已用」会让人完全看错自己的消耗。
+
+/// 真正能花的额度 = min(密钥剩余, 账户余额)。
 /// 实测过一组数据:密钥剩余 810,364 而账户只剩 29,559——只看密钥会以为还有八十万可用。
 /// 密钥不限额时,唯一约束就是账户余额。
 export function spendableCredits(c: Credits): number {
   return c.token.unlimited ? c.user.remaining : Math.min(c.user.remaining, c.token.remaining)
 }
 
-/// 密钥额度是否比账户余额更紧(是的话它才是那道会先卡住你的闸)
-export function keyIsBinding(c: Credits): boolean {
-  return !c.token.unlimited && c.token.remaining < c.user.remaining
+/// 这把密钥已消耗多少(apikey 维度的「已用」)
+export function usedCredits(c: Credits): number {
+  return c.token.used
+}
+
+/// 哪一头是先卡住你的那道闸。account = 账上钱不够(此时可用额度低于密钥剩余,要说明原因)
+export function bindingSide(c: Credits): "key" | "account" {
+  if (c.token.unlimited) return "account"
+  return c.token.remaining <= c.user.remaining ? "key" : "account"
+}
+
+/// 本密钥额度的消耗比例。分母(已用 + 剩余)= 这把密钥的总额度,真实存在;
+/// 不限额的密钥没有分母,返回 null——调用方据此不画进度条,而不是画一根假的。
+export function keyUsedPercent(c: Credits): number | null {
+  if (c.token.unlimited) return null
+  const total = c.token.used + c.token.remaining
+  if (total <= 0) return null
+  return Math.min(100, Math.round((c.token.used / total) * 100))
 }
 
 /// 额度是小数(如 99416.4429),展示取整——小数位对余额判断没有意义
