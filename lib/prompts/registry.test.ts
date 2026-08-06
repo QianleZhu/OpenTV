@@ -30,6 +30,29 @@ describe("提示词注册表", () => {
     }
   })
 
+  it("画布侧关键提示词全部登记(脚本节点六步 + 参考图规则 + Agent 人设)", () => {
+    for (const key of [
+      "canvas.agent.system",
+      "canvas.asset.system",
+      "canvas.shots.system",
+      "canvas.critique.system",
+      "canvas.revise.system",
+      "canvas.assetImage.system",
+      "canvas.compose.system",
+      "canvas.refRules",
+    ]) {
+      expect(promptEntry(key), key).toBeDefined()
+      expect(promptEntry(key)!.module).toBe("canvas")
+    }
+  })
+
+  it("键前缀与 module 一致(管理页按 module 分页签,分错了条目会去错页签)", () => {
+    for (const e of PROMPT_REGISTRY) {
+      const expected = e.key.startsWith("canvas.") ? "canvas" : "workflow"
+      expect(e.module, e.key).toBe(expected)
+    }
+  })
+
   it("三个风格包 × 三个文字字段全部登记", () => {
     for (const style of ["webtoon", "news", "minimal"] as const) {
       for (const field of ["tone", "imageDirection", "characterSheetDirection"] as const) {

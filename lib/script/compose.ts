@@ -4,7 +4,8 @@
 
 import { generateText, jsonSchema, Output, type JSONSchema7 } from "ai"
 import { getAgentModel } from "@/lib/ai/agent-model"
-import { appendSkills, COMPOSE_SYSTEM, composeUser, REF_RULES } from "./prompts"
+import { appendSkills, composeUser } from "./prompts"
+import { getPromptBody } from "@/lib/prompts/store"
 import type { ScriptAsset, Shot } from "./types"
 
 const COMPOSE_SCHEMA: JSONSchema7 = {
@@ -64,7 +65,7 @@ export async function composeShotPrompts(input: {
 
   const result = await generateText({
     model: getAgentModel(input.model),
-    system: appendSkills(COMPOSE_SYSTEM, input.skills),
+    system: appendSkills(await getPromptBody("canvas.compose.system"), input.skills),
     prompt: composeUser({
       shot: JSON.stringify(shotView(input.shot), null, 2),
       assets: JSON.stringify(assets, null, 2),
@@ -83,7 +84,7 @@ export async function composeShotPrompts(input: {
   const videoPrompt = [
     o.cast.trim(),
     "---",
-    `参考图使用规则:\n${REF_RULES}`,
+    `参考图使用规则:\n${await getPromptBody("canvas.refRules")}`,
     "---",
     ...(o.prevDesc.trim() ? [`前一个分镜描述:\n${o.prevDesc.trim()}`, "---"] : []),
     `当前分镜的分段描述:\n${o.segments.trim()}`,

@@ -11,22 +11,12 @@ import { jsonSchema, Output, streamText, type JSONSchema7 } from "ai"
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph"
 import { getAgentModel } from "@/lib/ai/agent-model"
 import { SHOT_SIZES, type ScriptAsset, type Shot } from "./types"
-import {
-  appendSkills,
-  ASSET_IMAGE_SYSTEM,
-  assetImageUser,
-  ASSET_SYSTEM,
-  assetUser,
-  CRITIQUE_SYSTEM,
-  critiqueUser,
-  REVISE_SYSTEM,
-  reviseUser,
-  SHOT_SYSTEM,
-  shotUser,
-} from "./prompts"
+import { appendSkills, assetImageUser, assetUser, critiqueUser, reviseUser, shotUser } from "./prompts"
+import { getPromptBody } from "@/lib/prompts/store"
 
 // 手艺 / few-shots 现在全来自「技巧」(DB,由路由把每步选中/默认的技巧换成正文传入 state.skills);
 // 代码里只留各步「基础提示词」(角色 + 结构 + 通用规则)。风格 = 一组技巧的捆绑,在路由层解析。
+// 基础提示词经 getPromptBody 解析(/prompts 管理页可覆盖,默认值仍在 ./prompts)。
 
 const MAX_REVISIONS = 1
 
@@ -155,7 +145,7 @@ type StoryboardState = typeof State.State
 async function extractAssets(state: StoryboardState): Promise<Partial<StoryboardState>> {
   const out = await llmObject<{ assets: RawAsset[] }>(
     state.model,
-    appendSkills(ASSET_SYSTEM, state.skills?.script),
+    appendSkills(await getPromptBody("canvas.asset.system"), state.skills?.script),
     assetUser({ script: state.script, instruction: state.instruction }),
     ASSETS_SCHEMA,
   )
@@ -165,7 +155,7 @@ async function extractAssets(state: StoryboardState): Promise<Partial<Storyboard
 async function generateShots(state: StoryboardState): Promise<Partial<StoryboardState>> {
   const out = await llmObject<{ shots: RawShot[] }>(
     state.model,
-    appendSkills(SHOT_SYSTEM, state.skills?.shots),
+    appendSkills(await getPromptBody("canvas.shots.system"), state.skills?.shots),
     shotUser({ script: state.script, assets: assetsJson(state.assets), instruction: state.instruction }),
     SHOTS_SCHEMA,
   )
@@ -175,7 +165,7 @@ async function generateShots(state: StoryboardState): Promise<Partial<Storyboard
 async function review(state: StoryboardState): Promise<Partial<StoryboardState>> {
   const out = await llmObject<Critique>(
     state.model,
-    CRITIQUE_SYSTEM,
+    await getPromptBody("canvas.critique.system"),
     critiqueUser({ script: state.script, assets: assetsJson(state.assets), shots: shotsJson(state.shots) }),
     CRITIQUE_SCHEMA,
   )
@@ -187,7 +177,7 @@ async function revise(state: StoryboardState): Promise<Partial<StoryboardState>>
   const critique = c ? `${c.suggestions}\n${(c.issues ?? []).map((x) => `- ${x}`).join("\n")}` : ""
   const out = await llmObject<{ shots: RawShot[] }>(
     state.model,
-    appendSkills(REVISE_SYSTEM, state.skills?.shots),
+    appendSkills(await getPromptBody("canvas.revise.system"), state.skills?.shots),
     reviseUser({ script: state.script, assets: assetsJson(state.assets), shots: shotsJson(state.shots), critique }),
     SHOTS_SCHEMA,
   )
@@ -199,7 +189,7 @@ async function craftAssetPrompts(state: StoryboardState): Promise<Partial<Storyb
   if (state.assets.length === 0) return {}
   const out = await llmObject<{ prompts: { name: string; imagePrompt: string }[] }>(
     state.model,
-    appendSkills(ASSET_IMAGE_SYSTEM, state.skills?.image),
+    appendSkills(await getPromptBody("canvas.assetImage.system"), state.skills?.image),
     assetImageUser({ assets: assetsJson(state.assets) }),
     ASSET_IMAGE_SCHEMA,
   )

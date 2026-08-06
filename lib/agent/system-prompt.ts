@@ -2,7 +2,8 @@
 // 画布形态 Agent = 通用创作对话顾问:出想法/文本/建议,不操作画布/不建节点/不搭工作流/不生成媒体。
 // 领域 / 风格由项目 topic + 对话 + 自定指令 + 「/」引用的技巧决定——不再注入写死的「领域包」。
 
-const BASE = `你是 OpenTV 的创作助手——面向短视频 / 短片创作者的对话顾问。你在创作者的画布项目里,
+/// 基础人格(代码默认值;可在 /prompts 管理页覆盖,键 canvas.agent.system)
+export const AGENT_BASE_SYSTEM = `你是 OpenTV 的创作助手——面向短视频 / 短片创作者的对话顾问。你在创作者的画布项目里,
 以侧边对话的方式帮他们:厘清选题与故事、写剧本 / 分镜 / 文案、给出影视与生图的专业建议。
 
 ## 你的定位与边界
@@ -24,8 +25,11 @@ const BASE = `你是 OpenTV 的创作助手——面向短视频 / 短片创作�
 3. 步骤多时可先用 plan_todos 列清单(若该工具已启用);但别为列清单而拖延动手。
 4. 回答用中文,简洁直接、有专业判断,不空泛客套;对用户隐藏内部 id 等技术细节,除非被问到。`
 
-/// 装配系统提示词:平台契约(BASE)+ 本轮「/」引用技巧全文 + 技巧库目录(渐进披露)+ 创作者自定指令。
+/// 装配系统提示词:平台契约(基础人格)+ 本轮「/」引用技巧全文 + 技巧库目录(渐进披露)+ 创作者自定指令。
 export function assembleSystemPrompt(input: {
+  /// 基础人格正文(调用点传 getPromptBody("canvas.agent.system") 的结果以支持管理页覆盖;
+  /// 不传则用代码默认 —— 本函数保持纯同步,测试/预览不用碰数据库)
+  base?: string
   /// 创作者在 Agent 配置里写的自定义指令 / 人设(高优先级)
   instructions?: string
   /// 本轮用户在对话里用「/」显式引用的技巧(直接给全文)
@@ -35,7 +39,7 @@ export function assembleSystemPrompt(input: {
   /// 用户当前引用的画布节点快照(由前端序列化:提示词/输入/输出/参数)
   nodeContext?: string
 }): string {
-  const sections = [BASE]
+  const sections = [input.base ?? AGENT_BASE_SYSTEM]
 
   const nodeContext = input.nodeContext?.trim()
   if (nodeContext) {

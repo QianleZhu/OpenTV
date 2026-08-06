@@ -62,8 +62,10 @@ L3  remotion/dsl/  通用解释器 DslVideo + 渲染侧风格包(styles.ts)
 定妆返工时只有 appearance 逐字未变的才复用 —— 被点名的角色才重新花钱。
 
 **提示词可在线调(/prompts 管理页)**:机制 = **代码默认值 + PromptOverride 表覆盖**,
-改完立即生效不用部署;恢复默认 = 删覆盖。注册表在 `lib/prompts/registry.ts`
-(工作流管线 5 条 + 对话 SYSTEM + 风格包文字字段 3×3),变量用 `{{tone}}` 占位运行时插值。
+改完立即生效不用部署;恢复默认 = 删覆盖。注册表在 `lib/prompts/registry.ts`,按
+**module 分两个页签**:画布(脚本节点分镜引擎六步 + 参考图规则 + 侧边 Agent 人设,键
+`canvas.*`)与工作流(管线 5 条 + 对话 SYSTEM + 风格包文字字段 3×3),变量用
+`{{tone}}` 占位运行时插值。
 新增可调提示词 = 模板常量 + 注册表登记一行。权限走 `ADMIN_EMAILS`(生产 fail closed)。
 **管线代码里别再直接 import SYSTEM 常量或 stylePackSpec()** —— 走 `lib/prompts/store.ts`
 的 `getPrompt()` / `resolveStylePackSpec()`,否则覆盖不生效。

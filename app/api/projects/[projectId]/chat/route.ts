@@ -30,6 +30,7 @@ import {
 import { buildAgentTools } from "@/lib/agent/tools"
 import { getAgentConfig } from "@/lib/agent/config-store"
 import { assembleSystemPrompt } from "@/lib/agent/system-prompt"
+import { getPromptBody } from "@/lib/prompts/store"
 import { getPromptSkill, listPromptSkills } from "@/lib/skills/store"
 
 /// UIMessage 的纯文本投影(落库的 content 字段,检索/降级展示用)
@@ -124,6 +125,7 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
 
   // system 装配:平台契约 + 节点快照 + 本轮引用技巧全文 + 技巧库目录 + 自定指令
   const system = assembleSystemPrompt({
+    base: await getPromptBody("canvas.agent.system"),
     instructions: config.instructions,
     referencedSkills,
     skillCatalog,
