@@ -1,70 +1,71 @@
 # CLAUDE.md
 
-Guidance for working in this repo. Keep this file current as the project evolves.
+Guidance for working in this repo. Keep this file current as the project evolves —
+**耐久的项目结论沉淀在这里(跟 git 走),不放个人 memory**(2026-08-06 起的约定)。
 
 ## What this is
 
-**Inspira** — a tool for **planning + producing** serialized short-form video content.
-A project **is one infinite canvas**: a human drops in a topic/script, works on the canvas
-with **nodes** (script generator, image, video, …), and a side **Agent** copilots the
-creation. Full architecture in
-[docs/specs/2026-07-24-canvas-dual-form-architecture.md](docs/specs/2026-07-24-canvas-dual-form-architecture.md).
+**Inspira / OpenTV(线上名「OpenTV-灵感画布」)** — a tool for **planning + producing**
+serialized short-form video content. 线上:**https://opentv.fans**(鄂ICP备2026041073号)。
 
-**Current state:**
-- **Real / built:** authentication, server sessions, personal profiles, password
-  security, PostgreSQL/Prisma, Redis rate limits, email OTP, OSS uploads,
-  **invite-only registration** (`lib/invite.ts`), **Docker deployment**
-  (`Dockerfile` + `docker-compose.yml`, see [README.md](README.md)).
-- **Creative canvas — the active build:** an infinite React Flow canvas
-  (`components/canvas/`) with a **unified node system** (media node = image/video/audio,
-  script node, text node), a **side Agent copilot** (real streaming chat, node-reference,
-  «/» technique references), and the **shared asset library**. The **script node** runs a
-  **LangGraph** pipeline internally (剧本→分镜→合成提示词, with a reflection loop); media
-  generation is **real via Evolink** (`lib/ai/`). Storyboard generation is server-side and
-  persisted (`Storyboard` table). Keyframe extraction is real infra (`lib/media/keyframes/`).
-- **Deleted (2026-07-29):** the old drag-node **DAG workflow engine + content library**
-  (`lib/workflow/`, `lib/content/`, the `projects/[id]` multi-page workspace,
-  `content_object`/`workflow_*`/`run_step` tables). The production form is being rebuilt on
-  LangGraph + Remotion — **not started yet**.
-- **Still mock:** market and billing (`lib/app-data.ts` / `market-data.ts` /
-  `project-data.ts`).
+两种产品形态(除素材库与底层 AI 基建外**完全独立,不为复用而耦合**,见
+[docs/specs/2026-07-24-canvas-dual-form-architecture.md](docs/specs/2026-07-24-canvas-dual-form-architecture.md)):
 
-Full inventory: [docs/features-and-todo.md](docs/features-and-todo.md).
+- **创意画布**(质量优先,人在环):项目 = 一张无限 React Flow 画布 + 节点(媒体/脚本/文本)
+  + 侧边 Agent 副驾。脚本节点内部跑 LangGraph(剧本→分镜→合成提示词,反思回环)。
+- **生产工作流**(效率优先,对话驱动):项目 = **一档节目(Show)**,内含多**集(Episode)**。
+  左栏与 Agent 聊,聊成熟才开工;制作管线(LangGraph)分段跑、段间人工确认;
+  产物走「导出素材包 → 剪映配音精剪」。设计演进见
+  [docs/specs/2026-07-29-production-pipeline-design.md](docs/specs/2026-07-29-production-pipeline-design.md)。
 
-## Core architecture: Canvas dual-form (画布双形态)
+**Current state(2026-08-06):**
+- **真实可用**:鉴权(邀请制注册)、组织/工作区、画布全套、工作流全套(见下)、
+  素材库、OSS、Evolink 生图/生视频/LLM、Docker 部署 + HTTPS + 备案。
+- **仍是 mock**:市场与计费(`lib/mock/*-data.ts`)。
+- **明确删掉的**(别按旧印象找):拖拽式 DAG 引擎 + 内容库(2026-07-29);
+  工作流侧 AI 配音模块(TTS/音色表/重配路由,2026-08-04,产品决定改走剪映)。
 
-**The most important design decision** (2026-07-24, sparked by studying **LibTV** =
-LiblibAI's infinite-canvas + node platform; full rationale in
-[docs/specs/2026-07-24-canvas-dual-form-architecture.md](docs/specs/2026-07-24-canvas-dual-form-architecture.md)).
-Supersedes the 2026-07-20 "authoring vs production" split (history in
-[docs/specs/2026-07-20-authoring-vs-production-split.md](docs/specs/2026-07-20-authoring-vs-production-split.md)).
+## 生产工作流架构(当前主战场)
 
-- **Project = one canvas (1:1). The canvas is the主体; the Agent is a side copilot**
-  (creates nodes, edits node data, answers/optimizes) — **not** the graph-builder /
-  run-trigger. Killed the old "one project → many canvases + many chat threads" model.
-- **Two product forms, kept separate:**
-  - **Creative canvas** (quality > efficiency, human-in-the-loop) — *the current build*:
-    infinite canvas + nodes + side Agent. Orchestration **sinks INTO nodes** — the **script
-    node** runs a **LangGraph** graph internally (reflection loop `generate→critique→revise`;
-    human `interrupt`/checkpointer TBD), because a one-pass DAG can't deliver stable high
-    quality. Flat 分镜 (dropped the old 分镜组→shots two layers).
-  - **Production pipeline** (efficiency > quality, unattended) — *not started*: a stable
-    auto pipeline 剧本→生图→视频→发布 built on **LangGraph + Remotion** (HyperFrame-style
-    营销号 / 图文视频). The old idea of reusing a DAG engine here is dead.
-- **Except the shared asset library, the two forms are fully separate** — nodes,
-  orchestration, data model, UI, and Agent are each developed independently per form; do
-  **not** couple them for reuse. (Evolink client + model registry are shared *dependencies*,
-  not a shared layer.)
-- **Nodes are developed one by one.** A node = a self-contained unit: its own internal
-  data, its own internal impl (wizard / multi-agent / sub-graph — **our choice, hidden from
-  users**), and a **uniform outward contract**: state + referenceable output ports
-  (`@语义名` w/ stable ids, not `@图片N`) + actions (used by both UI buttons and the side
-  Agent, via `agent-contract.ts`) + views. **"Workflow" is not a user-visible concept** on
-  the creative side; node-to-node lines are data lineage (reference / dirty-propagation),
-  not a graph the user builds.
-- **内容库 / ContentObject is gone** (code + DB, deleted 2026-07-29). The script node's
-  intermediate state (shots, assets, prompts) lives in the **`Storyboard` table**, keyed by
-  project + node id.
+**分层**:`Project(kind=workflow)= 节目` → `Workflow 表 = 节目设定`(typeId/画幅/风格包/
+文字模型/角色库,跨集共享)→ `Episode = 一集`(VideoDoc + 该集对话 EpisodeMessage)。
+**「切换会话 = 切换集数」**:没有 session 实体,消息直接挂在集上,UI 只有集列表。
+
+**三层 DSL 契约**(`lib/video-dsl/`):
+```
+L1  schema.ts   语义文档:秒、语义名、稳定 id。**禁止帧号和渲染器概念进这一层**
+     ↓ compile.ts(纯函数;时长优先级:实测 durationSec > 按 6字/秒估算)
+L2  Timeline    绝对帧。帧号唯一被允许出现的地方
+     ↓
+L3  remotion/dsl/  通用解释器 DslVideo + 渲染侧风格包(styles.ts)
+```
+- **每个 scene/line/character 带稳定 id,不用下标** —— 人工修改、已生成的图、跨集角色身份
+  全挂在 id 上(和画布侧 `@语义名` 同一个教训)。
+- 文档带 `version` 字段,`parseVideoDoc` 做版本迁移(v1→v2 已发生过一次)。
+- **一幕 = 一张插画 + 1-2 句台词(2 句为准)** —— 一张图扛不住三句话,台词↔画面会脱节。
+- 台词↔画面三层绑定:剧本要求「可画的东西」→ 分镜必须画台词点到的物件 →
+  **台词原文直接附在生图提示词里**(Gemini 系读中文没问题)。
+
+**对话驱动制作**(`episodes/[id]/chat` + `generate`):
+- Agent 工具只「确认参数」,**真正执行由客户端看到工具调用后请求 /generate**(NDJSON 流)
+  —— 聊天流不被几分钟的管线占用;和 propose_scenes「Agent 提议、客户端应用」同一原则。
+- 分段闸门(默认 step 模式):剧本(免费)→ 确认 → 定妆(小钱)→ 确认 → 插画(大头)。
+  闸门全部卡在「即将花更多钱」之前。**不需要 checkpointer**:每步产物实时落库,
+  文档本身就是检查点;将来无人值守时段间换成 `interrupt()`。
+- **todo 计划由服务端声明**(plan/step 事件,steps 是类型声明的一部分)——
+  前端渲染不写死类型,接新类型(如 Seedance 片段)只换一份 steps。
+- 管线期间**服务端是唯一写者**,客户端让出自动保存并接收 saved 事件刷新乐观锁
+  baseVersion,否则 409 刷屏(踩过)。
+
+**角色一致性**:先生成定妆图(1:1 方图、中性姿势),场景图带定妆图作参考(gateway
+`imageUrls`)。**按名字跨集复用**(模型每次给的 id 都是新的,「妈妈」还是那个「妈妈」);
+定妆返工时只有 appearance 逐字未变的才复用 —— 被点名的角色才重新花钱。
+
+**质量杠杆在提示词,不在代码**:`lib/workflow/prompts.ts`(钩子前 2 秒定生死 / 冷开场 /
+show-don't-tell 情绪不直说 / 克制收尾拍空缺 / 景别机位语法 / 相邻幕景别必须变化)+
+`lib/video-dsl/style-packs.ts`(生成侧:插画底座≠摄影底座,禁令显式下发)。
+手艺来源是仓库自带资产:`.claude/skills/shortfilm-prompt`、创作侧技巧库「镜头设计与分镜」。
+**下一步缺口:few-shot 金样例(规则防差,样例教好)。**
 
 ## Commands (npm only)
 
@@ -72,163 +73,140 @@ Supersedes the 2026-07-20 "authoring vs production" split (history in
 npm install      # after pulling code / when you see "next: command not found"
 npm run dev      # dev server → http://localhost:3000  (Ctrl+C to stop)
 npm run build    # production build (Turbopack)
-npm run start    # serve the production build
 npm run lint     # eslint
 npm run typecheck # TypeScript checks
 npm test         # Vitest tests
-npx prisma validate # validate database schema
-npx prisma migrate dev --name <name>   # create + apply a migration (needs an interactive shell)
+npx prisma validate
+npx prisma migrate dev --name <name>   # 需要交互式 shell;非交互环境手写 SQL + migrate deploy
 
-docker compose up -d --build   # 部署:app + PostgreSQL + Redis(启动先 migrate deploy)
+npm run env:pull            # 飞书配置表 → 预览线上 .env 差异(值打码)
+npm run env:push -- --dry   # 反向预览。⚠️ push 是整表覆盖,改线上个别键去表格里改
+docker compose up -d --build
 ```
 
-Use **npm**, not pnpm — the only lockfile is `package-lock.json`. Don't reintroduce
-`pnpm-lock.yaml`.
+Use **npm**, not pnpm. 只有 `package-lock.json`。
 
 ## Stack
 
-Next.js 16 (App Router, Turbopack) · React 19 · TypeScript · Tailwind CSS v4 ·
-shadcn / Base UI (`components/ui`) · Motion (`motion/react`) · GSAP ·
-three.js + @react-three/fiber + drei (landing 3D gallery) · lucide-react · recharts.
+Next.js 16 (App Router, Turbopack) · React 19 · TypeScript · Tailwind v4 ·
+shadcn / Base UI · Motion · GSAP · three.js(落地页) · **@xyflow/react**(画布) ·
+**AI SDK v7**(`ai` + `@ai-sdk/react` useChat) · **@langchain/langgraph**(两侧编排) ·
+**Remotion**(`@remotion/player` 浏览器预览 / renderer 进程外导出) · ffmpeg-static ·
+jszip(素材包导出)。AI 供应商 = **Evolink**(`lib/ai/`)。
 
-**Creative-canvas / AI stack:** **@xyflow/react** (React Flow v12, the canvas) ·
-**AI SDK v7** (`ai`, `@ai-sdk/react` useChat) · **@langchain/langgraph** (script-node
-orchestration) · **Remotion** (video compose/render, out-of-process) · **ffmpeg-static**
-(keyframe extraction). AI provider = **Evolink** (`lib/ai/`).
+⚠️ **Remotion 不是 MIT**:个人/≤3 人公司免费,更大营利组织需 company license。
+DSL 三层契约就是它的替换保险。
 
 ## Layout
 
 ```
 app/
-  page.tsx               landing page (public)
-  login/  register/      Better Auth login and registration
-  canvas/[projectId]/    THE project workspace — full-screen infinite canvas (no sidebar)
-  (app)/                 authed app shell (shared sidebar: AppSidebar)
-    workspace/ market/ market/[id]/ billing/ account/ settings/ skills/
-  api/
-    auth/ account/ upload/ skills/ styles/          auth, account, uploads, 技巧库, 风格
-    projects/[projectId]/
-      canvas/            load/save the canvas graph (optimistic-locked)
-      chat/  agent-config/  agent/                  side Agent (sessions, config, prompt preview)
-      storyboard/        script-node stages: shots + asset-image + compose + frame + video
-      generate/          standalone node generation (image / video)
-      keyframes/         video → keyframes (vision attachments)
-      assets/  upload/   asset library + generic media upload
+  page.tsx  login/  register/        落地页(公开)、鉴权
+  canvas/[projectId]/                画布工作区(全屏,无侧边栏,在 (app) 外)
+  workflow/[projectId]/              工作流工作区(同上;?ep=<id> 定位到集)
+  (app)/                             登录后壳层(workspace/market/billing/account/settings/skills)
+  api/projects/[projectId]/
+    canvas/  chat/  storyboard/  generate/  keyframes/  assets/   画布侧
+    show/                            节目设定(PATCH 局部更新)
+    episodes/                        集列表/新建
+    episodes/[episodeId]/            集文档(PUT 乐观锁)/改名/删除
+      chat/     该集 Agent 对话(消息落库,含 start_production/continue_production/propose_scenes 工具)
+      generate/ 制作管线(NDJSON;body.phase = script|characters|render|all)
+      export/   素材包 zip(插画+台词.txt+剧本.txt+字幕.srt;STORE 不压缩)
 components/
-  canvas/                the creative canvas:
-    infinite-canvas.tsx  React Flow host (pan/zoom/select, optimistic-lock save)
-    nodes/               media-node · script-node · text-node · group-nodes ·
-                         agent-contract.ts (node↔Agent contract) · storyboard-store.ts
-    canvas-agent-panel.tsx  side Agent copilot (useChat + node-ref + «/» skills + vision)
-    asset-library.tsx  media-lightbox  image-annotator  edges/
-  landing/  app/  auth/   feature components by area
-  ui/                     shadcn / Base UI primitives
+  canvas/    画布全套(infinite-canvas / nodes / agent-contract / canvas-agent-panel …)
+  workflow/  工作流全套:workflow-workspace(渐进布局:空集全宽对话→有内容三栏)·
+             workflow-agent-panel · production-card(todo)· episode-list · video-preview ·
+             show-settings-panel · export-button · use-ndjson-run
+  landing/  app/  ui/
 lib/
-  auth.ts  redis.ts  email.ts  avatar.ts  db.ts  require-session.ts   server infrastructure
-  projects/access.ts      findAccessibleProject — org-membership guard shared by all project routes
-  storage/                OSS/S3 helpers
-  script/                 script-node engine: storyboard.ts (LangGraph 阶段1) · compose.ts (阶段3) ·
-                          prompts.ts · refs.ts (@语义名 → per-model ref syntax) · video.ts ·
-                          asset-image.ts · styles/ (风格包)
-  ai/                     AiGateway + Evolink client, model registry, agent model, providers/
-  media/keyframes/        content-aware keyframe extraction (infra service, ffmpeg-static)
-  video/render.ts         Remotion render entry (spawns out-of-process)
-  assets/store.ts         asset library data access (the one shared layer)
-  skills/  agent/  chat/  技巧库(PromptSkill) · Agent tools/system-prompt/config · chat store
-  app-data.ts  project-data.ts  market-data.ts     ← remaining mock data
-  utils.ts                (cn helper)
-prisma/                   PostgreSQL schema and migrations
-remotion/                 Remotion compositions (rendered out-of-process, not in the Next graph)
-docs/features-and-todo.md feature inventory + roadmap ("what / next")
-docs/specs/               design specs (canvas dual-form is the current architecture)
+  auth.ts  db.ts  redis.ts  email.ts  invite.ts  require-session.ts  projects/access.ts
+  video-dsl/   schema(L1)· compile(L1→L2)· style-packs(生成侧风格包)
+  workflow/    graph(LangGraph 管线)· prompts · image · store(show/episode)· messages
+  script/      画布侧脚本引擎(storyboard/compose/prompts/refs/video/asset-image/styles)
+  ai/          Evolink client · gateway · model-registry(规范 ID→供应商 ID)· providers/ · credentials
+  media/keyframes/  video/render.ts  storage/  assets/store.ts  skills/  agent/  chat/
+prisma/      PostgreSQL;Workflow=节目设定,Episode,EpisodeMessage,Canvas,Storyboard,PromptSkill,Style…
+remotion/    dsl/(DslVideo 解释器+styles+Subtitle)· PromoVideo · render-cli.mjs(进程外)
+scripts/feishu-env.mjs   飞书配置表 ⇄ 线上 .env
+docs/specs/  设计演进(2026-07-29 生产管线 spec 已按部署事实修订过一轮)
 ```
 
 ## Conventions & gotchas
 
-- **Never load CJK fonts via `next/font/google`.** Turbopack can't resolve the CJK
-  font `src` (and it needs the network), which crashes `dev`/`build`. CJK glyphs fall
-  back to a **system stack** (PingFang / 宋体) defined in `app/globals.css`; Latin
-  text uses Geist via `next/font`. Headings also use Geist — `--font-heading` points at
-  `--font-sans` (Fraunces is still wired up but the v0 direction is all-Geist).
-- **Product mock data remains in the `*-data.ts` modules.** Authentication and
-  account features are real server-backed flows; do not replace them with mocks.
-- **Design language = "v0 高级感": monochrome + one restrained accent.** Design tokens
-  are CSS variables in `app/globals.css` (`:root`, surfaced via the `@theme inline`
-  block). The palette is neutral (zero-chroma near-black ink, off-white page, pure-white
-  cards, thin neutral borders) with a **single blue accent** carried by the historical
-  `--vermilion` token (value repointed to blue) — used only for active/selected/focus/
-  links, never as decoration. `--destructive` (red) is for delete/error, `--sage`
-  (green) for success/status. **`--violet` (紫) is a deliberate single exception** — used
-  ONLY for the「/」-referenced technique chip in the canvas Agent composer (per product
-  decision); don't spread purple elsewhere. Reuse tokens (`bg-card`, `text-ink`, `border-border`,
-  `text-vermilion`, `text-destructive`, `text-muted-foreground`), don't hardcode colors.
-  Card idiom: `rounded-xl border border-border bg-card shadow-sm`, hover
-  `hover:border-foreground/20 hover:shadow-md`; headings `font-semibold tracking-tight`.
-- **Route groups:** `(app)` wraps the logged-in shell (shared sidebar). The canvas
-  (`app/canvas/[projectId]`) is intentionally **outside** `(app)` — it's a full-screen
-  workspace with no sidebar. Add app pages under `(app)` so they inherit nav.
-- **Canvas nodes follow a contract.** A node type = a component under
-  `components/canvas/nodes/` + an entry in `agent-contract.ts` (the Agent-facing slice:
-  `buildContext` / `updateSpec` / `applyUpdate` / `getOutput`) so the side Agent can
-  perceive and edit it uniformly. The unified **media node** resolves image/video/audio and
-  can be **bound** (reads/writes a `Storyboard` record) or **standalone** (`node.data` +
-  `/generate/*`). Output references use **`@语义名`** and are rewritten to per-model syntax
-  (Seedance `@图片N` / Kling `<<<image_N>>>`) at generation time in `lib/script/refs.ts`.
-- **Script-node orchestration = LangGraph, model calls = AI SDK + Evolink.** LangGraph
-  (`lib/script/storyboard.ts`) does **orchestration only** (state / cycles / reflection);
-  every model call inside a graph node still goes through `getAgentModel` + Evolink. Prompts
-  live in `lib/script/prompts.ts` (the real quality lever). Structured outputs use
-  `Output.object` + `jsonSchema`.
-- **Heavy/native deps stay out of the Next bundle.** **Remotion** (`@remotion/*`) and
-  **ffmpeg-static** are in `serverExternalPackages` (next.config.mjs) — they use
-  `__dirname`-based binary paths that break when bundled (path becomes virtual `/ROOT/`).
-  Render Remotion via a **spawned child process** (`lib/video/render.ts` → `remotion/`),
-  never import the bundler/renderer into the Next graph. Keyframe extraction spawns
-  `ffmpeg-static` as a subprocess too.
-- **Heavy/3D/interactive components** are client components (`"use client"`) and the
-  3D gallery is lazy-loaded with `dynamic(..., { ssr: false })`. Keep it that way.
-- Type errors fail the production build. Remote image hosts must be explicitly allowed in
-  `next.config.mjs`; do not disable Next image optimization globally.
-- **Generated media is uploaded public-read** (a deliberate deviation from the
-  private+signed-URL norm — revisit when the asset library hardens). Model IDs in node data
-  are **canonical** (`lib/ai/model-registry.ts`) and resolve to provider IDs at run time;
-  don't hardcode provider IDs.
-- **The canvas graph is runtime JSON in the DB** (`Canvas.graph`) — editing it needs no
-  Prisma migration. Saves are **optimistic-locked** (baseVersion = `updatedAt` → 409 on
-  conflict); don't clobber. Project access is guarded by `lib/projects/access.ts` in every
-  project route.
-- **AI provider keys live in the DB, per organization — never in `.env`.** Users fill their
-  own Evolink key at 「设置 → AI 服务」; it is AES-256-GCM encrypted (`lib/crypto/secret.ts`,
-  key derived from `BETTER_AUTH_SECRET`) in `ProviderCredential`. Routes that call AI **must**
-  be wrapped with `withProjectAi` (`lib/credentials/route.ts`) — it resolves the org's
-  credential and runs the handler inside `runWithAiCredentials` (AsyncLocalStorage), so
-  LangGraph nodes and detached background jobs get it without threading params.
-  Two traps already paid for: (1) `enterWith` inside an awaited helper does **not** propagate
-  to the caller — hence a wrapper, not a guard function; (2) provider adapters must capture
-  the key **when constructing the model/client**, not at fetch time, because a streamed
-  response's HTTP request can fire after the handler returned.
-- **Registration is invite-only** (`INVITE_CODES` in `.env`, logic in `lib/invite.ts`).
-  The single choke point is `databaseHooks.user.create.before` in `lib/auth.ts` — every
-  path that creates a user (password sign-up, email OTP, any future social provider) must
-  carry a valid code, so adding an OAuth provider never reopens registration. Production
-  **fails closed** (no codes configured → nobody can register). emailOTP has
-  `disableSignUp: true`: codes only log existing accounts in.
-- **Docker deploy does NOT use `output: "standalone"`** — Remotion renders in a *spawned*
-  child process that Next's dependency tracing can't see, so standalone would prune
-  `@remotion/*`. The runner stage installs prod deps + the Chrome headless-shell system
-  libs, copies the `prisma` CLI from the builder for `migrate deploy`, and must keep
-  `remotion/` sources (the child process bundles them at render time).
+**通用**
+- CJK 字体禁走 `next/font/google`(Turbopack 崩);系统字形栈在 `app/globals.css`。
+- 设计语言「v0 高级感」:中性色 + 单一蓝强调(历史 token 名 `--vermilion`);
+  `--violet` 仅限画布 Agent 的「/」技巧引用芯片。用 token,别硬编码颜色。
+- **客户端禁用 `crypto.randomUUID()`**(有 eslint 规则拦):它是 SecureContext-only,
+  localhost 能跑、`http://IP` 上是 undefined。用 `lib/uid.ts` 的 `uid()`。
+- 类型错误会挂生产构建;远程图片域名要进 `next.config.mjs`。
+
+**AI / 模型**
+- 模型 ID 一律走注册表规范 ID(`lib/ai/model-registry.ts`),运行时解析供应商 ID。
+  工作流的文字模型是**节目级设定**(`Workflow.chatModel`),对话与管线共用。
+- **结构化输出必须用 `streamText + await result.output`,不用 `generateText`**:
+  深度推理模型(deepseek-v4-pro)思考期间非流式连接零字节,网关 ~60s idle 掐 socket
+  (「other side closed」,无状态码,重试必死)。两侧的 llmObject 都已改。
+- 不下发 temperature(推理型模型只认默认值,显式传会 400)。
+- AI 凭证按组织存 DB(AES-256-GCM),路由必须 `withProjectAi` 包**整个** handler:
+  ① `enterWith` 在被 await 的辅助函数里不传播;② 凭证要在**构造模型时**取走
+  (流式请求可能在 handler 返回后才发出)。
+- 生图:并发 50(用户套餐支持)、轮询超时 5 分钟、失败重试 3 次并**把提示词打进日志**
+  (供应商失败文案是通用的,不看提示词分不清内容被拒还是基建问题)。
+  生成图**必须转存自己的 OSS**(供应商 URL 会过期,文档是持久化的)。
+- **生图模型属于风格包**(webtoon→nano-banana-pro,写实→gpt-image-2):
+  gpt-image-2 对校园/未成年人题材大面积拒绝,且写实倾向和漫画风冲突。
+- **Seedance 版权过滤看的是视觉造型不是名字**:原创命名不够,定妆图设计必须离 IP 足够远。
+  Seedance 单次 4-15s,<1s 快切靠调用内时间线提示词(「分镜组」概念的由来)。
+- 生图提示词铁律:**具体物理事实,不是形容词**;禁垃圾词(电影级/超写实/8k/杜绝CG感)。
+  写视频分镜提示词前先用 `Skill(shortfilm-prompt)`,再看 `seedance2-skill` 的 @图片N 机制。
+- 纯文生图救不了「特定的高端造型」:换杠杆(参考图 img2img 锁形 / 更强模型),
+  别无限调 prompt。模型产出当草稿,预期用户会挑刺。
+
+**Remotion**
+- `@remotion/bundler|renderer` 永不进 Next 打包图(`serverExternalPackages` + spawn
+  `remotion/render-cli.mjs` 子进程)。渲染并发=1(实测 809MB vs 默认并发 1418MB)。
+- Player 所在模块必须 `dynamic(..., { ssr: false })`:`load-fonts` 顶层摸 `document`,
+  `"use client"` 不能阻止服务端渲染求值。
+- 预览时控制台的「EncodingError: The source image cannot be decoded」是 Remotion `<Img>`
+  自己的容错 warn(生成中 src 频繁更换),**不是故障;别用空 onError 吞它**(会把真 404 一起吞掉)。
+
+**画布侧**
+- 节点 = `components/canvas/nodes/` 组件 + `agent-contract.ts` 条目;输出引用 `@语义名`(稳定 id)。
+- 画布图是 `Canvas.graph` JSON(乐观锁 baseVersion=updatedAt→409);脚本节点中间态在
+  `Storyboard` 表。技巧库(PromptSkill)+ 风格(Style=每步技巧捆绑)都是 DB 级、组织共享,
+  内置预置由 `ensureOrgPresets` 幂等种入 —— **风格/few-shots 全来自 DB 技巧正文,不在代码里**。
+- `lib/agent/skills/` 里的旧蓝图(promo_shots/comic_episode)是**早期测试品**,
+  别当可复用地基;其中 SPEC 提示词常量可参考。
+
+## Deployment & ops
+
+- **push `main` = 部署线上**(先跑检查,全绿才部署;红了线上不动)。没有「先推着以后上线」。
+  日常开发在 **`dev` 分支**(只跑检查),用户说合并才动 main。
+- 线上:腾讯云 4C/3.6G(维护者 Mac 上 `ssh opentv` 免密,目录 `/opt/opentv`,
+  **服务器没装 node** —— 需要时借 node 容器)。四容器:app/db/redis/caddy;
+  防火墙 22/80/443(/3000 待删)。运维细节看 `docs/deploy-runbook.md`,别在这复述。
+- **线上配置的唯一事实源是飞书多维表格**(`scripts/feishu-env.mjs`,凭证在 `.feishu.env`,
+  不进 git)。部署时自动生成 `.env`。运行时变量改完要**重新部署**才生效;
+  **`ICP_LICENSE` 例外:它是构建参数**(落地页是构建期预渲染的),改了必须重新构建。
+- 注册是邀请制(`INVITE_CODES`,fail closed);邮件走 Resend,发件域 `opentv.fans`
+  已验证(改 `EMAIL_FROM` 前必须先在 Resend 验证新域,否则发信全挂)。
+- 镜像源:本机 Docker 用 `docker.1ms.run` 前缀;服务器用 daemon 级
+  `mirror.ccs.tencentyun.com`(1ms.run 在服务器上慢到不可用)。
+- 资源红线:渲染并发 1;磁盘 40G 已高位,镜像留存已收紧(标签 2 个、缓存按大小封顶)。
 
 ## Working agreements
 
-- The user is **new to Next.js/React** — explain build/run steps in plain language and
-  prefer the simplest correct approach.
-- The **landing-page design direction is not finalized**; don't treat the current
-  landing as settled.
-- Verify changes with lint, typecheck, tests, production build, and a local smoke check
-  before claiming done. Add a Prisma migration whenever `schema.prisma` changes (in a
-  non-interactive shell, `migrate dev` refuses data loss — hand-author the SQL and apply
-  with `migrate deploy`, as the 2026-07-29 cleanup did).
-- **Don't run `npm run build` while the user's `next dev` is up** — they share `.next` and
-  it corrupts the dev server (routes 404). Verify with typecheck + vitest instead; build
-  only when dev is stopped.
+- 用户 **new to Next.js/React** —— 解释构建/运行步骤用平实语言,选最简单的正确做法。
+- **烧钱的生成(图/视频/整条管线)只能用户亲自启动**,Claude 不代跑;免费的落库/校验可以做。
+- 用户对画面质量要求高(「塑料/不够高级」是高频反馈)——别过度承诺质量,交付前自己先审。
+- 前端/UI/动效可委派 **agy**(Gemini CLI)直接改仓库文件(见 `delegate-coding-agents` skill;
+  需用户在对话中明确授权 `--dangerously-skip-permissions`),Claude 负责审查与集成。
+- 落地页方向**已定版**(v4「开机」):浅色、与 app 同一套 token、真 3D glb 模型、
+  多速视差、纯产品语言。已否决且别再提:深色 WebGL/漂浮球/图标卡片三连/DOM 面板/技术名词。
+- 画布侧的下一个体验方向:v0 式渐进分栏(工作流侧已实现,画布侧待做)。
+  受众是创作者不是 prompt 工程师 —— 配置项降权,Agent 把模糊想法变成能跑的东西。
+- 验证纪律:lint + typecheck + vitest;**用户 `next dev` 开着时别跑 `npm run build`**
+  (共享 `.next` 会把 dev 服务器搞坏,路由 404)。schema 变更必须配迁移
+  (非交互环境:手写 SQL + `migrate deploy`)。
