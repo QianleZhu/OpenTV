@@ -65,6 +65,7 @@ import {
   buildPresetPrompt,
   defaultPresetParams,
   findNodePreset,
+  nearestAspect,
   presetsForSource,
   resolvePresetParams,
   visiblePresetParams,
@@ -112,6 +113,9 @@ type MediaData = {
     mode?: "interval" | "smart"
     cols: number
     rows: number
+    /// 宫格图的像素尺寸:下游「换模特」重绘要靠它推出画幅(竖图不能被压成 16:9)
+    width?: number
+    height?: number
     count: number
     /// 智能选帧要求的帧数(实际 count 可能更少:画面变化不大时不硬凑)
     requestedCount?: number
@@ -395,6 +399,8 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
               mode?: "interval" | "smart"
               cols?: number
               rows?: number
+              width?: number
+              height?: number
               count?: number
               requestedCount?: number
               intervalSec?: number
@@ -411,6 +417,8 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
             mode: j.mode ?? (p.mode as "interval" | "smart"),
             cols: j.cols ?? 0,
             rows: j.rows ?? 0,
+            width: j.width,
+            height: j.height,
             count: j.count ?? 0,
             requestedCount: j.requestedCount,
             intervalSec: j.intervalSec,
@@ -619,10 +627,15 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         presetParams: defaultPresetParams(preset),
         // 源图走参考图通道(生图型要它当 @图片1);源视频是抽帧的输入,另立字段
         ...(preset.source === "video" ? { sourceVideoUrl: url } : { seedUrl: url, seedName: title }),
-        // 出图参数只对生图型有意义:抽帧的尺寸由源视频比例算出,写了反而误导
+        // 出图参数只对生图型有意义:抽帧的尺寸由源视频比例算出,写了反而误导。
+        // 画幅优先级:预设指定 > 源图尺寸推断(重绘类必须跟着源图,宫格常是竖图) > 源节点设置
         ...(preset.action === "generate"
           ? {
-              aspectRatio: preset.defaults.aspectRatio ?? d.aspectRatio ?? "16:9",
+              aspectRatio:
+                preset.defaults.aspectRatio ??
+                nearestAspect(d.grid?.width, d.grid?.height) ??
+                d.aspectRatio ??
+                "16:9",
               resolution: preset.defaults.resolution ?? d.resolution ?? "2K",
             }
           : {}),

@@ -42,9 +42,15 @@ describe("拆解铁律(system)", () => {
   })
 })
 
-describe("默认提示词:三块 + 不确定", () => {
-  it("四个【】标题都在,且不再要求编号小节", () => {
-    for (const section of ["【场景与视觉】", "【节奏与音乐】", "【视频分镜描述】", "【不确定】"]) {
+describe("默认提示词:前置条件 + 分镜描述", () => {
+  it("五个【】标题都在,且不再要求编号小节", () => {
+    for (const section of [
+      "【场景与视觉】",
+      "【节奏与音乐】",
+      "【服装时间线】",
+      "【视频分镜描述】",
+      "【不确定】",
+    ]) {
       expect(P).toContain(section)
     }
     expect(P).not.toContain("一、分镜表")
@@ -73,17 +79,51 @@ describe("默认提示词:三块 + 不确定", () => {
   })
 })
 
+describe("服装时间线(防止换装被抹平)", () => {
+  it("用抽象槽位编号,且明令不写外观", () => {
+    expect(P).toContain("上装A")
+    expect(P).toContain("上装B")
+    expect(P).toContain("一律不写外观")
+  })
+
+  it("三种状态 + 换装点汇总都要求写", () => {
+    for (const state of ["身穿", "手持展示", "换装点"]) {
+      expect(P).toContain(state)
+    }
+  })
+
+  it("说明漏了它的后果——这是它存在的唯一理由", () => {
+    expect(P).toContain("全程同一套衣服")
+  })
+
+  it("分不清是新的一件还是同角度,进【不确定】而不是猜", () => {
+    expect(P).toContain("分不清是新的一件")
+  })
+
+  it("SYSTEM 里把「外观不写」和「槽位必记」分开讲清", () => {
+    expect(VIDEO_SCRIPT_SYSTEM).toContain("一律不写")
+    expect(VIDEO_SCRIPT_SYSTEM).toContain("是身穿还是手持")
+    expect(VIDEO_SCRIPT_SYSTEM).toContain("叙事骨架")
+  })
+})
+
 describe("默认提示词:分镜描述(交付物)", () => {
   it("明令禁止 @视频N——参考视频不会喂给生成模型,那个引用没有对应物", () => {
     expect(P).toContain("禁止出现 @视频N")
   })
 
-  it("逐镜一行,格式里带齐景别/机位/运镜/动作/画面重点/转场", () => {
+  it("逐镜一行,格式里带齐景别/机位/运镜/服装状态/动作/画面重点/转场", () => {
     expect(P).toContain("逐镜一行")
-    for (const part of ["景别", "机位角度", "运镜", "主体人物[", "画面重点", "转场"]) {
+    for (const part of ["景别", "机位角度", "运镜", "身穿[", "手持[", "主体人物[", "画面重点", "转场"]) {
       expect(P).toContain(part)
     }
     expect(P).toContain("之和等于总时长")
+  })
+
+  it("每行强制带服装状态,并说明少了它换装就只能套同一件", () => {
+    expect(P).toContain("每行都要写")
+    expect(P).toContain("手持[无]")
+    expect(P).toContain("整条片子套同一件衣服")
   })
 
   it("时间戳允许小数,并明确禁止凑整秒(快剪的镜头常短于 1 秒)", () => {

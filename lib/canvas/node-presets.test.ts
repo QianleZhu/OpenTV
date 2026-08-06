@@ -4,6 +4,7 @@ import {
   buildPresetPrompt,
   defaultPresetParams,
   findNodePreset,
+  nearestAspect,
   presetsForSource,
   resolvePresetParams,
   visiblePresetParams,
@@ -27,6 +28,7 @@ describe("预设注册表", () => {
   it("按源节点分菜单:图片节点看不到抽帧,视频节点只看到抽帧", () => {
     expect(presetsForSource("image").map((p) => p.key)).toEqual([
       "charViews",
+      "swapModel",
       "evolveAfter3",
       "evolveBefore5",
     ])
@@ -56,6 +58,49 @@ describe("预设注册表", () => {
     const counts = framesGrid.params.find((p) => p.key === "count")!.options.map((o) => Number(o.value))
     expect(counts).toEqual([4, 9, 16, 25])
     for (const n of counts) expect(Number.isInteger(Math.sqrt(n))).toBe(true)
+  })
+})
+
+describe("换模特(保留原服装)", () => {
+  const swap = findNodePreset("swapModel") as GeneratePreset
+
+  it("明令逐格各自保留服装与手持物——不许把各格统一成同一套", () => {
+    const p = swap.buildPrompt({})
+    expect(p).toContain("逐格处理")
+    expect(p).toContain("各自保留该格原有的服装与手持物")
+    expect(p).toContain("不要把各格统一成同一套衣服")
+  })
+
+  it("只换人:姿态/构图/背景/光线/画幅都点名不许动", () => {
+    const p = swap.buildPrompt({})
+    for (const kept of ["姿态", "构图", "背景陈设", "光线", "画幅"]) {
+      expect(p).toContain(kept)
+    }
+  })
+
+  it("不指定画幅(要跟着源图比例走),但强制 4K", () => {
+    expect(swap.defaults.aspectRatio).toBeUndefined()
+    expect(swap.defaults.resolution).toBe("4K")
+  })
+
+  it("时间戳文字要保留——宫格图靠它对齐时间轴", () => {
+    expect(swap.buildPrompt({})).toContain("时间戳文字原样保留")
+  })
+})
+
+describe("nearestAspect", () => {
+  it("竖屏宫格图(1080×1920)选 9:16,不会被压成 16:9", () => {
+    expect(nearestAspect(1080, 1920)).toBe("9:16")
+  })
+
+  it("横屏 1920×1080 选 16:9;接近方形选 1:1", () => {
+    expect(nearestAspect(1920, 1080)).toBe("16:9")
+    expect(nearestAspect(1000, 980)).toBe("1:1")
+  })
+
+  it("尺寸未知就返回 undefined(让调用方回落)", () => {
+    expect(nearestAspect(undefined, undefined)).toBeUndefined()
+    expect(nearestAspect(0, 100)).toBeUndefined()
   })
 })
 

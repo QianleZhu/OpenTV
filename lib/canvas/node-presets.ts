@@ -104,6 +104,38 @@ const charViews: GeneratePreset = {
   },
 }
 
+/* ───────────────── 换模特(保留原服装) ───────────────── */
+
+/// 复刻链路的第一步:只把人换掉,服装一件都不动。
+///
+/// 为什么「只换人」要单独做成一个预设,而不是顺手把衣服也换掉:一次生成只能带一条指令,
+/// 而穿搭视频的宫格图里每一格穿的是**不同**的衣服(短裤 → 加T恤 → 换裤子 → 加鞋 → 加包)。
+/// 实测让 AI 一次性换人换衣的结果是 20 格被套上同一套衣服,原片的渐进换装被抹平,
+/// 连「举起来展示、下一镜换上」这个核心动作都失效(手持的那件也被替换成了身上那套)。
+/// 所以换装必须逐格进行、且要有「槽位 → 单品图」的映射(见 lib/video-script/prompts.ts
+/// 的【服装时间线】);在那之前,先用这个预设把「换人」这一步稳稳跑通。
+const swapModel: GeneratePreset = {
+  key: "swapModel",
+  label: "换模特(保留原服装)",
+  description: "只把人物换成参考图中的模特,服装/姿态/构图/背景全部不动",
+  source: "image",
+  action: "generate",
+  requiresRef: true,
+  // 不指定画幅:重绘要跟着源图的比例(宫格图常是竖的),由节点按源图尺寸推断
+  defaults: { resolution: "4K" },
+  params: [],
+  buildPrompt: () =>
+    [
+      "把这张图里的人物替换为参考图中的模特:面部特征、发型、肤色、身形比例以参考图为准。",
+      "除人物本身之外,**其余一切保持原样**——服装(款式、颜色、材质、图案、长短)、",
+      "人物身上穿的与手里拿着的衣物、姿态与肢体朝向、景别与构图、背景陈设、光线与色调、画幅,",
+      "全部不许改动。",
+      "如果这是一张多格拼图:**逐格处理,每一格各自保留该格原有的服装与手持物**,",
+      "不要把各格统一成同一套衣服——各格穿的本来就不一样,那是原片的换装过程。",
+      "每格左上角的时间戳文字原样保留。",
+    ].join(""),
+}
+
 /* ───────────────── 画面推演(以源图为参考,推进 / 回溯时间) ───────────────── */
 
 const evolveAfter3: GeneratePreset = {
@@ -211,7 +243,13 @@ const framesGrid: FramesGridPreset = {
 }
 
 /// 全部预设(顺序即菜单顺序)
-export const NODE_PRESETS: NodePreset[] = [charViews, evolveAfter3, evolveBefore5, framesGrid]
+export const NODE_PRESETS: NodePreset[] = [
+  charViews,
+  swapModel,
+  evolveAfter3,
+  evolveBefore5,
+  framesGrid,
+]
 
 /// 某种源节点的「衍生 / 抽帧」菜单里该列哪些
 export function presetsForSource(source: "image" | "video"): NodePreset[] {
@@ -230,6 +268,24 @@ export const DEDUPE_LEVELS: Record<string, { minHamming: number; minGapSec: numb
 
 export function dedupeLevel(value?: string | null) {
   return DEDUPE_LEVELS[value ?? ""] ?? DEDUPE_LEVELS.standard
+}
+
+/// 节点支持的画幅档(与媒体节点的 ASPECTS 一致)
+const ASPECT_CHOICES: [string, number][] = [
+  ["16:9", 16 / 9],
+  ["9:16", 9 / 16],
+  ["1:1", 1],
+]
+
+/// 已知源图尺寸时,选最接近的画幅档。
+/// 「重绘这张图」类的预设(换模特)必须跟着源图比例走:抽帧宫格常是 1080×1920 的竖图,
+/// 按节点默认的 16:9 出图会把整张画面压扁。
+export function nearestAspect(width?: number, height?: number): string | undefined {
+  if (!width || !height) return undefined
+  const target = width / height
+  return ASPECT_CHOICES.reduce((best, cur) =>
+    Math.abs(Math.log(cur[1] / target)) < Math.abs(Math.log(best[1] / target)) ? cur : best,
+  )[0]
 }
 
 export function findNodePreset(key?: string | null): NodePreset | undefined {
