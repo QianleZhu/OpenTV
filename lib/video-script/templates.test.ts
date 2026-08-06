@@ -93,6 +93,49 @@ describe("模板之间的铁律差异(不能硬凑成一份公共铁律)", () =>
   })
 })
 
+describe("电影 / PV动漫模板的术语必须各自成体系", () => {
+  const film = byKey("film")
+  const anime = byKey("anime")
+
+  it("电影带影视特有的术语轴:场面调度 / 剪辑手法 / 景深 / 光比", () => {
+    for (const term of ["场面调度", "匹配剪辑", "正反打", "浅景深", "光比", "声音先入"]) {
+      expect(film.system).toContain(term)
+    }
+  })
+
+  it("电影明说重点是「怎么拍的」,剧情只给一句,不许拿剧情充篇幅", () => {
+    expect(film.prompt).toContain("剧情只用一句话")
+    expect(film.system).toContain("不要复述剧情来充篇幅")
+  })
+
+  it("动漫点明「运镜是画出来的」,并禁止照搬实拍摄影的说法", () => {
+    expect(anime.system).toContain("画出来的")
+    expect(anime.system).toContain("不要照搬实拍摄影的说法")
+  })
+
+  it("动漫用的是演出术语(定格/速度线/冲击帧/中割),不是摄影术语", () => {
+    for (const term of ["定格", "速度线", "集中线", "冲击帧", "中割", "口型"]) {
+      expect(anime.system).toContain(term)
+    }
+  })
+
+  it("PV 必查卡点与歌词排版——这是 PV 的骨架", () => {
+    expect(anime.prompt).toContain("卡点")
+    expect(anime.prompt).toContain("【文字与排版】")
+  })
+
+  it("两者都不带服装时间线(那是电商穿搭独有的)", () => {
+    expect(film.prompt).not.toContain("【服装时间线】")
+    expect(anime.prompt).not.toContain("【服装时间线】")
+  })
+
+  it("每条模板都以「可复用」块收尾——拆解的价值在能复用,不在描述得漂亮", () => {
+    for (const t of [byKey("drama"), film, anime]) {
+      expect(t.prompt).toMatch(/【可复用[^】]*】/)
+    }
+  })
+})
+
 describe("resolveScriptPrompt", () => {
   it("空 / 空白 / 未传 → 回落该模板的默认提示词", () => {
     for (const t of [general, outfit, drama]) {

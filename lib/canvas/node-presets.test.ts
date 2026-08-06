@@ -61,7 +61,7 @@ describe("预设注册表", () => {
   })
 })
 
-describe("换模特(保留原服装)", () => {
+describe("换人物(保留其余)", () => {
   const swap = findNodePreset("swapModel") as GeneratePreset
 
   it("明令逐格各自保留服装与手持物——不许把各格统一成同一套", () => {
