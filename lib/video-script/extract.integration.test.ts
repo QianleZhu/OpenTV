@@ -57,10 +57,13 @@ describe.skipIf(!enabled)("视频拆解 · 真实调用(计费,需 RUN_VIDEO_SCR
     return text.split("\n").filter((l) => /^`?\s*\d{2}:\d{2}(\.\d)?\s*[–\-—]/.test(l.trim()))
   }
 
-  it("整段视频 → Gemini → 分镜描述", async () => {
+  // 默认拆哪种垂类由 IT_TEMPLATE 指定(general / outfit / drama);不传就是通用模板
+  const templateKey = process.env.IT_TEMPLATE || undefined
+
+  it(`整段视频 → Gemini → 分镜描述(模板=${process.env.IT_TEMPLATE || "general"})`, async () => {
     const { extractVideoScript } = await import("./extract")
     const started = Date.now()
-    const result = await withCredentials(() => extractVideoScript({ videoUrl }))
+    const result = await withCredentials(() => extractVideoScript({ videoUrl, template: templateKey }))
     const seconds = Math.round((Date.now() - started) / 1000)
 
     const out = path.join(OUT_DIR, "video-script.md")
@@ -71,10 +74,9 @@ describe.skipIf(!enabled)("视频拆解 · 真实调用(计费,需 RUN_VIDEO_SCR
       `${result.text.length} 字 · 分镜 ${shots.length} 行(其中 ${subSecond} 行带小数秒)· ${seconds}s · 截断=${result.trimmed}\n  → ${out}`,
     )
 
-    // 三块标题都在,且不再出 Markdown 分镜表
-    for (const section of ["【场景与视觉】", "【节奏与音乐】", "【视频分镜描述】"]) {
-      expect(result.text).toContain(section)
-    }
+    // 各模板的块名不同,只断言「分块 + 有不确定块 + 有逐镜行」这三条共同骨架
+    expect(result.text).toMatch(/【[^】]+】/)
+    expect(result.text).toContain("【不确定")
     expect(shots.length).toBeGreaterThan(3)
   }, 900_000)
 })

@@ -17,10 +17,14 @@ import remarkGfm from "remark-gfm"
 import { Check, Copy, Download, Loader2, RotateCcw, ScanText, Send, Video } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { videoInputModelOptions } from "@/lib/ai/model-registry"
-import { DEFAULT_VIDEO_SCRIPT_PROMPT } from "@/lib/video-script/prompts"
+import {
+  DEFAULT_TEMPLATE_KEY,
+  findScriptTemplate,
+  scriptTemplateOptions,
+} from "@/lib/video-script/templates"
 import { useCanvas } from "../canvas-context"
 import { NodePorts } from "./node-ports"
-import { Dropdown } from "./dropdown"
+import { Dropdown, RichDropdown } from "./dropdown"
 import { HighlightArea } from "./highlight-area"
 import { useToast } from "@/components/ui/toast"
 
@@ -32,7 +36,9 @@ export type VideoScriptData = {
   sourceVideoUrl?: string
   sourceName?: string
   model?: string
-  /// 拆解提示词。为空 = 用默认(输入框里显示的就是默认文案,改了才存进这里)
+  /// 拆解模板(通用 / 穿搭复刻 / 短剧…)。垂类差异全在模板里,机制是通用的
+  template?: string
+  /// 拆解提示词。为空 = 用该模板的默认文案(输入框里显示的就是它,改了才存进这里)
   prompt?: string
   /// 上次拆解时源视频超 15s 被截断
   trimmed?: boolean
@@ -65,9 +71,12 @@ export const VideoScriptNode = memo(function VideoScriptNode({ id, data, selecte
 
   const models = videoInputModelOptions()
   const model = models.some((m) => m.value === d.model) ? d.model! : models[0]?.value
-  // 输入框里直接显示默认文案(不是 placeholder):用户能看见、能改、能删回默认
-  const promptVal = d.prompt ?? DEFAULT_VIDEO_SCRIPT_PROMPT
-  const promptEdited = promptVal.trim() !== DEFAULT_VIDEO_SCRIPT_PROMPT.trim()
+  const templates = scriptTemplateOptions()
+  const templateKey = d.template ?? DEFAULT_TEMPLATE_KEY
+  const template = findScriptTemplate(templateKey)
+  // 输入框里直接显示模板的默认文案(不是 placeholder):用户能看见、能改、能删回默认
+  const promptVal = d.prompt ?? template.prompt
+  const promptEdited = promptVal.trim() !== template.prompt.trim()
 
   async function run() {
     if (busy || !videoUrl || !model) return
@@ -77,7 +86,7 @@ export const VideoScriptNode = memo(function VideoScriptNode({ id, data, selecte
       const res = await fetch(`/api/projects/${projectId}/video-script`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ videoUrl, model, prompt: promptVal }),
+        body: JSON.stringify({ videoUrl, model, template: templateKey, prompt: promptVal }),
       })
       const j = (await res.json().catch(() => null)) as
         | { text?: string; trimmed?: boolean; error?: string }
@@ -197,8 +206,9 @@ export const VideoScriptNode = memo(function VideoScriptNode({ id, data, selecte
         <div className="nodrag nowheel nopan w-[420px] rounded-2xl border border-border bg-card p-3 shadow-xl">
           <div className="mb-1.5 flex items-start justify-between gap-2">
             <p className="text-[11px] leading-relaxed text-muted-foreground">
-              整段视频(画面 + 音轨)交给模型,拆成分镜表 + 一段自包含的成片提示词。超过 15 秒只拆前 15 秒。
-              下面的提示词可以直接改;运镜/景别术语表与「只写看得见的」铁律随请求固定下发。
+              整段视频(画面 + 音轨)交给模型拆解。拆什么由模板决定,下面的提示词可以直接改;
+              该模板的术语表与铁律随请求固定下发。超过 {template.maxSeconds} 秒只拆前
+              {template.maxSeconds} 秒。
             </p>
             {promptEdited && (
               <button
@@ -224,6 +234,14 @@ export const VideoScriptNode = memo(function VideoScriptNode({ id, data, selecte
           />
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <RichDropdown
+              value={templateKey}
+              options={templates.map((t) => ({ ...t, icon: ScanText }))}
+              header="拆解模板"
+              // 换模板 = 换一套提示词;清掉 prompt 让输入框显示新模板的默认文案。
+              // 用户改过的内容会被覆盖——但输入框里立刻能看到变化,不是暗改
+              onChange={(v) => updateNodeData(id, { template: v, prompt: undefined })}
+            />
             {models.length > 0 ? (
               <Dropdown size="xs" value={model} options={models} onChange={(v) => updateNodeData(id, { model: v })} />
             ) : (

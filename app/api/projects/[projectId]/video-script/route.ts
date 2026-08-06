@@ -13,7 +13,7 @@ export const maxDuration = 600
 // 产物是文本,直接回给节点存进画布——不落 OSS,所以用不到 projectId
 export const POST = withProjectAi(async (request) => {
   const body = (await request.json().catch(() => null)) as
-    | { videoUrl?: string; model?: string; prompt?: string }
+    | { videoUrl?: string; model?: string; template?: string; prompt?: string }
     | null
   const videoUrl = body?.videoUrl?.trim()
   if (!videoUrl || !/^https?:\/\//.test(videoUrl)) {
@@ -24,7 +24,9 @@ export const POST = withProjectAi(async (request) => {
     const result = await extractVideoScript({
       videoUrl,
       model: body?.model,
-      // 用户在节点上改过的提示词;空则回落默认(默认文案见 lib/video-script/prompts.ts)
+      // 拆什么由模板决定(通用 / 穿搭复刻 / 短剧…),见 lib/video-script/templates.ts
+      template: body?.template,
+      // 用户在节点上改过的提示词;空则回落该模板的默认文案
       prompt: typeof body?.prompt === "string" ? body.prompt : undefined,
     })
     return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } })
