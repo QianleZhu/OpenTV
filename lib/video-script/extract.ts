@@ -55,6 +55,8 @@ export async function extractVideoScript(input: {
       )
     }
 
+    // 只喂视频本体。曾经试过额外附上「抽帧宫格图 + 原声音频」,想补 Gemini 默认 1 FPS 采样的
+    // 盲区——实测无效(反而慢 2.4 倍、分镜更粗),真正的瓶颈是提示词里的时间戳格式,详见 prompts.ts。
     const result = await generateText({
       model: getAgentModel(model),
       system: VIDEO_SCRIPT_SYSTEM,

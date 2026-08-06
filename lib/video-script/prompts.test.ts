@@ -42,16 +42,22 @@ describe("拆解铁律(system)", () => {
   })
 })
 
-describe("默认提示词:五节结构", () => {
-  it("五节都在", () => {
-    for (const section of ["一、分镜表", "二、场景与视觉", "三、节奏与音乐", "四、成片提示词", "五、不确定"]) {
+describe("默认提示词:三块 + 不确定", () => {
+  it("四个【】标题都在,且不再要求编号小节", () => {
+    for (const section of ["【场景与视觉】", "【节奏与音乐】", "【视频分镜描述】", "【不确定】"]) {
       expect(P).toContain(section)
     }
+    expect(P).not.toContain("一、分镜表")
   })
 
-  it("分镜表的列覆盖复刻所需:景别/机位/运镜/动作/转场", () => {
-    for (const column of ["镜号", "起-止", "时长", "景别", "机位角度", "运镜", "主体人物动作", "转场"]) {
-      expect(P).toContain(column)
+  it("刻意不再出 Markdown 分镜表:表和分镜描述并存会让模型写两遍、还可能自相矛盾", () => {
+    expect(P).toContain("不要另外再出分镜表")
+    expect(P).not.toContain("| 镜号 |")
+  })
+
+  it("前置条件覆盖分镜描述塞不下的环境信息", () => {
+    for (const field of ["空间", "地面与背景材质", "光线", "色调", "构图习惯", "主体数量"]) {
+      expect(P).toContain(field)
     }
   })
 
@@ -67,15 +73,32 @@ describe("默认提示词:五节结构", () => {
   })
 })
 
-describe("默认提示词:成片提示词那一节(交付物)", () => {
+describe("默认提示词:分镜描述(交付物)", () => {
   it("明令禁止 @视频N——参考视频不会喂给生成模型,那个引用没有对应物", () => {
     expect(P).toContain("禁止出现 @视频N")
   })
 
-  it("要求分时段,且每段写全「景别+机位+运镜+动作+转场」", () => {
-    expect(P).toContain("分时段")
-    expect(P).toMatch(/0–2秒/)
-    expect(P).toContain("分段之和等于总时长")
+  it("逐镜一行,格式里带齐景别/机位/运镜/动作/画面重点/转场", () => {
+    expect(P).toContain("逐镜一行")
+    for (const part of ["景别", "机位角度", "运镜", "主体人物[", "画面重点", "转场"]) {
+      expect(P).toContain(part)
+    }
+    expect(P).toContain("之和等于总时长")
+  })
+
+  it("时间戳允许小数,并明确禁止凑整秒(快剪的镜头常短于 1 秒)", () => {
+    expect(P).toContain("带一位小数")
+    expect(P).toContain("不要为了好看凑整秒")
+    expect(P).toMatch(/00:02\.4/)
+  })
+
+  it("点明同位置换装转场,那是这类穿搭视频的核心手法", () => {
+    expect(P).toContain("同位置换装转场")
+  })
+
+  it("不许把原片的水印/账号/字幕复刻进去", () => {
+    expect(P).toContain("水印")
+    expect(P).toContain("平台标识")
   })
 
   it("形象与服装交给参考图,不许自己编 @图片N 的编号(编号由画布按连线锚定)", () => {
