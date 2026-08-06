@@ -1,7 +1,11 @@
 "use client"
 
-// 设置页的「AI 服务」卡片:填自己的 Evolink API Key。
-// 密钥存在工作区(组织)名下、加密落库;这里永远只显示尾 4 位,不回显明文。
+// 设置页的「AI 服务」卡片:填自己的 API Key。
+// 密钥存在工作区(组织)名下、加密落库;**永不回显明文**——输入框里默认显示的是服务端拼好的
+// 掩码(sk-xxxxxxxx + 尾 4 位),用户一动手才切成真正的输入。
+//
+// 用户可见的文案里不提供应商名字(那是我们的供货渠道,不是用户要关心的事)。
+// 代码里照旧叫 evolink——provider 标识、适配器、注释都保留真名,那是给开发看的。
 
 import { useCallback, useEffect, useState } from "react"
 import { Check, Eye, EyeOff, Loader2, Trash2, TriangleAlert } from "lucide-react"
@@ -11,6 +15,8 @@ type CredentialView = {
   provider: string
   configured: boolean
   apiKeyHint: string
+  /// 服务端拼好的掩码(sk-xxxxxxxx + 尾 4 位),直接展示,前端不做密钥格式判断
+  apiKeyMasked: string
   baseUrl: string
   chatBaseUrl: string
   chatModel: string
@@ -27,6 +33,9 @@ export function AiCredentialsCard() {
   const [loading, setLoading] = useState(true)
   const [view, setView] = useState<CredentialView | null>(null)
   const [apiKey, setApiKey] = useState("")
+  // 用户有没有真的动过输入框。没动过就显示掩码、提交时不带 apiKey(服务端语义:留空 = 保留原密钥);
+  // 动过才把输入当成一把新密钥。少了这个标记,掩码字符串会被当成真 key 存进去。
+  const [keyTouched, setKeyTouched] = useState(false)
   const [showKey, setShowKey] = useState(false)
   const [advanced, setAdvanced] = useState(false)
   const [baseUrl, setBaseUrl] = useState("")
@@ -56,7 +65,7 @@ export function AiCredentialsCard() {
 
   async function save() {
     // 已配置时允许留空:那是「只改高级项、保留现有密钥」(服务端同样语义)
-    if (!apiKey.trim() && !view?.configured) {
+    if (!keyTouched && !view?.configured) {
       toast("请先填写 API Key", "error")
       return
     }
@@ -64,7 +73,14 @@ export function AiCredentialsCard() {
     const res = await fetch("/api/credentials", {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ provider: PROVIDER, apiKey, baseUrl, chatBaseUrl, chatModel }),
+      // 没动过输入框就不发 apiKey:那是「只改高级项、保留现有密钥」
+      body: JSON.stringify({
+        provider: PROVIDER,
+        apiKey: keyTouched ? apiKey : "",
+        baseUrl,
+        chatBaseUrl,
+        chatModel,
+      }),
     })
     const data = (await res.json().catch(() => ({}))) as { credential?: CredentialView; error?: string }
     if (!res.ok) {
@@ -73,6 +89,7 @@ export function AiCredentialsCard() {
       return
     }
     setApiKey("") // 存完就把明文从页面上抹掉
+    setKeyTouched(false) // 回到掩码展示(服务端已回传新的 apiKeyMasked)
     setView(data.credential ?? null)
     setStatus({ kind: "idle" })
     toast("密钥已保存,画布上的生成会用它")
@@ -83,7 +100,14 @@ export function AiCredentialsCard() {
     const res = await fetch("/api/credentials/test", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ provider: PROVIDER, apiKey, baseUrl, chatBaseUrl, chatModel }),
+      // 动过就测这把新的(还没保存也能先验);没动就测库里已存的
+      body: JSON.stringify({
+        provider: PROVIDER,
+        apiKey: keyTouched ? apiKey : "",
+        baseUrl,
+        chatBaseUrl,
+        chatModel,
+      }),
     })
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string }
     if (!res.ok || !data.ok) {
@@ -105,6 +129,7 @@ export function AiCredentialsCard() {
       return
     }
     setApiKey("")
+    setKeyTouched(false)
     setView(null)
     setBaseUrl("")
     setChatBaseUrl("")
@@ -142,8 +167,8 @@ export function AiCredentialsCard() {
         )}
       </div>
       <p className="mb-5 text-sm leading-relaxed text-muted-foreground">
-        画布上的写剧本、排分镜、生图、生视频都用你自己的 Evolink 密钥,费用记在你的账上。
-        密钥加密保存在当前工作区名下,保存后页面只显示尾 4 位。
+        画布上的写剧本、排分镜、生图、生视频都用你自己的 API Key,费用记在你的账上。
+        密钥加密保存在当前工作区名下,页面只显示尾 4 位。
       </p>
 
       {loading ? (
@@ -155,13 +180,30 @@ export function AiCredentialsCard() {
         <div className="flex flex-col gap-4">
           <label className="block">
             <span className="mb-2 block text-xs tracking-[0.16em] text-muted-foreground">
-              EVOLINK API KEY
+              API KEY
             </span>
             <div className="flex items-center gap-2">
               <input
-                type={showKey ? "text" : "password"}
-                value={apiKey}
+                // 未动过时展示服务端拼好的掩码,且必须用 text ——
+                // 掩码本身已经是安全的,再套 password 会渲染成一排圆点,那还不如不显示
+                type={keyTouched && !showKey ? "password" : "text"}
+                value={keyTouched ? apiKey : (view?.apiKeyMasked ?? "")}
                 onChange={(e) => setApiKey(e.target.value)}
+                onFocus={() => {
+                  // 聚焦即从掩码切成空输入框。不这么做的话,新字符会接在掩码后面
+                  // 拼成「sk-xxxxxxxxOQ8G + 你输的」一串废密钥。
+                  if (!keyTouched) {
+                    setKeyTouched(true)
+                    setApiKey("")
+                  }
+                }}
+                onBlur={() => {
+                  // 点进来又没输就点走:还原掩码,跟没动过一样(否则会像"我把密钥删了")
+                  if (!apiKey.trim()) {
+                    setKeyTouched(false)
+                    setShowKey(false)
+                  }
+                }}
                 placeholder={view?.configured ? "留空则保持现有密钥不变" : "sk-…"}
                 autoComplete="off"
                 spellCheck={false}
@@ -170,8 +212,11 @@ export function AiCredentialsCard() {
               <button
                 type="button"
                 onClick={() => setShowKey((v) => !v)}
+                // 未动过时框里是掩码,没有明文可隐藏——禁掉,免得点了没反应
+                disabled={!keyTouched}
                 aria-label={showKey ? "隐藏密钥" : "显示密钥"}
-                className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-border text-muted-foreground transition-colors hover:border-foreground/20 hover:text-ink"
+                title={keyTouched ? (showKey ? "隐藏" : "显示") : "已保存的密钥不回显明文"}
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-border text-muted-foreground transition-colors hover:border-foreground/20 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
@@ -188,9 +233,10 @@ export function AiCredentialsCard() {
 
           {advanced && (
             <div className="grid gap-3 rounded-lg border border-border bg-background p-4 sm:grid-cols-3">
-              <Field label="图像/视频基址" value={baseUrl} onChange={setBaseUrl} placeholder="https://api.evolink.ai" />
-              <Field label="文本基址" value={chatBaseUrl} onChange={setChatBaseUrl} placeholder="https://direct.evolink.ai" />
-              <Field label="默认文本模型" value={chatModel} onChange={setChatModel} placeholder="gpt-5.1-chat" />
+              {/* 占位符不写具体域名:那会把供货渠道暴露给用户。留空即用默认值 */}
+              <Field label="图像/视频基址" value={baseUrl} onChange={setBaseUrl} placeholder="留空用默认" />
+              <Field label="文本基址" value={chatBaseUrl} onChange={setChatBaseUrl} placeholder="留空用默认" />
+              <Field label="默认文本模型" value={chatModel} onChange={setChatModel} placeholder="留空用默认" />
             </div>
           )}
 
@@ -218,7 +264,7 @@ export function AiCredentialsCard() {
                 type="button"
                 onClick={remove}
                 disabled={busy}
-                className="ml-auto inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-destructive disabled:opacity-60"
+                className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-destructive/30 bg-destructive/[0.07] px-4 py-2 text-sm font-medium text-destructive transition-colors hover:border-destructive/50 hover:bg-destructive/15 disabled:opacity-60"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 删除密钥

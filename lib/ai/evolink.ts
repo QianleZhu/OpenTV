@@ -34,14 +34,17 @@ export type TaskState = {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+/// 这条会原样弹给用户,所以不带供应商名字(供货渠道不是用户要关心的事)。
+/// 供应商自己的 message 照旧原样带出——它很有信息量(密钥无效/欠费/内容被拒),
+/// 而且里面通常不含渠道名。
 function providerErrorMessage(body: unknown, status: number): string {
   const error = (body as { error?: { message?: string } } | null)?.error
-  return error?.message ?? `Evolink 请求失败(HTTP ${status})`
+  return error?.message ?? `AI 服务请求失败(HTTP ${status})`
 }
 
 export function createEvolinkClient(config: EvolinkClientConfig) {
   if (!config.apiKey) {
-    throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 Evolink API Key")
+    throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 API Key")
   }
   // 用 || 而非 ??:.env.example 的占位是空字符串,必须一并回落默认值
   const baseUrl = (config.baseUrl || "https://api.evolink.ai").replace(/\/$/, "")

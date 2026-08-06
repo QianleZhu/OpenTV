@@ -34,7 +34,7 @@ export async function generateSceneImage(
 ): Promise<string> {
   const gateway = getConfiguredProvider()?.gateway()
   if (!gateway) {
-    throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 Evolink API Key")
+    throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 API Key")
   }
 
   const refs = (input.refUrls ?? []).filter((u) => typeof u === "string" && u.length > 0)

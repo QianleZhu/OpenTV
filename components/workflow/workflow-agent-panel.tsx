@@ -456,7 +456,7 @@ export function WorkflowAgentPanel({
         )}
         {error && (
           <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-[11px] leading-relaxed text-destructive">
-            {error.message || "对话出错"}。若提示未配置密钥,去「设置 → AI 服务」填 Evolink Key。
+            {error.message || "对话出错"}。若提示未配置密钥,去「设置 → AI 服务」填 API Key。
           </p>
         )}
       </div>

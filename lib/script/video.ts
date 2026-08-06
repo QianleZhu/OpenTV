@@ -25,7 +25,7 @@ export type VideoGenParams = {
 /// 通用:调当前供应商生视频 → 转存 OSS,返回可长期访问的 URL。
 export async function generateVideo(projectId: string, params: VideoGenParams): Promise<string> {
   const gateway = getConfiguredProvider()?.gateway()
-  if (!gateway) throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 Evolink API Key")
+  if (!gateway) throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 API Key")
   const model = resolveModelId("video", params.model ?? "seedance-ref")
   const taskId = await gateway.createVideoTask({
     prompt: params.prompt,

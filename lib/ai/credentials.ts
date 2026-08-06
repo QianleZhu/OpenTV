@@ -46,7 +46,7 @@ export function currentAiCredentials(): AiCredentials | undefined {
 export function requireAiCredentials(): AiCredentials {
   const credentials = storage.getStore()
   if (!credentials?.apiKey) {
-    throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 Evolink API Key")
+    throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 API Key")
   }
   return credentials
 }

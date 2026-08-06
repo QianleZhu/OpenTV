@@ -41,7 +41,7 @@ export function withProjectAi(
     const credentials = await resolveAiCredentials(gate.project.organizationId)
     if (!credentials) {
       return jsonError(
-        "尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 Evolink API Key",
+        "尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 API Key",
         400,
       )
     }

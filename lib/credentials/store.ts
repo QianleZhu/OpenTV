@@ -20,11 +20,18 @@ export type ProviderCredentialView = {
   provider: ProviderName
   configured: boolean
   apiKeyHint: string
+  /// 掩码后的展示形态(sk-xxxxxxxx0Q8G):**服务端拼好**再下发,前端不做任何密钥格式判断。
+  /// 中段固定 8 个 x——不按真实长度铺开,密钥长度也算敏感信息。未配置时为空串。
+  apiKeyMasked: string
   baseUrl: string
   chatBaseUrl: string
   chatModel: string
   updatedAt: string | null
 }
+
+/// 库里只存尾 4 位(apiKeyHint),掩码在下发时现拼。前缀写死 sk-:当前供应商的密钥
+/// 全是这个形态,而且历史行没存过前缀,想「还原真实前缀」已经不可能——别假装能。
+const maskKey = (hint: string) => (hint ? `sk-xxxxxxxx${hint}` : "")
 
 export type ProviderCredentialInput = {
   apiKey: string
@@ -37,6 +44,7 @@ const emptyView = (provider: ProviderName): ProviderCredentialView => ({
   provider,
   configured: false,
   apiKeyHint: "",
+  apiKeyMasked: "",
   baseUrl: "",
   chatBaseUrl: "",
   chatModel: "",
@@ -65,6 +73,7 @@ export async function listProviderCredentials(
       provider,
       configured: true,
       apiKeyHint: row.apiKeyHint,
+      apiKeyMasked: maskKey(row.apiKeyHint),
       baseUrl: row.baseUrl ?? "",
       chatBaseUrl: row.chatBaseUrl ?? "",
       chatModel: row.chatModel ?? "",
@@ -108,6 +117,7 @@ export async function saveProviderCredential(
     provider,
     configured: true,
     apiKeyHint: row.apiKeyHint,
+    apiKeyMasked: maskKey(row.apiKeyHint),
     baseUrl: row.baseUrl ?? "",
     chatBaseUrl: row.chatBaseUrl ?? "",
     chatModel: row.chatModel ?? "",
@@ -148,6 +158,7 @@ export async function updateProviderOptions(
     provider,
     configured: true,
     apiKeyHint: row.apiKeyHint,
+    apiKeyMasked: maskKey(row.apiKeyHint),
     baseUrl: row.baseUrl ?? "",
     chatBaseUrl: row.chatBaseUrl ?? "",
     chatModel: row.chatModel ?? "",
