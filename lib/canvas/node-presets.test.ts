@@ -86,6 +86,26 @@ describe("换人物(保留其余)", () => {
   it("时间戳文字要保留——宫格图靠它对齐时间轴", () => {
     expect(swap.buildPrompt({})).toContain("时间戳文字原样保留")
   })
+
+  it("声明两个槽位:图1=待改的图(源) / 图2=人物参考图(连线)", () => {
+    expect(swap.refSlots).toHaveLength(2)
+    expect(swap.refSlots![0]).toMatchObject({ from: "source" })
+    expect(swap.refSlots![1]).toMatchObject({ from: "link" })
+    // 缺料时的指引要说清怎么补,不能只说「缺参考图」
+    expect(swap.refSlots![1].hint).toContain("连到")
+  })
+
+  it("提示词按槽位顺序点名图1/图2,并挡住「把图2 的服装也搬过来」这个常见跑偏", () => {
+    const p = swap.buildPrompt({})
+    expect(p).toContain("图1 是待修改的画面")
+    expect(p).toContain("图2 是人物参考图")
+    expect(p).toContain("不要采用图2 的服装、姿态与背景")
+    expect(p).toContain("不要混入图1 原有人物的长相")
+  })
+
+  it("单图预设不声明槽位(声明了反而多一层要填的东西)", () => {
+    expect(charViews.refSlots).toBeUndefined()
+  })
 })
 
 describe("nearestAspect", () => {

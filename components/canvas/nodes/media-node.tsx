@@ -103,6 +103,10 @@ type MediaData = {
   duration?: number
   audio?: boolean
   uploaded?: boolean // 右键上传的展示节点(非 AI 生成节点):不显示 composer
+  // 图片真实像素尺寸(<img> 加载时记下)。用途:衍生重绘按源图比例出图——
+  // 抽帧宫格常是 1080×1920 竖图,不记就会回落 16:9 把画面压扁
+  imgW?: number
+  imgH?: number
   // 内置提示词预设(角色三视图 / 画面推演…):提示词不落在 prompt 里,生成时按 params 现场合成,
   // 所以改参数不用重写提示词、老节点也能跟着预设的措辞一起进化。prompt 此时是「额外补充」。
   presetKey?: string
@@ -209,7 +213,7 @@ const CONFIG: Record<
 
 function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }) {
   const toast = useToast()
-  const { updateNodeData, addNodes, addEdges, getNode, setNodes, setEdges } = useReactFlow()
+  const { updateNodeData, addNodes, addEdges, getNode, getNodes, setNodes, setEdges } = useReactFlow()
   const { projectId } = useCanvas()
   const d = (data ?? {}) as MediaData
   const cfg = CONFIG[kind]
@@ -306,9 +310,20 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   // 模型/画幅/画质对它全无意义(不调模型,出图尺寸由源视频比例算),提示词框更是摆着骗人
   // ——生成分支根本不读它。留着这些控件等于告诉用户「这里能调」,而调了没反应。
   const promptless = !!preset && preset.action !== "generate"
+  // 参考图槽位(多图预设):按 image_urls 的实际顺序把「图N ← 哪张图」摊开给用户看。
+  // 顺序与生成时一致——edgeRefs 就是 [源图, ...连线图],所以下标 +1 就是提示词里的图N。
+  const presetSlots = (genPreset?.refSlots ?? []).map((slot, i) => ({
+    ...slot,
+    index: i + 1,
+    filled: edgeRefs[i],
+  }))
+  const missingSlot = presetSlots.find((s) => !s.filled)
+
   // 缺料就不给发,免得白等一次失败:生图型缺参考图 / 抽帧型缺源视频
   const presetMissingInput = genPreset
-    ? genPreset.requiresRef && edgeRefs.length === 0
+    ? genPreset.refSlots
+      ? !!missingSlot
+      : genPreset.requiresRef && edgeRefs.length === 0
     : preset?.action === "framesGrid"
       ? !d.sourceVideoUrl
       : false
@@ -633,7 +648,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
           ? {
               aspectRatio:
                 preset.defaults.aspectRatio ??
-                nearestAspect(d.grid?.width, d.grid?.height) ??
+                nearestAspect(d.imgW ?? d.grid?.width, d.imgH ?? d.grid?.height) ??
                 d.aspectRatio ??
                 "16:9",
               resolution: preset.defaults.resolution ?? d.resolution ?? "2K",
@@ -642,6 +657,27 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
       },
     })
     addEdges({ id: `e-${id}-${newId}`, source: id, target: newId, type: "flow", zIndex: -1 })
+
+    // 需要连线补齐的槽位:画布上正好只有一个「合适的产出节点」时直接连上,
+    // 省掉「拉出来还得自己再连一根线」。多于一个就不猜——槽位 UI 会告诉用户该连什么。
+    if (preset.action === "generate") {
+      for (const slot of preset.refSlots ?? []) {
+        if (slot.from !== "link" || !slot.preferFrom) continue
+        const candidates = getNodes().filter((n) => {
+          const nd = (n.data ?? {}) as MediaData
+          return n.type === "image" && nd.presetKey === slot.preferFrom && !!nd.url
+        })
+        if (candidates.length === 1) {
+          addEdges({
+            id: `e-${candidates[0].id}-${newId}`,
+            source: candidates[0].id,
+            target: newId,
+            type: "flow",
+            zIndex: -1,
+          })
+        }
+      }
+    }
   }
 
   return (
@@ -823,7 +859,20 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         ) : url ? (
           kind === "image" ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={url} alt={title} draggable={false} className="w-full object-contain" />
+            <img
+              src={url}
+              alt={title}
+              draggable={false}
+              className="w-full object-contain"
+              // 记下图片真实尺寸:衍生「换人物」这类重绘要按源图比例出图,否则竖图会被压成 16:9。
+              // 只在还没记过时写一次(避免重渲循环);老节点也能靠这次加载补上。
+              onLoad={(e) => {
+                const el = e.currentTarget
+                if (el.naturalWidth && el.naturalHeight && d.imgW !== el.naturalWidth) {
+                  updateNodeData(id, { imgW: el.naturalWidth, imgH: el.naturalHeight })
+                }
+              }}
+            />
           ) : kind === "video" ? (
             <video src={url} controls className="nodrag nowheel w-full" />
           ) : (
@@ -931,7 +980,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                     <X className="h-3 w-3" />
                   </button>
                 )}
-                {presetMissingInput && (
+                {presetMissingInput && !genPreset?.refSlots && (
                   <span className="text-[10px] text-destructive">
                     {genPreset ? "需要一张参考图(连一个图片节点进来)" : "缺少源视频"}
                   </span>
@@ -1001,6 +1050,38 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
             {/* 无提示词的预设:用一行灰字交代它会做什么(原本是提示词框的占位符在说这件事) */}
             {promptless && preset && (
               <p className="mb-1 text-[11px] leading-relaxed text-muted-foreground">{preset.description}</p>
+            )}
+
+            {/* 参考图槽位(多图预设):把「图N ← 哪张图」摊开,说清谁替换谁;缺哪个就指路怎么补 */}
+            {presetSlots.length > 0 && (
+              <div className="mb-2 space-y-1 rounded-lg border border-border bg-background p-2">
+                {presetSlots.map((s) => (
+                  <div key={s.label} className="flex items-center gap-1.5 text-[11px]">
+                    <span
+                      className={cn(
+                        "flex h-4 w-7 shrink-0 items-center justify-center rounded text-[10px] font-medium",
+                        s.filled ? "bg-vermilion/10 text-vermilion" : "bg-muted text-muted-foreground",
+                      )}
+                    >
+                      图{s.index}
+                    </span>
+                    <span className="shrink-0 text-muted-foreground">{s.label}</span>
+                    {s.filled ? (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={s.filled.url}
+                          alt={s.filled.name}
+                          className="h-5 w-5 shrink-0 rounded border border-border object-cover"
+                        />
+                        <span className="truncate text-ink">{s.filled.name}</span>
+                      </>
+                    ) : (
+                      <span className="truncate text-destructive">未连接 · {s.hint}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
 
             {/* 参考音频:接了音频节点就明说会当 BGM 参考下发,别让人猜连线有没有生效 */}
