@@ -10,11 +10,20 @@ const KIND_LABEL: Record<string, string> = { character: "角色", scene: "场景
 
 export type AssetRef = { asset: ScriptAsset; slot: number } // slot 从 1 起 = 图片N
 
-/// 从提示词里找出引用到的、有图的资产,按首次出现位置排 图片1..N
+/// 从提示词里找出**用 @ 显式引用**到的、有图的资产,按首次出现位置排 图片1..N。
+///
+/// 必须带 @:只匹配裸名字会出两种毛病——
+///   ① 白占参考图额度:提示词里顺口写了「模特主体=…」就把模特图挂上去,还生成一行
+///      「角色 模特 的参考图是 @图片1」,而正文里根本没有 @图片1。Seedance 图片上限 9 张,
+///      这种白占很容易把真正要用的参考图挤掉。
+///   ② 名字是常用词(模特 / 场景 / 分镜图)时,几乎每次生成都会莫名其妙带图。
+/// 合成阶段产出的提示词本来就是「资产用 @规范名 逐字引用」(见 lib/script/prompts.ts),
+/// 所以要求 @ 才是与上游一致的语义。
 export function collectAssetRefs(prompt: string, assets: ScriptAsset[]): AssetRef[] {
   return assets
-    .filter((a) => a.imageUrl && a.name && prompt.includes(a.name))
-    .map((a) => ({ asset: a, pos: prompt.indexOf(a.name) }))
+    .filter((a) => a.imageUrl && a.name)
+    .map((a) => ({ asset: a, pos: prompt.indexOf(`@${a.name}`) }))
+    .filter((x) => x.pos >= 0)
     .sort((x, y) => x.pos - y.pos)
     .map((x, i) => ({ asset: x.asset, slot: i + 1 }))
 }
@@ -31,7 +40,9 @@ export function anchorPrompt(prompt: string, refs: AssetRef[], model?: string): 
     .map((r) => `${KIND_LABEL[r.asset.kind] ?? "资产"} ${r.asset.name} 的参考图是 ${refToken(r.slot, model)}`)
     .join("\n")
   let body = prompt
-  for (const r of refs) {
+  // 长名优先替换:资产名互为前缀时(如「模特」与「模特二」),先换短的会把长的截断——
+  // 「@模特二」被换成「@图片1二」,引用当场报废。按名长降序,长的先被吃掉就不会误伤。
+  for (const r of [...refs].sort((a, b) => b.asset.name.length - a.asset.name.length)) {
     body = body.split(`@${r.asset.name}`).join(refToken(r.slot, model))
   }
   return `资产图锚定:\n${anchor}\n\n${body}`
@@ -39,4 +50,22 @@ export function anchorPrompt(prompt: string, refs: AssetRef[], model?: string): 
 
 export function refUrls(refs: AssetRef[]): string[] {
   return refs.map((r) => r.asset.imageUrl!) // collectAssetRefs 已过滤有图
+}
+
+/// 音频锚定:接了音频节点时,在提示词前面点明这几段音频是干什么用的。
+/// 光把 audio_urls 传过去,模型不一定知道该拿它当 BGM 还是当音效参考——Seedance 的
+/// 官方用法是提示词里显式写「背景BGM参考 @音频1」(中文语法,与 @图片N 同族)。
+///
+/// 只对 Seedance 加这一句:@音频N 是它的语法,Kling 没有对应写法,硬写反而污染提示词
+/// (URL 照旧下发,模型自己怎么用是它的事)。
+export function audioAnchor(count: number, model?: string): string {
+  if (count <= 0 || (model && !model.startsWith("seedance"))) return ""
+  const tokens = Array.from({ length: count }, (_, i) => `@音频${i + 1}`).join("、")
+  return `背景BGM参考 ${tokens}(保持其节奏与情绪,不要另配音乐)`
+}
+
+/// 把音频锚定并进提示词(放在最前,与「资产图锚定」同一位置逻辑)
+export function withAudioAnchor(prompt: string, count: number, model?: string): string {
+  const anchor = audioAnchor(count, model)
+  return anchor ? `${anchor}\n\n${prompt}` : prompt
 }

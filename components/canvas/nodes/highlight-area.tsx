@@ -1,8 +1,12 @@
 "use client"
 
 // 可编辑 + 资产名高亮的提示词输入框:
-// 底层 div 渲染高亮文本(@资产名 / 资产名 → 强调色),上层 textarea 文字透明只留光标,
+// 底层 div 渲染高亮文本(@资产名 → 强调色),上层 textarea 文字透明只留光标,
 // 两层字体度量完全一致、滚动同步——既可编辑又有高亮(textarea 本身无法富文本)。
+//
+// 只高亮带 @ 的引用,裸名字不高亮:高亮的含义是「这个词会被解析成参考图引用」,
+// 而解析器(lib/script/refs.ts)只认 @名字。裸名字也标成高亮就是在骗人——
+// 用户以为写了「模特」就引用上了,实际生成时那句话什么也没引用到。
 
 import { useRef, useState, type KeyboardEvent, type RefObject } from "react"
 import { cn } from "@/lib/utils"
@@ -11,14 +15,20 @@ function esc(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-/// 把文本中的 @资产名 / 资产名 / @图片N 渲染成高亮 span(按名长优先,避免子串抢占)
+/// 把文本中的 @资产名 / @图片N / @视频N / @音频N 渲染成高亮 span(按名长优先,避免子串抢占)
 export function renderHighlighted(text: string, names: string[]) {
   if (!text) return null
   const valid = [...new Set(names.filter(Boolean))].sort((a, b) => b.length - a.length)
-  const parts = ["@图片\\d+", "@视频\\d+", ...(valid.length ? [`@?(?:${valid.map(esc).join("|")})`] : [])]
+  const parts = [
+    "@图片\\d+",
+    "@视频\\d+",
+    "@音频\\d+",
+    ...(valid.length ? [`@(?:${valid.map(esc).join("|")})`] : []),
+  ]
   const re = new RegExp(`(${parts.join("|")})`, "g")
   const set = new Set(valid)
-  const isRef = (p: string) => /^@(图片|视频)\d+$/.test(p) || set.has(p.startsWith("@") ? p.slice(1) : p)
+  const isRef = (p: string) =>
+    /^@(图片|视频|音频)\d+$/.test(p) || (p.startsWith("@") && set.has(p.slice(1)))
   return (
     <>
       {text.split(re).map((p, i) =>
