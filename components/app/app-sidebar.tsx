@@ -21,7 +21,7 @@ const nav = [
   { href: "/workspace", label: "工作台", icon: LayoutGrid, hint: "你的所有创作" },
   { href: "/skills", label: "技巧库", icon: Wand2, hint: "Agent 的提示词手艺库(工作区共享)" },
   { href: "/market", label: "市场", icon: Compass, hint: "发现与 fork 别人的创作" },
-  { href: "/billing", label: "积分与账单", icon: Wallet, hint: "用量与充值" },
+  { href: "/billing", label: "充值", icon: Wallet, hint: "余额与充值" },
 ]
 
 const accountNav = [
