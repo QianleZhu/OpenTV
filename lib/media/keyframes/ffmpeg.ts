@@ -23,10 +23,12 @@ const ffmpegPath = resolveFfmpeg()
 
 /// 从视频文件密集抽取候选帧(JPEG)。
 /// - fps:抽帧密度;maxWidth:缩到该宽度(等比),足够算指纹又省 IO
+/// - durationSec:只处理开头这么多秒(可选)。抽帧宫格用它落实「超 15s 就截断」,
+///   免得为一条 3 分钟的视频解码全片再把多余的帧丢掉
 /// - 返回按时间升序;timestamp 取每个抽样窗口的中点(ffmpeg fps filter 语义)
 export async function extractCandidateFrames(
   videoPath: string,
-  opts: { fps: number; maxWidth: number },
+  opts: { fps: number; maxWidth: number; durationSec?: number },
 ): Promise<{ buffer: Buffer; timestampSec: number }[]> {
   if (!ffmpegPath) throw new Error("ffmpeg 二进制不可用(ffmpeg-static 未安装成功)")
   const outDir = await mkdtemp(path.join(tmpdir(), "kf-"))
@@ -35,6 +37,8 @@ export async function extractCandidateFrames(
       "-hide_banner",
       "-loglevel", "error",
       "-i", videoPath,
+      // 放在 -i 之后 = 限制输出时长,ffmpeg 读到这里就停
+      ...(opts.durationSec ? ["-t", String(opts.durationSec)] : []),
       // fps 抽样 + 等比缩放(-2 保证偶数高,JPEG 编码要求)
       "-vf", `fps=${opts.fps},scale=${opts.maxWidth}:-2`,
       "-qscale:v", "3", // JPEG 质量(2-5 视觉无损区间)
@@ -62,6 +66,18 @@ export async function downloadToTemp(url: string): Promise<{ path: string; clean
   const filePath = path.join(dir, "video.mp4")
   await writeFile(filePath, new Uint8Array(await res.arrayBuffer()))
   return { path: filePath, cleanup: () => rm(dir, { recursive: true, force: true }).catch(() => {}) }
+}
+
+/// ffmpeg 二进制路径(不可用时抛)。给同目录之外的 ffmpeg 用法复用(如 lib/media/trim.ts),
+/// 免得每个调用方各自复制一份「找二进制 + spawn + 收 stderr」。
+export function ffmpegBinary(): string {
+  if (!ffmpegPath) throw new Error("ffmpeg 二进制不可用(ffmpeg-static 未安装成功)")
+  return ffmpegPath
+}
+
+/// 跑一次 ffmpeg(失败时把 stderr 尾部带进错误信息,便于定位)
+export function runFfmpeg(args: string[]): Promise<void> {
+  return run(ffmpegBinary(), args)
 }
 
 function run(bin: string, args: string[]): Promise<void> {

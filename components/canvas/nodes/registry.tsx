@@ -5,10 +5,11 @@
 // 已有:文本 / 图片 / 视频 / 音频;脚本 / 分镜图等后续加入。
 
 import type { EdgeTypes, NodeTypes } from "@xyflow/react"
-import { FileText, Image as ImageIcon, Music, ScrollText, Video, type LucideIcon } from "lucide-react"
+import { FileText, Image as ImageIcon, Music, ScanText, ScrollText, Video, type LucideIcon } from "lucide-react"
 import { TextNode } from "./text-node"
 import { ScriptNode } from "./script-node"
 import { ImageNode, VideoNode, AudioNode } from "./media-node"
+import { VideoScriptNode } from "./video-script-node"
 import { GroupShellNode } from "./group-nodes"
 import { FlowEdge } from "../edges/flow-edge"
 
@@ -18,6 +19,7 @@ export const nodeTypes: NodeTypes = {
   image: ImageNode,
   video: VideoNode,
   audio: AudioNode,
+  videoScript: VideoScriptNode,
   // 组 = 批量执行的壳(父节点);组里的实体就是统一的 图片/视频 节点(带绑定 data)
   shotGroup: GroupShellNode,
   assetGroup: GroupShellNode,
@@ -40,8 +42,11 @@ export const NODE_PORTS: Record<string, { in?: PortType[]; out?: PortType }> = {
   text: { out: "text" }, // 文本节点是源:只出文本,无输入
   script: { in: ["text", "image"], out: "storyboard" }, // 接剧本文本 + 参考图片 → 出分镜脚本
   image: { in: ["text", "image"], out: "image" }, // 生图:文本提示词 + 图片参考
-  video: { in: ["text", "image"], out: "video" }, // 生视频:文本提示词 + 参考图/首尾帧
+  // 生视频:文本提示词 + 参考图/首尾帧 + 参考音频(接音频节点 → audio_urls,让模型照着这段音乐的节奏出片)
+  video: { in: ["text", "image", "audio"], out: "video" },
   audio: { in: ["text"], out: "audio" },
+  // 唯一「视频进、文本出」的节点:拆解参考视频的节奏/画面/表现形式,产物可直接当提示词素材
+  videoScript: { in: ["video"], out: "text" },
   shotGroup: { in: ["storyboard"] }, // 组壳:仅数据脉络(脚本 → 组)
   assetGroup: { out: "image" }, // 组壳(资产)
   assetImage: { out: "image" }, // 资产图节点:连线 = 被引用(→脚本/分镜图/分镜视频)
@@ -89,6 +94,13 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
     icon: Video,
     description: "AI 生视频",
     defaultData: { title: "", prompt: "" },
+  },
+  {
+    type: "videoScript",
+    label: "视频拆解",
+    icon: ScanText,
+    description: "视频 → 节奏/画面/表现形式",
+    defaultData: {},
   },
   {
     type: "audio",

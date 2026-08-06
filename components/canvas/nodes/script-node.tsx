@@ -16,6 +16,7 @@ import type { AssetKind, ScriptAsset, ScriptData, Shot, StepSkills, StoryboardRe
 import { collectAssetRefs } from "@/lib/script/refs"
 import { useCanvas, uploadMedia } from "../canvas-context"
 import { NodePorts } from "./node-ports"
+import { isTextSource } from "./text-source"
 import { HighlightArea } from "./highlight-area"
 import { ScriptWorkbench } from "./script-workbench"
 import { SkillPicker } from "./skill-picker"
@@ -109,7 +110,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const connections = useNodeConnections({ handleType: "target", id })
   const sources = useNodesData(connections.map((c) => c.source))
   const inputText = sources
-    .filter((s) => s?.type === "text")
+    .filter((s) => isTextSource(s?.type))
     .map((s) => stripHtml(((s?.data as { content?: string } | undefined)?.content) ?? ""))
     .filter(Boolean)
     .join("\n\n")

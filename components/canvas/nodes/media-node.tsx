@@ -41,6 +41,7 @@ import {
   Plus,
   Rotate3d,
   ScanLine,
+  ScanText,
   Scissors,
   Settings2,
   Shield,
@@ -54,13 +55,24 @@ import {
   Volume2,
   VolumeX,
   Wand2,
+  X,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { uid } from "@/lib/uid"
 import { modelOptions, videoModelOptions, videoDurationRange } from "@/lib/ai/model-registry"
-import { anchorPrompt, collectAssetRefs, refUrls } from "@/lib/script/refs"
+import { anchorPrompt, collectAssetRefs, refUrls, withAudioAnchor } from "@/lib/script/refs"
+import {
+  buildPresetPrompt,
+  defaultPresetParams,
+  findNodePreset,
+  presetsForSource,
+  resolvePresetParams,
+  visiblePresetParams,
+  type NodePreset,
+} from "@/lib/canvas/node-presets"
 import { useCanvas, uploadMedia } from "../canvas-context"
 import { NodePorts } from "./node-ports"
+import { isTextSource } from "./text-source"
 import { Dropdown, RichDropdown } from "./dropdown"
 import { HighlightArea } from "./highlight-area"
 import { MediaLightbox } from "./media-lightbox"
@@ -90,7 +102,24 @@ type MediaData = {
   duration?: number
   audio?: boolean
   uploaded?: boolean // 右键上传的展示节点(非 AI 生成节点):不显示 composer
-  // 画面推演/图生图:固化的源参考图(不依赖连线读取,绑定源图也能用)
+  // 内置提示词预设(角色三视图 / 画面推演…):提示词不落在 prompt 里,生成时按 params 现场合成,
+  // 所以改参数不用重写提示词、老节点也能跟着预设的措辞一起进化。prompt 此时是「额外补充」。
+  presetKey?: string
+  presetParams?: Record<string, string>
+  // 抽帧宫格节点:源视频(它的源不是图片,不能塞 seedUrl——那是参考图通道)+ 拼格结果
+  sourceVideoUrl?: string
+  grid?: {
+    mode?: "interval" | "smart"
+    cols: number
+    rows: number
+    count: number
+    /// 智能选帧要求的帧数(实际 count 可能更少:画面变化不大时不硬凑)
+    requestedCount?: number
+    intervalSec?: number
+    truncated?: boolean
+    trimmed?: boolean
+  }
+  // 预设/图生图:固化的源参考图(不依赖连线读取,绑定源图也能用)
   seedUrl?: string
   seedName?: string
   // 绑定(来自脚本节点的实体):有绑定则数据源是 Storyboard 记录
@@ -105,22 +134,6 @@ const ASPECTS = ["16:9", "9:16", "1:1"].map((v) => ({ value: v, label: v }))
 const QUALITIES = ["480p", "720p", "1080p"].map((v) => ({ value: v, label: v })) // 视频分辨率
 const IMAGE_RESOLUTIONS = ["1K", "2K", "4K"].map((v) => ({ value: v, label: v })) // 生图画质(resolution)
 /// 视频生成模式(对齐 LibTV;灰显的是占位,后续接)
-/// 画面推演:以源图为参考、图生图,基于物理逻辑推进/回溯时间(对齐 LibTV「九宫格」里的画面推演)
-const EVOLVE_PRESETS = [
-  {
-    key: "after3",
-    label: "画面推演 · 3秒后",
-    prompt:
-      "参考这张图,基于物理逻辑与场景动势,推演 3 秒后的画面:主体动作的自然延续与必然结果(惯性、受力、运动轨迹),环境随之演变(烟尘/水花/光影/碎屑的延续),保持角色、场景、配色与画风完全一致,只推进时间,不改设定。",
-  },
-  {
-    key: "before5",
-    label: "画面推演 · 5秒前",
-    prompt:
-      "参考这张图,基于物理逻辑,回溯推演 5 秒前的画面:导致当前状态的前一刻(动作起因、主体所处的上一姿态与位置、环境的前序状态),保持角色、场景、配色与画风完全一致,只回溯时间,不改设定。",
-  },
-]
-
 const MODES = [
   { value: "t2v", label: "文生视频", description: "仅提示词,不用参考图", icon: Type },
   { value: "ref", label: "全能参考", description: "参考图锁形象 / 场景", icon: ImagePlay },
@@ -137,9 +150,14 @@ const COMPOSER_CHIPS: { icon: Icon; label: string }[] = [
   { icon: Camera, label: "运镜" },
 ]
 
+/// 工具栏按钮的真实动作。没有 action 的条目是占位(灰显「即将开放」),
+/// 做好一个功能 = 给对应的那条加上 action,**不要在旁边另起一个按钮**——
+/// 占位列表就是这个节点该有哪些能力的清单,新按钮会让同一个能力出现两次。
+type ToolAction = "presets" | "extractAudio" | "videoScript"
+
 const CONFIG: Record<
   MediaKind,
-  { label: string; accept: string; headIcon: Icon; tools: { icon: Icon; label: string }[] }
+  { label: string; accept: string; headIcon: Icon; tools: { icon: Icon; label: string; action?: ToolAction }[] }
 > = {
   image: {
     label: "图片",
@@ -150,7 +168,8 @@ const CONFIG: Record<
       { icon: Maximize2, label: "全景" },
       { icon: Rotate3d, label: "多角度" },
       { icon: Sun, label: "打光" },
-      { icon: Grid3x3, label: "九宫格" },
+      // 「九宫格」就是 LibTV 放角色三视图 / 设定图 / 画面推演的那个菜单(见产品参考图)
+      { icon: Grid3x3, label: "九宫格", action: "presets" },
       { icon: Expand, label: "扩图" },
       { icon: LayoutGrid, label: "宫格切分" },
     ],
@@ -164,8 +183,10 @@ const CONFIG: Record<
       { icon: Crop, label: "裁剪" },
       { icon: Sparkles, label: "高清" },
       { icon: ScanLine, label: "解析" },
+      { icon: LayoutGrid, label: "抽帧", action: "presets" },
+      { icon: ScanText, label: "拆解脚本", action: "videoScript" },
       { icon: Eraser, label: "去字幕" },
-      { icon: AudioLines, label: "音频分离" },
+      { icon: AudioLines, label: "音频分离", action: "extractAudio" },
       { icon: Wand2, label: "画面编辑" },
     ],
   },
@@ -195,7 +216,9 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null) // 右键菜单
   const [preview, setPreview] = useState(false) // 预览 lightbox
   const [annotate, setAnnotate] = useState(false) // 标注编辑
-  const [evolveOpen, setEvolveOpen] = useState(false) // 画面推演下拉
+  const [audioBusy, setAudioBusy] = useState(false) // 提取音频
+  const [presetMenuOpen, setPresetMenuOpen] = useState(false) // 工具栏「衍生」下拉
+  const [presetParamsOpen, setPresetParamsOpen] = useState(false) // composer 预设标签的参数弹层
   // 标题本地缓冲:本组件订阅多路数据(连线/共享缓存),重渲频繁,直写 node.data 会打断
   // 输入法组合(表现为只留最后一个字)。失焦才提交;外部改动时渲染期同步(React 官方模式)。
   const [titleDraft, setTitleDraft] = useState(((data ?? {}) as MediaData).title ?? "")
@@ -252,14 +275,39 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
     const seen = new Set<string>()
     return [...seed, ...connRefs].filter((r) => (seen.has(r.url) ? false : (seen.add(r.url), true)))
   })()
+  // 参考音频:连线进来的音频节点(生视频时作 audio_urls 下发,提示词里用 @音频N 点名用途)
+  const audioRefs = sources
+    .filter((s) => s?.type === "audio")
+    .map((s) => {
+      const dd = (s?.data ?? {}) as MediaData
+      return dd.url ? { url: dd.url, name: dd.title || dd.filename || "音频" } : null
+    })
+    .filter((x): x is { url: string; name: string } => !!x)
   const inputText = sources
-    .filter((s) => s?.type === "text")
+    .filter((s) => isTextSource(s?.type))
     .map((s) => (((s?.data as { content?: string } | undefined)?.content) ?? "").replace(/<[^>]+>/g, " ").trim())
     .filter(Boolean)
     .join("\n")
 
   // 绑定分镜/分镜图:资产图锚定(提示词引用到的资产,生成时按序作参考图)
   const anchorRefs = bound && shot && record ? collectAssetRefs(promptVal, record.assets) : []
+
+  // 内置预设(仅独立图片节点——预设的产物统一是图片):提示词由预设 + 参数现场合成,
+  // 输入框留给「额外补充」。老画布里的画面推演节点存的是字面提示词、没有 presetKey——
+  // 那些走原来的自由提示词路径,不受影响。
+  const preset = !bound && kind === "image" ? findNodePreset(d.presetKey) : undefined
+  const genPreset = preset?.action === "generate" ? preset : undefined
+  const presetPrompt = genPreset ? buildPresetPrompt(genPreset, d.presetParams) : ""
+  // 不吃提示词的预设(抽帧宫格):composer 只留「标签 + 参数 + 生成」。
+  // 模型/画幅/画质对它全无意义(不调模型,出图尺寸由源视频比例算),提示词框更是摆着骗人
+  // ——生成分支根本不读它。留着这些控件等于告诉用户「这里能调」,而调了没反应。
+  const promptless = !!preset && preset.action !== "generate"
+  // 缺料就不给发,免得白等一次失败:生图型缺参考图 / 抽帧型缺源视频
+  const presetMissingInput = genPreset
+    ? genPreset.requiresRef && edgeRefs.length === 0
+    : preset?.action === "framesGrid"
+      ? !d.sourceVideoUrl
+      : false
 
   // 视频/图片参数(存 node.data)
   const mode = d.mode ?? "ref"
@@ -323,9 +371,57 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         }
         return
       }
+      // 抽帧宫格:不调模型,走 ffmpeg 抽帧 + sharp 拼格
+      if (preset?.action === "framesGrid") {
+        if (!d.sourceVideoUrl) return
+        const p = resolvePresetParams(preset, d.presetParams)
+        setLocalGen(true)
+        const res = await fetch(`/api/projects/${projectId}/frames-grid`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            videoUrl: d.sourceVideoUrl,
+            mode: p.mode,
+            // 只发当前方式用得上的那个参数,免得两边对「到底按哪个抽的」理解不一致
+            ...(p.mode === "smart" ? { count: Number(p.count) } : { intervalSec: Number(p.interval) }),
+            stamp: p.stamp !== "off",
+          }),
+        })
+        const j = (await res.json().catch(() => null)) as
+          | {
+              url?: string
+              mode?: "interval" | "smart"
+              cols?: number
+              rows?: number
+              count?: number
+              requestedCount?: number
+              intervalSec?: number
+              truncated?: boolean
+              trimmed?: boolean
+              error?: string
+            }
+          | null
+        if (!res.ok || !j?.url) throw new Error(j?.error || "抽帧失败")
+        updateNodeData(id, {
+          url: j.url,
+          mediaType: "image/jpeg",
+          grid: {
+            mode: j.mode ?? (p.mode as "interval" | "smart"),
+            cols: j.cols ?? 0,
+            rows: j.rows ?? 0,
+            count: j.count ?? 0,
+            requestedCount: j.requestedCount,
+            intervalSec: j.intervalSec,
+            truncated: j.truncated,
+            trimmed: j.trimmed,
+          },
+        })
+        return
+      }
       // 独立节点:通用生成。提示词里的 @节点名 按出现顺序锚定参考图,
       // 生成时按所选模型解析成对应引用语法(Seedance @图片N / Kling <<<image_N>>>)。
-      const rawPrompt = (promptVal || inputText).trim()
+      // 有预设时:预设提示词在前,输入框里的内容作为额外补充追加在后。
+      const rawPrompt = [presetPrompt, (promptVal || inputText).trim()].filter(Boolean).join("\n\n")
       if (!rawPrompt) return
       setLocalGen(true)
       // 文生视频模式:不带参考图、提示词原样;其余模式按 @名字 锚定
@@ -333,7 +429,10 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
       const pseudo = edgeRefs.map((r, i) => ({ id: `e${i}`, kind: "prop" as const, name: r.name, imageUrl: r.url }))
       const refs = useRefs ? collectAssetRefs(rawPrompt, pseudo) : []
       const model = kind === "image" ? imageModel : videoModel
-      const prompt = useRefs ? anchorPrompt(rawPrompt, refs, kind === "video" ? model : undefined) : rawPrompt
+      const anchored = useRefs ? anchorPrompt(rawPrompt, refs, kind === "video" ? model : undefined) : rawPrompt
+      // 接了音频 → 提示词最前面点明「背景BGM参考 @音频N」,否则模型不知道这段音频是干什么的
+      const prompt =
+        kind === "video" ? withAudioAnchor(anchored, audioRefs.length, model) : anchored
       // 被引用的按出现顺序排前(与 token 序号一致),未被点名的参考图追加在后
       const mentioned = new Set(refUrls(refs))
       const imageUrls = useRefs
@@ -349,6 +448,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                 prompt,
                 model,
                 imageUrls,
+                ...(audioRefs.length > 0 ? { audioUrls: audioRefs.map((a) => a.url) } : {}),
                 durationSec: duration,
                 aspectRatio: d.aspectRatio ?? "16:9",
                 quality: d.quality ?? "720p",
@@ -375,7 +475,12 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
     }
   }
 
-  const canSend = bound ? !!promptVal.trim() : !!(promptVal || inputText).trim()
+  // 带预设的节点提示词框可以是空的(「点击生成」即可),但缺输入时不给发
+  const canSend = bound
+    ? !!promptVal.trim()
+    : preset
+      ? !presetMissingInput
+      : !!(promptVal || inputText).trim()
 
   // 保存到我的资产:媒体已在 OSS,落一条资产记录(幂等)
   const [saveState, setSaveState] = useState<"idle" | "saving" | "done">("idle")
@@ -440,8 +545,64 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
     await onFile(new File([blob], "annotated.png", { type: "image/png" }))
   }
 
-  // 画面推演:以本图为源,右侧拉出一个图生图节点(源图作参考 + 预设推演提示词),连线
-  function spawnEvolve(preset: (typeof EVOLVE_PRESETS)[number]) {
+  // 提取音频:视频 → 抽出音轨(mp3,前 15s)→ 右侧拉出一个音频节点,连线。
+  // 抽取很快(秒级),所以点了就抽,不像生成那样先建节点再等用户点生成。
+  async function extractAudioNode() {
+    if (!url || audioBusy) return
+    setMenu(null)
+    setErr(null)
+    setAudioBusy(true)
+    try {
+      const res = await fetch(`/api/projects/${projectId}/extract-audio`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ videoUrl: url }),
+      })
+      const j = (await res.json().catch(() => null)) as { url?: string; error?: string } | null
+      if (!res.ok || !j?.url) throw new Error(j?.error || "提取音频失败")
+      const pos = getNode(id)?.position ?? { x: 0, y: 0 }
+      const newId = uid()
+      addNodes({
+        id: newId,
+        type: "audio",
+        position: { x: pos.x + 380 + 140, y: pos.y + 260 },
+        data: {
+          title: `${title} · 原声`,
+          url: j.url,
+          mediaType: "audio/mpeg",
+          uploaded: true, // 展示型节点(非生成),不显示 composer
+        },
+      })
+      addEdges({ id: `e-${id}-${newId}`, source: id, target: newId, type: "flow", zIndex: -1 })
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "提取音频失败"
+      setErr(message)
+      toast(message, "error")
+    } finally {
+      setAudioBusy(false)
+    }
+  }
+
+  // 拆解脚本:视频 → 右侧拉出一个视频拆解节点(视频进、文本出),连线。
+  // 不走预设注册表——那套的产物统一是图片节点,而这个节点有自己的类型与参数 UI。
+  function spawnVideoScript() {
+    if (!url) return
+    setMenu(null)
+    const pos = getNode(id)?.position ?? { x: 0, y: 0 }
+    const newId = uid()
+    addNodes({
+      id: newId,
+      type: "videoScript",
+      position: { x: pos.x + 380 + 140, y: pos.y },
+      data: { sourceVideoUrl: url, sourceName: title },
+    })
+    addEdges({ id: `e-${id}-${newId}`, source: id, target: newId, type: "flow", zIndex: -1 })
+  }
+
+  // 衍生 / 抽帧:以本节点为源,右侧拉出一个带内置预设的图片节点,连线。
+  // 存 presetKey 而不是把提示词展开进 prompt——参数改了要重新合成,而且提示词措辞以后
+  // 会继续打磨,展开就固化在老节点里了。
+  function spawnPreset(preset: NodePreset) {
     if (!url) return
     setMenu(null)
     const pos = getNode(id)?.position ?? { x: 0, y: 0 }
@@ -452,11 +613,17 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
       position: { x: pos.x + (kind === "video" ? 380 : 320) + 140, y: pos.y },
       data: {
         title: preset.label,
-        prompt: preset.prompt,
-        seedUrl: url, // 固化源图作参考(绑定源也适用)
-        seedName: title,
-        aspectRatio: d.aspectRatio ?? "16:9",
-        resolution: d.resolution ?? "2K",
+        presetKey: preset.key,
+        presetParams: defaultPresetParams(preset),
+        // 源图走参考图通道(生图型要它当 @图片1);源视频是抽帧的输入,另立字段
+        ...(preset.source === "video" ? { sourceVideoUrl: url } : { seedUrl: url, seedName: title }),
+        // 出图参数只对生图型有意义:抽帧的尺寸由源视频比例算出,写了反而误导
+        ...(preset.action === "generate"
+          ? {
+              aspectRatio: preset.defaults.aspectRatio ?? d.aspectRatio ?? "16:9",
+              resolution: preset.defaults.resolution ?? d.resolution ?? "2K",
+            }
+          : {}),
       },
     })
     addEdges({ id: `e-${id}-${newId}`, source: id, target: newId, type: "flow", zIndex: -1 })
@@ -472,55 +639,119 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         setMenu({ x: e.clientX, y: e.clientY })
       }}
     >
-      {/* 顶部功能栏(有媒体时):占位工具组 + 分隔 + 标注/预览/下载 */}
+      {/* 顶部功能栏(有媒体时):工具组(有 action 的可点、其余占位)+ 分隔 + 标注/预览/下载 */}
       {selected && url && (
         <NodeToolbar position={Position.Top} offset={10}>
           <div className="flex items-center gap-0.5 rounded-xl border border-border bg-card p-1 shadow-lg">
-            {cfg.tools.map((t) => (
-              <button
-                key={t.label}
-                disabled
-                title={`${t.label}(即将开放)`}
-                className="flex h-7 cursor-not-allowed items-center gap-1 rounded-md px-2 text-xs text-muted-foreground/60"
-              >
-                <t.icon className="h-3.5 w-3.5" />
-                {t.label}
-              </button>
-            ))}
-            {/* 画面推演(仅图片):图生图,基于物理逻辑推进/回溯时间 */}
-            {kind === "image" && (
-              <div className="relative">
+            {cfg.tools.map((t) => {
+              const ENABLED = "flex h-7 items-center gap-1 rounded-md px-2 text-xs text-ink transition-colors hover:bg-accent"
+
+              // 九宫格(图片)/ 抽帧(视频):列出该源节点的内置预设
+              if (t.action === "presets") {
+                const presets = presetsForSource(kind === "audio" ? "image" : kind)
+                if (presets.length === 0) return null
+                // 只有一个预设时直接执行——「只有一项的下拉」是纯粹的多余一次点击
+                if (presets.length === 1) {
+                  return (
+                    <button
+                      key={t.label}
+                      onClick={() => spawnPreset(presets[0])}
+                      className={ENABLED}
+                      title={presets[0].description}
+                    >
+                      <t.icon className="h-3.5 w-3.5" />
+                      {t.label}
+                    </button>
+                  )
+                }
+                return (
+                  <div key={t.label} className="relative">
+                    <button
+                      onClick={() => setPresetMenuOpen((o) => !o)}
+                      className={ENABLED}
+                      title={`${t.label}:基于本节点衍生一个新节点`}
+                    >
+                      <t.icon className="h-3.5 w-3.5" />
+                      {t.label}
+                      <ChevronDown className="h-3 w-3" />
+                    </button>
+                    {presetMenuOpen && (
+                      <>
+                        <div className="fixed inset-0 z-[70]" onClick={() => setPresetMenuOpen(false)} />
+                        <div className="absolute left-0 top-full z-[71] mt-1 w-56 rounded-xl border border-border bg-card p-1 shadow-xl">
+                          {presets.map((p) => (
+                            <button
+                              key={p.key}
+                              onClick={() => {
+                                setPresetMenuOpen(false)
+                                spawnPreset(p)
+                              }}
+                              title={p.description}
+                              className="flex w-full flex-col items-start gap-0.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-accent"
+                            >
+                              <span className="flex items-center gap-2 text-xs text-ink">
+                                {p.action === "framesGrid" ? (
+                                  <LayoutGrid className="h-3.5 w-3.5 text-muted-foreground" />
+                                ) : (
+                                  <Clapperboard className="h-3.5 w-3.5 text-muted-foreground" />
+                                )}
+                                {p.label}
+                              </span>
+                              <span className="pl-[22px] text-[10px] leading-tight text-muted-foreground">
+                                {p.description}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )
+              }
+
+              // 音频分离:抽出原声 → 音频节点(可接到生视频节点当 BGM 参考)
+              if (t.action === "extractAudio") {
+                return (
+                  <button
+                    key={t.label}
+                    onClick={() => void extractAudioNode()}
+                    disabled={audioBusy}
+                    className={cn(ENABLED, "disabled:opacity-50")}
+                    title="音频分离:抽出原声(前 15 秒),可接到生视频节点作 BGM 参考"
+                  >
+                    {audioBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <t.icon className="h-3.5 w-3.5" />}
+                    {t.label}
+                  </button>
+                )
+              }
+
+              // 拆解脚本:整段视频交给 Gemini,拆成带时间戳的制作笔记
+              if (t.action === "videoScript") {
+                return (
+                  <button
+                    key={t.label}
+                    onClick={() => spawnVideoScript()}
+                    className={ENABLED}
+                    title="拆解脚本:节奏 / 画面 / 声音 / 表现形式"
+                  >
+                    <t.icon className="h-3.5 w-3.5" />
+                    {t.label}
+                  </button>
+                )
+              }
+
+              return (
                 <button
-                  onClick={() => setEvolveOpen((o) => !o)}
-                  className="flex h-7 items-center gap-1 rounded-md px-2 text-xs text-ink transition-colors hover:bg-accent"
-                  title="画面推演"
+                  key={t.label}
+                  disabled
+                  title={`${t.label}(即将开放)`}
+                  className="flex h-7 cursor-not-allowed items-center gap-1 rounded-md px-2 text-xs text-muted-foreground/60"
                 >
-                  <Clapperboard className="h-3.5 w-3.5" />
-                  画面推演
-                  <ChevronDown className="h-3 w-3" />
+                  <t.icon className="h-3.5 w-3.5" />
+                  {t.label}
                 </button>
-                {evolveOpen && (
-                  <>
-                    <div className="fixed inset-0 z-[70]" onClick={() => setEvolveOpen(false)} />
-                    <div className="absolute left-0 top-full z-[71] mt-1 w-44 rounded-xl border border-border bg-card p-1 shadow-xl">
-                      {EVOLVE_PRESETS.map((p) => (
-                        <button
-                          key={p.key}
-                          onClick={() => {
-                            setEvolveOpen(false)
-                            spawnEvolve(p)
-                          }}
-                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink transition-colors hover:bg-accent"
-                        >
-                          <Clapperboard className="h-3.5 w-3.5 text-muted-foreground" />
-                          {p.label}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
+              )
+            })}
             <span className="mx-1 h-5 w-px bg-border" />
             {kind === "image" && (
               <button
@@ -593,7 +824,9 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
               <span className="block h-1.5 w-2/3 rounded bg-muted" />
               <span className="block h-1.5 w-full rounded bg-muted" />
             </span>
-            <span className="text-xs">选中节点,在下方输入提示词生成</span>
+            <span className="text-xs">
+              {promptless ? "选中节点,在下方点生成" : "选中节点,在下方输入提示词生成"}
+            </span>
           </div>
         ) : (
           // 音频节点:上传(非生成)
@@ -613,8 +846,8 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
       {isGen && (
         <NodeToolbar isVisible={selected} position={Position.Bottom} offset={12}>
           <div className="nodrag nowheel nopan w-[460px] rounded-2xl border border-border bg-card p-3 shadow-xl">
-            {/* chips 行(占位) */}
-            <div className="mb-2 flex items-center gap-1">
+            {/* chips 行(占位);抽帧这类无提示词的预设不需要参考/特效/运镜 */}
+            <div className={cn("mb-2 flex items-center gap-1", promptless && "hidden")}>
               {COMPOSER_CHIPS.map((c) => (
                 <button
                   key={c.label}
@@ -628,8 +861,85 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
               ))}
             </div>
 
-            {/* 参考图:绑定 → 资产图锚定;独立 → 连线进来的图片节点 */}
-            {(anchorRefs.length > 0 || edgeRefs.length > 0) && (
+            {/* 内置预设标签:提示词不进输入框,由预设 + 参数现场合成;参数就地调 */}
+            {preset && (
+              <div className="mb-2 flex items-center gap-1.5">
+                <div className="relative">
+                  <button
+                    onClick={() => preset.params.length > 0 && setPresetParamsOpen((o) => !o)}
+                    title={preset.params.length > 0 ? "调整预设参数" : preset.description}
+                    className={cn(
+                      "flex h-6 items-center gap-1 rounded-full border border-vermilion/40 bg-vermilion/10 px-2 text-[11px] font-medium text-vermilion",
+                      preset.params.length === 0 && "cursor-default",
+                    )}
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    {preset.label}
+                    {preset.params.length > 0 && <Settings2 className="h-3 w-3 opacity-70" />}
+                  </button>
+                  {presetParamsOpen && preset.params.length > 0 && (
+                    <>
+                      <div className="fixed inset-0 z-[70]" onClick={() => setPresetParamsOpen(false)} />
+                      <div className="absolute left-0 top-full z-[71] mt-1 w-56 space-y-2 rounded-xl border border-border bg-card p-2.5 shadow-xl">
+                        {visiblePresetParams(preset, d.presetParams).map((p) => (
+                          <div key={p.key} className="flex items-center justify-between gap-2">
+                            <span className="shrink-0 text-[11px] text-muted-foreground">{p.label}</span>
+                            <Dropdown
+                              size="xs"
+                              value={d.presetParams?.[p.key] ?? p.default}
+                              options={p.options}
+                              onChange={(v) =>
+                                updateNodeData(id, {
+                                  presetParams: { ...defaultPresetParams(preset), ...d.presetParams, [p.key]: v },
+                                })
+                              }
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+                {/* 拆开预设:把合成好的提示词落进输入框,想改措辞的人有去处(抽帧型没有提示词,不给这个口) */}
+                {genPreset && (
+                  <button
+                    onClick={() =>
+                      updateNodeData(id, {
+                        presetKey: undefined,
+                        presetParams: undefined,
+                        prompt: [presetPrompt, d.prompt?.trim()].filter(Boolean).join("\n\n"),
+                      })
+                    }
+                    title="展开为可编辑的提示词(不再跟随预设)"
+                    className="flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+                {presetMissingInput && (
+                  <span className="text-[10px] text-destructive">
+                    {genPreset ? "需要一张参考图(连一个图片节点进来)" : "缺少源视频"}
+                  </span>
+                )}
+                {/* 抽帧结果如实交代:怎么抽的、抽了几帧、有没有少抽/丢弃/截断 */}
+                {d.grid && (
+                  <span className="text-[10px] text-muted-foreground">
+                    {d.grid.mode === "interval" ? `每 ${d.grid.intervalSec}s` : "智能选帧"} · {d.grid.count} 帧 ·{" "}
+                    {d.grid.cols}×{d.grid.rows}
+                    {/* 智能选帧的早停:画面本来就没什么变化,不硬凑——得说清楚,别让人以为抽满了 */}
+                    {d.grid.requestedCount !== undefined && d.grid.count < d.grid.requestedCount && (
+                      <span className="text-ink">(要 {d.grid.requestedCount} 帧,画面变化不足只挑出这些)</span>
+                    )}
+                    {d.grid.truncated && <span className="text-destructive">(超 25 格上限,后面的帧已丢弃)</span>}
+                    {d.grid.trimmed && <span className="text-destructive">(源超 15s,只用了前 15s)</span>}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* 参考图:绑定 → 资产图锚定;独立 → 连线进来的图片节点。
+                抽帧类预设不吃参考图(源是视频),连进来也用不上,不显示免得以为有用 */}
+            {!promptless && (anchorRefs.length > 0 || edgeRefs.length > 0) && (
               <div className="mb-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(anchorRefs.length > 0
@@ -673,27 +983,54 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
               </div>
             )}
 
-            {/* 提示词(绑定时资产名高亮 + 自动保存) */}
-            <HighlightArea
-              taRef={promptRef}
-              value={promptVal}
-              names={bound ? assetNames : edgeRefs.map((r) => r.name)}
-              onChange={setPrompt}
-              rows={kind === "video" ? 6 : 3}
-              maxHeight={224}
-              placeholder={
-                bound
-                  ? "提示词(自动保存;来自阶段3 合成,可改)"
-                  : inputText
-                    ? "已接入文本作提示词,可在此补充/覆盖"
-                    : `描述要生成的${cfg.label},参考图可用 @名字 引用…`
-              }
-              className="rounded-lg border border-border bg-background focus-within:border-foreground"
-            />
+            {/* 无提示词的预设:用一行灰字交代它会做什么(原本是提示词框的占位符在说这件事) */}
+            {promptless && preset && (
+              <p className="mb-1 text-[11px] leading-relaxed text-muted-foreground">{preset.description}</p>
+            )}
 
-            {/* 参数条 + 发送 */}
+            {/* 参考音频:接了音频节点就明说会当 BGM 参考下发,别让人猜连线有没有生效 */}
+            {kind === "video" && audioRefs.length > 0 && (
+              <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                {audioRefs.map((a, i) => (
+                  <span
+                    key={a.url}
+                    title={a.name}
+                    className="flex h-6 max-w-[180px] items-center gap-1 rounded-full border border-border bg-background px-2 text-[11px] text-ink"
+                  >
+                    <AudioLines className="h-3 w-3 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{a.name}</span>
+                    <span className="shrink-0 text-muted-foreground">@音频{i + 1}</span>
+                  </span>
+                ))}
+                <span className="text-[10px] text-muted-foreground">作 BGM 参考下发</span>
+              </div>
+            )}
+
+            {/* 提示词(绑定时资产名高亮 + 自动保存) */}
+            {!promptless && (
+              <HighlightArea
+                taRef={promptRef}
+                value={promptVal}
+                names={bound ? assetNames : edgeRefs.map((r) => r.name)}
+                onChange={setPrompt}
+                rows={kind === "video" ? 6 : 3}
+                maxHeight={224}
+                placeholder={
+                  bound
+                    ? "提示词(自动保存;来自阶段3 合成,可改)"
+                    : preset
+                      ? `点击生成 · ${preset.description};也可在此补充额外要求(可选)`
+                      : inputText
+                        ? "已接入文本作提示词,可在此补充/覆盖"
+                        : `描述要生成的${cfg.label},参考图可用 @名字 引用…`
+                }
+                className="rounded-lg border border-border bg-background focus-within:border-foreground"
+              />
+            )}
+
+            {/* 参数条 + 发送(抽帧类预设没有模型/画幅/画质可调:出图尺寸由源视频比例算出) */}
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              {kind === "video" ? (
+              {promptless ? null : kind === "video" ? (
                 <>
                   <RichDropdown
                     value={videoModel}
@@ -743,24 +1080,25 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                   <Dropdown size="xs" value={d.resolution ?? "2K"} options={IMAGE_RESOLUTIONS} onChange={(v) => updateNodeData(id, { resolution: v })} />
                 </>
               )}
-              {/* 右侧:扩写 / 翻译 / 设置(占位,后续接)+ 发送 */}
+              {/* 右侧:扩写 / 翻译 / 设置(占位,后续接)+ 发送。扩写/翻译对无提示词的预设没有意义 */}
               <span className="ml-auto flex items-center gap-1">
-                {(
-                  [
-                    { icon: PencilLine, label: "提示词扩写" },
-                    { icon: Languages, label: "翻译" },
-                    { icon: Settings2, label: "设置" },
-                  ] as const
-                ).map((b) => (
-                  <button
-                    key={b.label}
-                    disabled
-                    title={`${b.label}(即将开放)`}
-                    className="flex h-6 w-6 cursor-not-allowed items-center justify-center rounded-lg text-muted-foreground/40"
-                  >
-                    <b.icon className="h-3.5 w-3.5" />
-                  </button>
-                ))}
+                {!promptless &&
+                  (
+                    [
+                      { icon: PencilLine, label: "提示词扩写" },
+                      { icon: Languages, label: "翻译" },
+                      { icon: Settings2, label: "设置" },
+                    ] as const
+                  ).map((b) => (
+                    <button
+                      key={b.label}
+                      disabled
+                      title={`${b.label}(即将开放)`}
+                      className="flex h-6 w-6 cursor-not-allowed items-center justify-center rounded-lg text-muted-foreground/40"
+                    >
+                      <b.icon className="h-3.5 w-3.5" />
+                    </button>
+                  ))}
                 <button
                   onClick={() => void generate()}
                   disabled={genBusy || !canSend}

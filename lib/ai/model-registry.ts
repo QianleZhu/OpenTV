@@ -46,6 +46,10 @@ export type ModelEntry = {
   family?: ChatFamily
   /// 聊天模型是否支持图片输入(视觉);决定 Agent 是否附节点图片/视频关键帧
   vision?: boolean
+  /// 聊天模型是否支持**视频**输入(整段视频直接进模型,不是抽帧)。
+  /// 只有走原生端点的 Gemini(family=google)行:视频要经 Gemini 的 inlineData,
+  /// OpenAI 兼容口没有这个通道——所以 gemini-3.5-flash(family=openai)是 false。
+  videoInput?: boolean
   /// 一句话卖点(模型下拉的富展示,可选)
   description?: string
   /// 预估生成耗时(如 "2min",模型下拉右侧徽标,可选)
@@ -68,7 +72,7 @@ export const MODEL_REGISTRY: ModelEntry[] = [
   { id: "claude-opus-4-8", label: "Claude Opus 4.8", capability: "chat", family: "anthropic", reasoning: "optional", vision: true, providers: { evolink: "claude-opus-4-8" } },
   { id: "claude-sonnet-5", label: "Claude Sonnet 5", capability: "chat", family: "anthropic", reasoning: "optional", vision: true, providers: { evolink: "claude-sonnet-5" } },
   // Google 族(Gemini 原生 /v1beta):thinkingConfig
-  { id: "gemini-3.1-pro", label: "Gemini 3.1 Pro", capability: "chat", family: "google", reasoning: "optional", vision: true, providers: { evolink: "gemini-3.1-pro-preview" } },
+  { id: "gemini-3.1-pro", label: "Gemini 3.1 Pro", capability: "chat", family: "google", reasoning: "optional", vision: true, videoInput: true, description: "能直接读整段视频(画面+音轨)", providers: { evolink: "gemini-3.1-pro-preview" } },
 
   // ── 生图 ── 同端点 /v1/images/generations 靠 model 区分。画质档(1K/2K/4K)的请求字段
   //   随模型不同:gpt-image-2 用 resolution(其 quality=low/med/high 另一轴);
@@ -105,6 +109,25 @@ export function modelOptions(capability: ModelCapability) {
     value: m.id,
     label: m.label,
   }))
+}
+
+/// 能直接吃整段视频的聊天模型(视频拆解节点的模型下拉只列这些)。
+/// 空数组意味着当前供应商没有可用的视频输入模型——调用方要给出明确提示,别静默降级。
+export function videoInputModelOptions() {
+  return MODEL_REGISTRY.filter((m) => m.capability === "chat" && m.videoInput).map((m) => ({
+    value: m.id,
+    label: m.label,
+    description: m.description,
+  }))
+}
+
+/// 某聊天模型是否支持视频输入;未知/非 chat 视为 false
+export function chatModelVideoInput(canonicalId: unknown): boolean {
+  const entry =
+    typeof canonicalId === "string"
+      ? MODEL_REGISTRY.find((m) => m.capability === "chat" && m.id === canonicalId)
+      : undefined
+  return entry?.videoInput ?? false
 }
 
 /// 某聊天模型是否支持图片输入(视觉);未知/非 chat 视为 false。

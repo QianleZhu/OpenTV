@@ -6,7 +6,7 @@ import { withProjectAi } from "@/lib/credentials/route"
 import { generateShotVideo } from "@/lib/script/video"
 import { getStoryboard, patchShot } from "@/lib/script/store"
 
-export const maxDuration = 1200 // 生视频超时 20 分钟
+export const maxDuration = 1800 // 生视频超时 30 分钟(与 lib/script/video.ts 的轮询上限一致)
 
 export const POST = withProjectAi(async (request, { projectId }) => {
   const body = (await request.json().catch(() => null)) as

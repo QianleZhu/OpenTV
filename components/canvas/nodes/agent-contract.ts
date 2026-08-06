@@ -10,6 +10,8 @@
 
 import type { Edge, Node } from "@xyflow/react"
 import type { ScriptAsset, Shot, StoryboardRecord } from "@/lib/script/types"
+import { findNodePreset } from "@/lib/canvas/node-presets"
+import { isTextSource } from "./text-source"
 import { patchAssetData, patchShotPrompt } from "./storyboard-store"
 
 /// 契约拿到的最小画布句柄(避免耦合整个 ReactFlow 实例)
@@ -52,6 +54,8 @@ type MediaData = {
   duration?: number
   audio?: boolean
   uploaded?: boolean
+  presetKey?: string
+  presetParams?: Record<string, string>
 }
 
 const stripHtml = (html: string) =>
@@ -99,9 +103,10 @@ function inputsOf(node: Node, rf: AgentRf): string[] {
     .filter((n): n is Node => !!n)
     .map((n) => {
       const dd = (n.data ?? {}) as MediaData
-      if (n.type === "text") {
+      if (isTextSource(n.type)) {
         const t = stripHtml(dd.content ?? "")
-        return `- 文本:「${t.slice(0, 120)}${t.length > 120 ? "…" : ""}」`
+        const label = n.type === "videoScript" ? "视频拆解" : "文本"
+        return `- ${label}:「${t.slice(0, 120)}${t.length > 120 ? "…" : ""}」`
       }
       const label = NODE_AGENT_CONTRACTS[n.type ?? ""]?.label ?? n.type
       return `- ${label}:${dd.title || dd.filename || "未命名"}${dd.url ? "(有内容)" : ""}`
@@ -140,7 +145,21 @@ async function mediaContext(kind: "image" | "video", { node, rf, projectId }: No
       }
     }
   }
-  if (prompt) lines.push(`当前提示词:\n${prompt.slice(0, 2500)}`)
+  // 内置预设节点的提示词不在 data.prompt 里(生成时按参数现场合成),不点出来 Agent 会
+  // 以为这节点是空的,进而去「补」一份提示词——那会和预设打架。
+  const preset = kind === "image" ? findNodePreset(d.presetKey) : undefined
+  if (preset) {
+    const paramText = preset.params
+      .map((p) => `${p.label}=${d.presetParams?.[p.key] ?? p.default}`)
+      .join(" · ")
+    lines.push(
+      `内置预设:${preset.label}(${preset.description})${paramText ? `;参数:${paramText}` : ""}`,
+      preset.action === "framesGrid"
+        ? `产出是抽帧宫格图(本地 ffmpeg + sharp,不调模型),没有提示词。`
+        : `提示词由该预设现场合成,不在节点字段里;data.prompt 只是额外补充。`,
+    )
+  }
+  if (prompt) lines.push(`${preset ? "额外补充提示词" : "当前提示词"}:\n${prompt.slice(0, 2500)}`)
 
   const params: string[] = []
   if (d.model) params.push(`模型 ${d.model}`)
@@ -296,6 +315,32 @@ const textContract: NodeAgentContract = {
   },
 }
 
+/* ───────────────── 视频拆解(视频进、文本出) ───────────────── */
+
+const videoScriptContract: NodeAgentContract = {
+  label: "视频拆解",
+  buildContext: ({ node, rf }) => {
+    const d = (node.data ?? {}) as MediaData & { sourceName?: string; depth?: string; focus?: string }
+    const content = (d.content ?? "").trim()
+    const inputs = inputsOf(node, rf)
+    return [
+      `节点:${d.title || "视频拆解"}(nodeId: ${node.id},类型: 视频拆解)`,
+      `参数:深度 ${d.depth === "quick" ? "结构速览" : "完整拆解"} · 侧重 ${d.focus === "outfit" ? "穿搭" : "通用"}`,
+      inputs.length ? `源视频(连线):\n${inputs.join("\n")}` : "尚未接入源视频",
+      // 拆解结果是 Markdown(含表格),原样给 Agent——它要能引用里面的时间戳和镜号
+      content ? `拆解结果:\n${content.slice(0, 4000)}` : "尚未拆解",
+    ].join("\n")
+  },
+  // 正文是模型看视频拆出来的证据,不该让 Agent 凭空重写;要改就重跑拆解
+  updateSpec: `- title?: string —— 节点标题
+(拆解正文由模型读视频产出,不支持直接改写;要变结果请让用户调参数后重新拆解)`,
+  applyUpdate: ({ fields, rf, node }) => {
+    if (typeof fields.title !== "string") return []
+    rf.updateNodeData(node.id, { title: fields.title.slice(0, 60) })
+    return ["title"]
+  },
+}
+
 /* ───────────────── 脚本生成器 ───────────────── */
 
 const scriptContract: NodeAgentContract = {
@@ -374,6 +419,7 @@ export const NODE_AGENT_CONTRACTS: Record<string, NodeAgentContract> = {
   script: scriptContract,
   image: imageContract,
   video: videoContract,
+  videoScript: videoScriptContract,
   audio: {
     label: "音频",
     buildContext: ({ node }) => {

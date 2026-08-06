@@ -12,6 +12,10 @@ export type VideoGenParams = {
   prompt: string
   model?: string // 规范 ID(seedance-ref / seedance-i2v / kling-o3-ref)
   imageUrls?: string[]
+  /// 参考视频(参考图生视频模型专属):运镜 / 动作 / 剪辑节奏的来源
+  videoUrls?: string[]
+  /// 参考音频(同上):背景音乐 / 节奏参考。提示词里用 @音频N 点名用途(见 refs.ts)
+  audioUrls?: string[]
   durationSec?: number
   aspectRatio?: string // 16:9 / 9:16 / 1:1
   quality?: string // 480p / 720p / 1080p
@@ -27,12 +31,17 @@ export async function generateVideo(projectId: string, params: VideoGenParams): 
     prompt: params.prompt,
     imageUrls: params.imageUrls ?? [],
     model,
+    // 参考视频/音频:网关早就支持(evolink.ts 会发 video_urls / audio_urls),
+    // 之前一直没有调用方传过——音频节点接进来后这条通路才真正被用上
+    ...(params.videoUrls?.length ? { videoUrls: params.videoUrls } : {}),
+    ...(params.audioUrls?.length ? { audioUrls: params.audioUrls } : {}),
     durationSec: Math.min(15, Math.max(4, Math.round(params.durationSec ?? 5))),
     aspectRatio: params.aspectRatio ?? "16:9",
     ...(params.quality ? { quality: params.quality } : {}),
     generateAudio: params.generateAudio ?? true,
   })
-  const [url] = await gateway.pollTask(taskId, { timeoutMs: 1_200_000 }) // 生视频超时 20 分钟
+  // 生视频超时 30 分钟。带参考视频/参考音频时任务更慢,20 分钟会在排队高峰误杀已经在跑的任务
+  const [url] = await gateway.pollTask(taskId, { timeoutMs: 1_800_000 })
   if (!url) throw new Error("生视频未返回结果")
   return persistVideo(projectId, url)
 }
