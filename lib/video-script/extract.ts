@@ -14,7 +14,7 @@ import { chatModelVideoInput, videoInputModelOptions } from "@/lib/ai/model-regi
 import { downloadToTemp } from "@/lib/media/keyframes/ffmpeg"
 import { trimVideoToTemp } from "@/lib/media/trim"
 import { readFile } from "node:fs/promises"
-import { VIDEO_SCRIPT_SYSTEM, buildVideoScriptPrompt, type ScriptDepth, type ScriptFocus } from "./prompts"
+import { VIDEO_SCRIPT_SYSTEM, resolveVideoScriptPrompt } from "./prompts"
 
 /// 请求体上限。Gemini inline 官方限 100MB,但中转站通常对请求体另有更小的限制,
 /// 而 base64 还要再涨 1/3——20MB 原始数据是个保守且够用的线(15s 竖屏手机视频一般 3~8MB)。
@@ -33,8 +33,8 @@ export type VideoScriptResult = {
 export async function extractVideoScript(input: {
   videoUrl: string
   model?: string
-  depth?: ScriptDepth
-  focus?: ScriptFocus
+  /// 用户在节点上改过的提示词;空则用 DEFAULT_VIDEO_SCRIPT_PROMPT
+  prompt?: string
   maxSeconds?: number
 }): Promise<VideoScriptResult> {
   const options = videoInputModelOptions()
@@ -62,7 +62,7 @@ export async function extractVideoScript(input: {
         {
           role: "user",
           content: [
-            { type: "text", text: buildVideoScriptPrompt({ depth: input.depth ?? "full", focus: input.focus ?? "general" }) },
+            { type: "text", text: resolveVideoScriptPrompt(input.prompt) },
             { type: "file", data: bytes, mediaType: "video/mp4" },
           ],
         },

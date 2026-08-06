@@ -10,16 +10,18 @@
 // 模型必须能吃整段视频(Gemini 原生端点);下拉里只列 videoInput=true 的模型,
 // 一个都没有时直接把按钮禁掉并说明,不静默降级成抽帧。
 
-import { memo, useState } from "react"
+import { memo, useRef, useState } from "react"
 import { NodeToolbar, Position, useNodeConnections, useNodesData, useReactFlow, type NodeProps } from "@xyflow/react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
-import { Check, Copy, Download, Loader2, ScanText, Scissors, Send, Video } from "lucide-react"
+import { Check, Copy, Download, Loader2, RotateCcw, ScanText, Send, Video } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { videoInputModelOptions } from "@/lib/ai/model-registry"
+import { DEFAULT_VIDEO_SCRIPT_PROMPT } from "@/lib/video-script/prompts"
 import { useCanvas } from "../canvas-context"
 import { NodePorts } from "./node-ports"
-import { Dropdown, RichDropdown } from "./dropdown"
+import { Dropdown } from "./dropdown"
+import { HighlightArea } from "./highlight-area"
 import { useToast } from "@/components/ui/toast"
 
 export type VideoScriptData = {
@@ -30,21 +32,11 @@ export type VideoScriptData = {
   sourceVideoUrl?: string
   sourceName?: string
   model?: string
-  depth?: "quick" | "full"
-  focus?: "general" | "outfit"
+  /// 拆解提示词。为空 = 用默认(输入框里显示的就是默认文案,改了才存进这里)
+  prompt?: string
   /// 上次拆解时源视频超 15s 被截断
   trimmed?: boolean
 }
-
-const DEPTHS = [
-  { value: "full", label: "完整拆解", description: "七节全出,含可复用模板", icon: ScanText },
-  { value: "quick", label: "结构速览", description: "只要要点,不出模板", icon: Scissors },
-]
-
-const FOCUSES = [
-  { value: "general", label: "通用" },
-  { value: "outfit", label: "穿搭侧重" },
-]
 
 const PROSE =
   "text-[12px] leading-relaxed text-ink [&_h2]:mb-1 [&_h2]:mt-3 [&_h2]:text-[13px] [&_h2]:font-semibold [&_h2:first-child]:mt-0 [&_h3]:mb-1 [&_h3]:mt-2 [&_h3]:text-[12px] [&_h3]:font-medium [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:my-0.5 [&_strong]:font-semibold [&_table]:my-1.5 [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-border [&_th]:bg-accent [&_th]:px-1.5 [&_th]:py-1 [&_th]:text-left [&_th]:text-[11px] [&_td]:border [&_td]:border-border [&_td]:px-1.5 [&_td]:py-1 [&_td]:text-[11px] [&_hr]:my-2 [&_hr]:border-t [&_hr]:border-border"
@@ -57,6 +49,7 @@ export const VideoScriptNode = memo(function VideoScriptNode({ id, data, selecte
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const promptRef = useRef<HTMLTextAreaElement>(null)
 
   // 源视频:连线进来的视频节点优先(跟着上游变),否则用固化的 sourceVideoUrl
   const connections = useNodeConnections({ handleType: "target", id })
@@ -72,8 +65,9 @@ export const VideoScriptNode = memo(function VideoScriptNode({ id, data, selecte
 
   const models = videoInputModelOptions()
   const model = models.some((m) => m.value === d.model) ? d.model! : models[0]?.value
-  const depth = d.depth ?? "full"
-  const focus = d.focus ?? "general"
+  // 输入框里直接显示默认文案(不是 placeholder):用户能看见、能改、能删回默认
+  const promptVal = d.prompt ?? DEFAULT_VIDEO_SCRIPT_PROMPT
+  const promptEdited = promptVal.trim() !== DEFAULT_VIDEO_SCRIPT_PROMPT.trim()
 
   async function run() {
     if (busy || !videoUrl || !model) return
@@ -83,7 +77,7 @@ export const VideoScriptNode = memo(function VideoScriptNode({ id, data, selecte
       const res = await fetch(`/api/projects/${projectId}/video-script`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ videoUrl, model, depth, focus }),
+        body: JSON.stringify({ videoUrl, model, prompt: promptVal }),
       })
       const j = (await res.json().catch(() => null)) as
         | { text?: string; trimmed?: boolean; error?: string }
@@ -201,18 +195,40 @@ export const VideoScriptNode = memo(function VideoScriptNode({ id, data, selecte
       {/* composer:参数 + 拆解 */}
       <NodeToolbar isVisible={selected} position={Position.Bottom} offset={12}>
         <div className="nodrag nowheel nopan w-[420px] rounded-2xl border border-border bg-card p-3 shadow-xl">
-          <p className="mb-2 text-[11px] leading-relaxed text-muted-foreground">
-            把整段视频(画面 + 音轨)交给模型,拆成带时间戳的制作笔记:逐镜节奏、画面、声音、表现形式。
-            超过 15 秒只拆前 15 秒。
-          </p>
+          <div className="mb-1.5 flex items-start justify-between gap-2">
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              整段视频(画面 + 音轨)交给模型,拆成分镜表 + 一段自包含的成片提示词。超过 15 秒只拆前 15 秒。
+              下面的提示词可以直接改;运镜/景别术语表与「只写看得见的」铁律随请求固定下发。
+            </p>
+            {promptEdited && (
+              <button
+                onClick={() => updateNodeData(id, { prompt: undefined })}
+                title="恢复默认提示词"
+                className="flex h-6 shrink-0 items-center gap-1 rounded-lg border border-border px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
+              >
+                <RotateCcw className="h-3 w-3" />
+                恢复默认
+              </button>
+            )}
+          </div>
+
+          {/* 拆解提示词:默认文案直接铺在里面,可改。@图片N/@音频N 这类位置引用会高亮 */}
+          <HighlightArea
+            taRef={promptRef}
+            value={promptVal}
+            names={[]}
+            onChange={(v) => updateNodeData(id, { prompt: v })}
+            rows={8}
+            maxHeight={260}
+            className="mb-2 rounded-lg border border-border bg-background focus-within:border-foreground"
+          />
+
           <div className="flex flex-wrap items-center gap-1.5">
             {models.length > 0 ? (
               <Dropdown size="xs" value={model} options={models} onChange={(v) => updateNodeData(id, { model: v })} />
             ) : (
               <span className="text-[11px] text-destructive">当前没有可读视频的模型</span>
             )}
-            <RichDropdown value={depth} options={DEPTHS} onChange={(v) => updateNodeData(id, { depth: v })} />
-            <Dropdown size="xs" value={focus} options={FOCUSES} onChange={(v) => updateNodeData(id, { focus: v })} />
             <span className="ml-auto flex items-center gap-1">
               <button
                 onClick={() => void run()}

@@ -5,7 +5,6 @@
 import { NextResponse } from "next/server"
 import { withProjectAi } from "@/lib/credentials/route"
 import { extractVideoScript } from "@/lib/video-script/extract"
-import type { ScriptDepth, ScriptFocus } from "@/lib/video-script/prompts"
 
 export const runtime = "nodejs"
 // 15s 视频约 4500 token 输入,但完整拆解的输出很长(表格 + 七节),给足时间
@@ -14,7 +13,7 @@ export const maxDuration = 600
 // 产物是文本,直接回给节点存进画布——不落 OSS,所以用不到 projectId
 export const POST = withProjectAi(async (request) => {
   const body = (await request.json().catch(() => null)) as
-    | { videoUrl?: string; model?: string; depth?: ScriptDepth; focus?: ScriptFocus }
+    | { videoUrl?: string; model?: string; prompt?: string }
     | null
   const videoUrl = body?.videoUrl?.trim()
   if (!videoUrl || !/^https?:\/\//.test(videoUrl)) {
@@ -25,8 +24,8 @@ export const POST = withProjectAi(async (request) => {
     const result = await extractVideoScript({
       videoUrl,
       model: body?.model,
-      depth: body?.depth === "quick" ? "quick" : "full",
-      focus: body?.focus === "outfit" ? "outfit" : "general",
+      // 用户在节点上改过的提示词;空则回落默认(默认文案见 lib/video-script/prompts.ts)
+      prompt: typeof body?.prompt === "string" ? body.prompt : undefined,
     })
     return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } })
   } catch (e) {

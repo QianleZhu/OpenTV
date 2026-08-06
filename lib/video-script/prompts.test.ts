@@ -1,11 +1,24 @@
 import { describe, expect, it } from "vitest"
-import { VIDEO_SCRIPT_SYSTEM, buildVideoScriptPrompt } from "./prompts"
+import {
+  DEFAULT_VIDEO_SCRIPT_PROMPT,
+  VIDEO_SCRIPT_SYSTEM,
+  resolveVideoScriptPrompt,
+} from "./prompts"
 
-const full = buildVideoScriptPrompt({ depth: "full", focus: "general" })
-const quick = buildVideoScriptPrompt({ depth: "quick", focus: "general" })
-const outfit = buildVideoScriptPrompt({ depth: "full", focus: "outfit" })
+const P = DEFAULT_VIDEO_SCRIPT_PROMPT
 
 describe("拆解铁律(system)", () => {
+  it("说清「视频不会给生成模型」这个前提——写漏的东西最终会消失", () => {
+    expect(VIDEO_SCRIPT_SYSTEM).toContain("不会")
+    expect(VIDEO_SCRIPT_SYSTEM).toContain("生成模型只会看到你写的文字")
+  })
+
+  it("人物一律「主体人物」,且明令禁止描述长相与具体服装(后期要换)", () => {
+    expect(VIDEO_SCRIPT_SYSTEM).toContain("主体人物")
+    expect(VIDEO_SCRIPT_SYSTEM).toContain("禁止描述长相")
+    expect(VIDEO_SCRIPT_SYSTEM).toContain("会被参考图替换")
+  })
+
   it("四条硬约束都在:只写看得见的 / 禁 IP 品牌 / 禁编造参数 / MM:SS", () => {
     expect(VIDEO_SCRIPT_SYSTEM).toContain("看得见")
     expect(VIDEO_SCRIPT_SYSTEM).toContain("不要写 IP 名")
@@ -13,56 +26,85 @@ describe("拆解铁律(system)", () => {
     expect(VIDEO_SCRIPT_SYSTEM).toContain("MM:SS")
   })
 
-  it("明确要求「判断不了的」进不确定一节,而不是补全", () => {
-    expect(VIDEO_SCRIPT_SYSTEM).toContain("不确定")
-    expect(VIDEO_SCRIPT_SYSTEM).toContain("不要补全")
-  })
-})
-
-describe("证据层", () => {
-  it("六节都在,且逐镜表格覆盖节奏所需的列", () => {
-    for (const section of ["一、整体", "二、节奏", "三、画面", "四、声音", "五、表现形式", "六、不确定"]) {
-      expect(full).toContain(section)
+  it("带完整术语表:景别/机位/运镜/转场/光线,且是行业标准词", () => {
+    for (const term of ["景别", "机位角度", "运镜", "转场", "光线"]) {
+      expect(VIDEO_SCRIPT_SYSTEM).toContain(term)
     }
-    for (const column of ["镜号", "起-止", "时长", "景别", "机位与运镜", "转场"]) {
-      expect(full).toContain(column)
+    // 抽查几个 Seedance 原生词汇
+    for (const term of ["面部特写", "中近景", "低角度仰拍", "环绕镜头", "希区柯克变焦", "逆光"]) {
+      expect(VIDEO_SCRIPT_SYSTEM).toContain(term)
     }
   })
 
-  it("要求判断是否卡点(音乐重音 vs 剪辑点)——这是复刻节奏的关键", () => {
-    expect(full).toContain("卡点")
-    expect(full).toContain("未卡点")
+  it("动作颗粒度有明确定义和反例,不能只写「走动」", () => {
+    expect(VIDEO_SCRIPT_SYSTEM).toContain("身体部位 + 方向 + 幅度 + 节奏")
+    expect(VIDEO_SCRIPT_SYSTEM).toContain("禁止只写")
   })
+})
 
-  it("速览与完整都保留证据层:速览砍的是篇幅,不是章节", () => {
-    for (const section of ["二、节奏", "六、不确定"]) {
-      expect(quick).toContain(section)
+describe("默认提示词:五节结构", () => {
+  it("五节都在", () => {
+    for (const section of ["一、分镜表", "二、场景与视觉", "三、节奏与音乐", "四、成片提示词", "五、不确定"]) {
+      expect(P).toContain(section)
     }
   })
+
+  it("分镜表的列覆盖复刻所需:景别/机位/运镜/动作/转场", () => {
+    for (const column of ["镜号", "起-止", "时长", "景别", "机位角度", "运镜", "主体人物动作", "转场"]) {
+      expect(P).toContain(column)
+    }
+  })
+
+  it("要求描述场景与光线——因为生成模型看不到原视频,这些只能靠文字传", () => {
+    expect(P).toContain("生成模型看不到原视频")
+    expect(P).toContain("主光方向")
+    expect(P).toContain("色温")
+  })
+
+  it("要求判断卡点(音乐重音 vs 剪辑点),这是复刻节奏的关键", () => {
+    expect(P).toContain("卡点")
+    expect(P).toContain("未卡点")
+  })
 })
 
-describe("改写层", () => {
-  it("只有完整深度才输出可复用模板", () => {
-    expect(full).toContain("七、可复用模板")
-    expect(quick).not.toContain("七、可复用模板")
+describe("默认提示词:成片提示词那一节(交付物)", () => {
+  it("明令禁止 @视频N——参考视频不会喂给生成模型,那个引用没有对应物", () => {
+    expect(P).toContain("禁止出现 @视频N")
   })
 
-  it("模板层要求可直接下发的提示词,且不得含 IP/品牌/人名", () => {
-    expect(full).toContain("可直接下发的提示词")
-    expect(full).toContain("不含 IP / 品牌 / 人名")
+  it("要求分时段,且每段写全「景别+机位+运镜+动作+转场」", () => {
+    expect(P).toContain("分时段")
+    expect(P).toMatch(/0–2秒/)
+    expect(P).toContain("分段之和等于总时长")
   })
 
-  it("模板层的每句话必须能回溯到证据层,不确定的不许替用户拍板", () => {
-    expect(full).toContain("必须能从前六节找到依据")
-    expect(full).toContain("需自定")
+  it("形象与服装交给参考图,不许自己编 @图片N 的编号(编号由画布按连线锚定)", () => {
+    expect(P).toContain("以参考图为准")
+    expect(P).toContain("不要自己编 @图片N")
+  })
+
+  it("音乐用文字描述节奏,不写 @音频N(是否附原声由画布决定)", () => {
+    expect(P).toContain("不要写 @音频N")
+  })
+
+  it("没依据的地方写「需自定」,不许替用户拍板", () => {
+    expect(P).toContain("需自定")
+  })
+
+  it("15 秒上限写进提示词(与 trim/复刻同一个约定)", () => {
+    expect(P).toContain("15 秒以内")
   })
 })
 
-describe("穿搭侧重", () => {
-  it("只有 outfit 才加服装呈现一节,并点名露出顺序与展示动作", () => {
-    expect(outfit).toContain("服装呈现")
-    expect(outfit).toContain("露出顺序")
-    expect(outfit).toContain("转身")
-    expect(full).not.toContain("服装呈现")
+describe("resolveVideoScriptPrompt", () => {
+  it("空 / 空白 / 未传 → 回落默认", () => {
+    expect(resolveVideoScriptPrompt(undefined)).toBe(P)
+    expect(resolveVideoScriptPrompt(null)).toBe(P)
+    expect(resolveVideoScriptPrompt("")).toBe(P)
+    expect(resolveVideoScriptPrompt("   \n  ")).toBe(P)
+  })
+
+  it("用户改过就用他的(前后空白裁掉)", () => {
+    expect(resolveVideoScriptPrompt("  只要分镜表  ")).toBe("只要分镜表")
   })
 })
