@@ -61,6 +61,13 @@ L3  remotion/dsl/  通用解释器 DslVideo + 渲染侧风格包(styles.ts)
 `imageUrls`)。**按名字跨集复用**(模型每次给的 id 都是新的,「妈妈」还是那个「妈妈」);
 定妆返工时只有 appearance 逐字未变的才复用 —— 被点名的角色才重新花钱。
 
+**提示词可在线调(/prompts 管理页)**:机制 = **代码默认值 + PromptOverride 表覆盖**,
+改完立即生效不用部署;恢复默认 = 删覆盖。注册表在 `lib/prompts/registry.ts`
+(工作流管线 5 条 + 对话 SYSTEM + 风格包文字字段 3×3),变量用 `{{tone}}` 占位运行时插值。
+新增可调提示词 = 模板常量 + 注册表登记一行。权限走 `ADMIN_EMAILS`(生产 fail closed)。
+**管线代码里别再直接 import SYSTEM 常量或 stylePackSpec()** —— 走 `lib/prompts/store.ts`
+的 `getPrompt()` / `resolveStylePackSpec()`,否则覆盖不生效。
+
 **质量杠杆在提示词,不在代码**:`lib/workflow/prompts.ts`(钩子前 2 秒定生死 / 冷开场 /
 show-don't-tell 情绪不直说 / 克制收尾拍空缺 / 景别机位语法 / 相邻幕景别必须变化)+
 `lib/video-dsl/style-packs.ts`(生成侧:插画底座≠摄影底座,禁令显式下发)。

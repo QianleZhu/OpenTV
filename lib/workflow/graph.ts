@@ -31,23 +31,11 @@ import {
   type ShowSettings,
   type StylePack,
 } from "@/lib/video-dsl/schema"
-import {
-  buildCharacterSheetPrompt,
-  buildImagePrompt,
-  stylePackSpec,
-} from "@/lib/video-dsl/style-packs"
-import {
-  CHARACTERS_SYSTEM,
-  CRITIQUE_SYSTEM,
-  REVISE_SYSTEM,
-  SCENE_IMAGE_SYSTEM,
-  SCRIPT_SYSTEM,
-  charactersUser,
-  critiqueUser,
-  reviseUser,
-  sceneImageUser,
-  scriptUser,
-} from "./prompts"
+import { buildCharacterSheetPrompt, buildImagePrompt } from "@/lib/video-dsl/style-packs"
+// system 提示词不再直接 import:默认值在 ./prompts,运行时经 lib/prompts 解析
+// (管理页 /prompts 的覆盖优先)。这里只用 user 侧的拼装函数。
+import { getPrompt, resolveStylePackSpec } from "@/lib/prompts/store"
+import { charactersUser, critiqueUser, reviseUser, sceneImageUser, scriptUser } from "./prompts"
 
 /// 反思上限。1 次足够去掉空话和长句,再多只是拖延迟(创作侧同一结论)。
 const MAX_REVISIONS = 1
@@ -315,9 +303,13 @@ type PipelineState = typeof State.State
 async function script(state: PipelineState): Promise<Partial<PipelineState>> {
   state.onEvent({ type: "step", id: "script", status: "active" })
   state.onEvent({ type: "stage", stage: "script", message: "正在写剧本…" })
+  const spec = await resolveStylePackSpec(state.style)
   const out = await llmObject<{ scenes: RawScene[] }>(
     state.chatModel,
-    SCRIPT_SYSTEM(stylePackSpec(state.style), state.targetSeconds),
+    await getPrompt("workflow.script.system", {
+      tone: spec.tone,
+      targetSeconds: String(state.targetSeconds),
+    }),
     scriptUser(state.topic, state.extra),
     SCRIPT_SCHEMA,
   )
@@ -333,7 +325,7 @@ async function review(state: PipelineState): Promise<Partial<PipelineState>> {
   state.onEvent({ type: "stage", stage: "review", message: "正在自评剧本…" })
   const critique = await llmObject<Critique>(
     state.chatModel,
-    CRITIQUE_SYSTEM,
+    await getPrompt("workflow.critique.system"),
     critiqueUser(scenesJson(state.scenes)),
     CRITIQUE_SCHEMA,
   )
@@ -346,7 +338,9 @@ async function revise(state: PipelineState): Promise<Partial<PipelineState>> {
   const critique = c ? `${c.suggestions}\n${(c.issues ?? []).map((x) => `- ${x}`).join("\n")}` : ""
   const out = await llmObject<{ scenes: RawScene[] }>(
     state.chatModel,
-    REVISE_SYSTEM(stylePackSpec(state.style)),
+    await getPrompt("workflow.revise.system", {
+      tone: (await resolveStylePackSpec(state.style)).tone,
+    }),
     reviseUser(scenesJson(state.scenes), critique),
     SCRIPT_SCHEMA,
   )
@@ -365,9 +359,10 @@ async function castCharacters(state: PipelineState): Promise<Partial<PipelineSta
   state.onEvent({ type: "stage", stage: "characters", message: "正在设定角色…" })
 
   const feedback = state.characterFeedback?.trim() || undefined
+  const spec = await resolveStylePackSpec(state.style)
   const out = await llmObject<{ characters: { id: string; name: string; appearance: string }[] }>(
     state.chatModel,
-    CHARACTERS_SYSTEM,
+    await getPrompt("workflow.characters.system"),
     charactersUser(
       scenesJson(state.scenes),
       state.existingCharacters.length > 0 ? charactersJson(state.existingCharacters) : undefined,
@@ -413,10 +408,10 @@ async function castCharacters(state: PipelineState): Promise<Partial<PipelineSta
     if (c.sheetUrl) continue // 角色库里复用过来的,已经有定妆图
     try {
       const url = await generateSceneImage(state.projectId, {
-        prompt: buildCharacterSheetPrompt(state.style, c.appearance || c.name),
+        prompt: buildCharacterSheetPrompt(spec, c.appearance || c.name),
         // 定妆图用方图:它只是参考,不进画面,方图对模型最友好
         aspect: "1:1",
-        model: stylePackSpec(state.style).imageModel,
+        model: spec.imageModel,
       })
       c.sheetUrl = url
       state.onEvent({ type: "characterSheet", characterId: c.id, url })
@@ -442,11 +437,12 @@ async function images(state: PipelineState): Promise<Partial<PipelineState>> {
 
   state.onEvent({ type: "step", id: "images", status: "active" })
   state.onEvent({ type: "stage", stage: "imagePrompts", message: "正在构思每一幕的画面…" })
+  const spec = await resolveStylePackSpec(state.style)
   const out = await llmObject<{
     scenes: { id: string; imagePrompt: string; characterIds: string[] }[]
   }>(
     state.chatModel,
-    SCENE_IMAGE_SYSTEM,
+    await getPrompt("workflow.sceneImage.system"),
     sceneImageUser(scenesJson(scenes), charactersJson(state.characters)),
     SCENE_IMAGES_SCHEMA,
   )
@@ -488,13 +484,13 @@ async function images(state: PipelineState): Promise<Partial<PipelineState>> {
           const url = await generateSceneImage(state.projectId, {
             // 台词原文一起喂给生图:画面必须画台词说的那个瞬间,这是「搭配」的最后一道保险
             prompt: buildImagePrompt(
-              state.style,
+              spec,
               scene.imagePrompt,
               scene.kind === "hook" ? scene.headline : scene.lines.map((l) => l.text).join(" "),
             ),
             aspect: state.aspect,
             refUrls,
-            model: stylePackSpec(state.style).imageModel,
+            model: spec.imageModel,
           })
           urls.set(scene.id, url)
           // 一张一张回吐 —— 这是「逐渐成片」的关键

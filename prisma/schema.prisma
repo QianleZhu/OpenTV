@@ -462,6 +462,25 @@ model Workflow {
   @@map("workflow")
 }
 
+/// 系统提示词的运行时覆盖(平台级,全局一份)。
+/// 代码里的提示词是**默认值**(git 版本化、可回退);这张表存管理页(/prompts)写入的
+/// 覆盖 —— 调用点先查覆盖、没有才用默认,改完立即生效,不用重新部署。
+/// 键与默认值的清单在 lib/prompts/registry.ts;删除一行 = 恢复该键的代码默认。
+model PromptOverride {
+  /// 注册表里的键,如 workflow.script.system / style.webtoon.imageDirection
+  key String @id
+
+  /// 覆盖后的提示词正文(模板变量 {{tone}} 等保持原样,运行时插值)
+  body String
+
+  /// 最后修改人(展示用)
+  updatedById String?
+
+  updatedAt DateTime @updatedAt
+
+  @@map("prompt_override")
+}
+
 /// 一集 = 一支视频。
 ///
 /// 「切换会话 = 切换集数」—— 会话不是独立实体,而是集的一个侧面,所以消息直接挂在
