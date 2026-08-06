@@ -382,8 +382,10 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
           body: JSON.stringify({
             videoUrl: d.sourceVideoUrl,
             mode: p.mode,
-            // 只发当前方式用得上的那个参数,免得两边对「到底按哪个抽的」理解不一致
-            ...(p.mode === "smart" ? { count: Number(p.count) } : { intervalSec: Number(p.interval) }),
+            // 只发当前方式用得上的参数,免得两边对「到底按哪个抽的」理解不一致
+            ...(p.mode === "smart"
+              ? { count: Number(p.count), dedupe: p.dedupe }
+              : { intervalSec: Number(p.interval) }),
             stamp: p.stamp !== "off",
           }),
         })
@@ -926,9 +928,9 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                   <span className="text-[10px] text-muted-foreground">
                     {d.grid.mode === "interval" ? `每 ${d.grid.intervalSec}s` : "智能选帧"} · {d.grid.count} 帧 ·{" "}
                     {d.grid.cols}×{d.grid.rows}
-                    {/* 智能选帧的早停:画面本来就没什么变化,不硬凑——得说清楚,别让人以为抽满了 */}
+                    {/* 上限不是配额:去重后不够就少给,得说清楚,别让人以为抽满了 */}
                     {d.grid.requestedCount !== undefined && d.grid.count < d.grid.requestedCount && (
-                      <span className="text-ink">(要 {d.grid.requestedCount} 帧,画面变化不足只挑出这些)</span>
+                      <span className="text-ink">(上限 {d.grid.requestedCount},去重后就这些)</span>
                     )}
                     {d.grid.truncated && <span className="text-destructive">(超 25 格上限,后面的帧已丢弃)</span>}
                     {d.grid.trimmed && <span className="text-destructive">(源超 15s,只用了前 15s)</span>}

@@ -62,4 +62,37 @@ describe("sampling:filterBlurry / farthestPointSampling", () => {
     const picked = farthestPointSampling(items, [0, 1, 2], 3, 5)
     expect(picked).toEqual([0]) // 只有首帧,不凑
   })
+
+  // 时间闸:视觉距离够、但时间上挨太近的连拍要被挡掉。
+  // 起因是实测(16s 快剪穿搭视频,上限 25):选出的帧里出现 4.1s/4.4s/4.6s 三张几乎同一姿势,
+  // 它们两两的汉明距离恰好都刚过阈值,于是全被收进来凑满了配额。
+  it("最小时间间隔:同一瞬间的连拍只留一张,即使视觉距离够大", () => {
+    const at = (t: number, hash: Uint8Array) => ({ hash, sharpness: 100, timestampSec: t })
+    const items = [
+      at(0.0, bits(0b00000000)),
+      at(0.2, bits(0b11111111)), // 与首帧距离 8(够大),但只隔 0.2s
+      at(0.3, bits(0b00001111)),
+      at(5.0, bits(0b11110000)), // 时间上远,应当入选
+    ]
+    expect(farthestPointSampling(items, [0, 1, 2, 3], 4, 0, 0.5)).toEqual([0, 3])
+    // 不开时间闸时,那两张连拍照旧会进来(对照组,证明是闸在起作用)
+    expect(farthestPointSampling(items, [0, 1, 2, 3], 4, 0, 0).length).toBe(4)
+  })
+
+  it("时间闸不是「见近就停」:挡掉近的之后,后面远的仍要继续挑", () => {
+    const at = (t: number, hash: Uint8Array) => ({ hash, sharpness: 100, timestampSec: t })
+    const items = [
+      at(0.0, bits(0b00000000)),
+      at(0.1, bits(0b11111111)), // 最远但太近 → 出局
+      at(3.0, bits(0b00111100)),
+      at(6.0, bits(0b11000011)),
+    ]
+    // 若实现写成 break,结果会只剩 [0];正确实现应当跳过 1 号继续挑 2/3 号
+    expect(farthestPointSampling(items, [0, 1, 2, 3], 4, 0, 1)).toEqual([0, 2, 3])
+  })
+
+  it("没有时间戳的候选不受时间闸影响(老调用方不传 timestampSec)", () => {
+    const items = [mk(bits(0b00000000)), mk(bits(0b11111111)), mk(bits(0b00001111))]
+    expect(farthestPointSampling(items, [0, 1, 2], 3, 0, 5).length).toBe(3)
+  })
 })

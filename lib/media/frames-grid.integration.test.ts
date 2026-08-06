@@ -36,6 +36,43 @@ async function makeTestVideo(dir: string, duration: number, size: string): Promi
   return out
 }
 
+/// 造一段「K 个明显不同的场景」的视频(每段 secPerScene 秒,段内静止)。
+/// 这是最接近真实素材的检验:一条 15s 的片子其实只有若干个明显不同的画面,
+/// 智能选帧应该给出「场景数」量级的帧,而不是把配额凑满(凑满就意味着有重复)。
+///
+/// ⚠️ 各段必须在**结构**上不同,不能只换颜色:dHash 比的是相邻像素的亮度梯度,
+/// 纯红和纯蓝的梯度都是零、指纹完全一样 —— 用纯色造样片会得出「一帧都挑不出来」的
+/// 假结论(第一版就是这么写错的)。所以这里用 lavfi 的不同图案源。
+async function makeSceneVideo(dir: string, patterns: string[], secPerScene: number): Promise<string> {
+  const parts: string[] = []
+  for (const [i, src] of patterns.entries()) {
+    const p = path.join(dir, `scene-${i}.mp4`)
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(String(ffmpegStaticPath), [
+        "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "lavfi", "-i", `${src}=duration=${secPerScene}:size=640x360:rate=25`,
+        "-pix_fmt", "yuv420p",
+        p,
+      ])
+      child.on("error", reject)
+      child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`造样片失败 ${code}`))))
+    })
+    parts.push(p)
+  }
+  const list = path.join(dir, "list.txt")
+  await writeFile(list, parts.map((p) => `file '${p}'`).join("\n"))
+  const out = path.join(dir, "scenes.mp4")
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(String(ffmpegStaticPath), [
+      "-hide_banner", "-loglevel", "error", "-y",
+      "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", out,
+    ])
+    child.on("error", reject)
+    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`拼接失败 ${code}`))))
+  })
+  return out
+}
+
 /// 造一段「几乎静止」的纯色视频:用来验证智能选帧在没有变化时不硬凑帧数
 async function makeStaticVideo(dir: string, duration: number): Promise<string> {
   const out = path.join(dir, "static.mp4")
@@ -90,6 +127,23 @@ describe.skipIf(!enabled)("抽帧宫格 · 真 ffmpeg(需 RUN_FRAMES_GRID=1)", (
     await writeFile(outPath, sheet.buffer)
     console.log(`智能选帧宫格:${outPath}(${sheet.width}×${sheet.height},${picked.length} 帧,时间点 ${stamps.map((s) => s.toFixed(1)).join("/")})`)
   }, 120_000)
+
+  it("5 个明显不同的场景 + 要 25 帧 → 应该只给场景数量级的帧,不许凑满配额", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "grid-it-"))
+    // 15s / 5 段,段内静止,各段图案结构迥异 —— 真实素材的简化模型
+    const video = await makeSceneVideo(dir, ["smptebars", "rgbtestsrc", "testsrc2", "smptehdbars", "pal75bars"], 3)
+
+    for (const minHamming of [3, 8]) {
+      const picked = await extractKeyframes(video, { count: 25, maxWidth: 1280, minHamming, candidateFps: 4 })
+      console.log(`minHamming=${minHamming} → ${picked.length} 帧(${picked.map((f) => f.timestampSec.toFixed(1)).join("/")})`)
+      // 25 是上限不是配额:5 个场景不该抽出 25 帧
+      expect(picked.length).toBeLessThan(25)
+    }
+    // 标准强度(8)下应该收敛到场景数量级
+    const std = await extractKeyframes(video, { count: 25, maxWidth: 1280, minHamming: 8, candidateFps: 4 })
+    expect(std.length).toBeGreaterThanOrEqual(5)
+    expect(std.length).toBeLessThanOrEqual(10)
+  }, 180_000)
 
   it("智能选帧遇到静止画面:不硬凑帧数(这才是「去重复」的意义)", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "grid-it-"))

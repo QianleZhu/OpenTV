@@ -48,9 +48,9 @@ export async function extractKeyframes(videoPath: string, options?: ExtractOptio
     })),
   )
 
-  // ③ 糊帧过滤 → ④ 最远点采样(差异最大化,近重复早停)
+  // ③ 糊帧过滤 → ④ 最远点采样(差异最大化,近重复早停 + 最小时间间隔)
   const kept = filterBlurry(candidates, opts.count)
-  const picked = farthestPointSampling(candidates, kept, opts.count, opts.minHamming)
+  const picked = farthestPointSampling(candidates, kept, opts.count, opts.minHamming, opts.minGapSec)
 
   return picked.map((i) => ({ buffer: candidates[i].buffer, timestampSec: candidates[i].timestampSec }))
 }

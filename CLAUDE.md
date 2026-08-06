@@ -95,6 +95,13 @@ Use **npm**, not pnpm. 只有 `package-lock.json`。
 素材),验证抽帧/拼格/抽音轨,一分钱不花;抽帧那个可加 `OUT_DIR=…` 把宫格图落盘看时间戳。
 新写集成测试照这个模式挂开关,别让 `npm test` 变成会计费的命令。
 
+**调选帧参数必须拿真视频量,别用合成样片**——`IT_VIDEO_URL=<url> RUN_KF_CALIBRATE=1 npm test --
+keyframes-calibrate` 会打印各去重档下抽出几帧、哪些时间点,并按三档各出一张宫格图。
+原因见 `lib/media/keyframes-calibrate.integration.test.ts` 头注:dHash 缩到 9×8 灰度,
+纯色/小物体位移全在它的盲区里,合成样片会给出完全相反的结论(踩过三次)。
+本地画布的素材 URL 可以直接从库里取:
+`docker exec opentv-db psql -U postgres -d opentv -t -A -c "select graph::text from canvas where \"projectId\"='<id>'"`。
+
 ## Stack
 
 Next.js 16 (App Router, Turbopack) · React 19 · TypeScript · Tailwind v4 ·

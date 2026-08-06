@@ -169,16 +169,31 @@ const framesGrid: FramesGridPreset = {
       ],
     },
     {
-      // 网格友好的数字(4=2×2 / 9=3×3 / 16=4×4 / 25=5×5),末行不留空
+      // 是**上限**不是配额:去重后不够就少给,不硬凑。网格友好的数字(2×2/3×3/4×4/5×5)
       key: "count",
-      label: "帧数",
+      label: "上限",
       default: "16",
       showWhen: { key: "mode", equals: "smart" },
       options: [
-        { value: "4", label: "4 帧" },
-        { value: "9", label: "9 帧" },
-        { value: "16", label: "16 帧" },
-        { value: "25", label: "25 帧" },
+        { value: "4", label: "最多 4 帧" },
+        { value: "9", label: "最多 9 帧" },
+        { value: "16", label: "最多 16 帧" },
+        { value: "25", label: "最多 25 帧" },
+      ],
+    },
+    {
+      // 两把闸的组合档位,数值由真实素材实测定的(见 lib/media/keyframes-calibrate.integration.test.ts):
+      // 一条 16s 的快剪穿搭视频,上限 25 时 → 宽松 25 帧 / 标准 22 帧 / 严格 11 帧。
+      // 「标准」正好干掉 0.5s 内的重复簇(4.4s、5.1s 那种同姿势连拍),又保住快剪的密度;
+      // 时间闸再往上抬(1s)就开始误伤快剪里合法的相邻镜头,所以不设更高的 gap 档。
+      key: "dedupe",
+      label: "去重",
+      default: "standard",
+      showWhen: { key: "mode", equals: "smart" },
+      options: [
+        { value: "loose", label: "宽松(密集快剪)" },
+        { value: "standard", label: "标准" },
+        { value: "strict", label: "严格(只要明显不同)" },
       ],
     },
     {
@@ -201,6 +216,20 @@ export const NODE_PRESETS: NodePreset[] = [charViews, evolveAfter3, evolveBefore
 /// 某种源节点的「衍生 / 抽帧」菜单里该列哪些
 export function presetsForSource(source: "image" | "video"): NodePreset[] {
   return NODE_PRESETS.filter((p) => p.source === source)
+}
+
+/// 去重档位 → 选帧参数。两把闸各管一件事:
+///   minHamming 管「视觉上够不够不一样」;minGapSec 管「时间上会不会是同一瞬间的连拍」。
+/// 只调前者不够:dHash 只有 64 bit 又缩到 9×8 灰度,很难稳定区分「换了姿势」和「同姿势抖一下」,
+/// 而「同半秒内的两帧」这条判断与内容无关,当第二把闸更可靠。
+export const DEDUPE_LEVELS: Record<string, { minHamming: number; minGapSec: number }> = {
+  loose: { minHamming: 5, minGapSec: 0.3 },
+  standard: { minHamming: 8, minGapSec: 0.5 },
+  strict: { minHamming: 12, minGapSec: 1 },
+}
+
+export function dedupeLevel(value?: string | null) {
+  return DEDUPE_LEVELS[value ?? ""] ?? DEDUPE_LEVELS.standard
 }
 
 export function findNodePreset(key?: string | null): NodePreset | undefined {

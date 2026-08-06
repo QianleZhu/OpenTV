@@ -18,6 +18,7 @@ import { downloadToTemp, extractCandidateFrames } from "@/lib/media/keyframes/ff
 import { extractKeyframes } from "@/lib/media/keyframes"
 import { trimVideoToTemp } from "@/lib/media/trim"
 import { composeContactSheet, type SheetFrame } from "@/lib/media/contact-sheet"
+import { dedupeLevel } from "@/lib/canvas/node-presets"
 import { storageKeys } from "@/lib/storage/keys"
 
 export const runtime = "nodejs"
@@ -29,11 +30,8 @@ const MAX_FRAMES = 25
 /// 帧的抽取宽度:比最大格子宽度(1 格时约 1440)留余量,避免拼接时被放大。
 /// 关键帧模块的默认值是 640(只够算指纹),拼宫格必须显式抬高。
 const FRAME_WIDTH = 1280
-/// 智能选帧的近重复早停阈值(64 bit 汉明距离)。模块默认 5 是给「抽 4 张当 LLM 视觉附件」
-/// 调的——宁可少而精。宫格图不一样:有十几个格子,填不满才是浪费,所以放宽到 3,
-/// 让「同一动作的不同阶段」也能进来,真正一模一样的帧照旧被挡掉。
-/// (实测:默认 5 在缓慢运动的画面上会早停到只剩 2 帧。)
-const SMART_MIN_HAMMING = 3
+/// 候选帧密度:15s 视频按 4/s 取 60 张候选,才有东西可挑(模块默认 2/s 只有 30 张)
+const SMART_CANDIDATE_FPS = 4
 /// 穿搭视频只做 15s 以内,超出直接截断(和复刻节点、视频拆解同一个约定)
 const DEFAULT_MAX_SECONDS = 15
 
@@ -48,6 +46,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         mode?: "interval" | "smart"
         intervalSec?: number
         count?: number
+        dedupe?: string
         stamp?: boolean
         maxDurationSec?: number
       }
@@ -72,12 +71,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     let frames: SheetFrame[]
     let truncated = false
     if (mode === "smart") {
+      const { minHamming, minGapSec } = dedupeLevel(body?.dedupe)
       frames = await extractKeyframes(trim.path, {
-        count: wantCount,
+        count: wantCount, // 上限,不是配额:去重后不够就少给
         maxWidth: FRAME_WIDTH,
-        minHamming: SMART_MIN_HAMMING,
-        // 候选密度要够:15s 视频按 4/s 取 60 张候选,才有东西可挑(默认 2/s 只有 30 张)
-        candidateFps: 4,
+        candidateFps: SMART_CANDIDATE_FPS,
+        minHamming,
+        minGapSec,
       })
     } else {
       const all = await extractCandidateFrames(trim.path, { fps: 1 / intervalSec, maxWidth: FRAME_WIDTH })

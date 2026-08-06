@@ -29,6 +29,10 @@ export type ExtractOptions = {
   /// 早停阈值:新帧与已选帧集合的最小汉明距离低于此值(64 bit 中),说明
   /// 剩余画面与已选高度相似,停止凑数。0 = 不早停
   minHamming?: number
+  /// 所选帧之间的最小时间间隔(秒)。0 = 不限。
+  /// 与内容无关的第二把闸:同半秒内的两帧不可能是两个分镜,而汉明距离在这种情况下
+  /// 很难稳定区分(见 sampling.ts 的说明)。
+  minGapSec?: number
 }
 
 export const DEFAULT_OPTIONS: Required<ExtractOptions> = {
@@ -36,4 +40,7 @@ export const DEFAULT_OPTIONS: Required<ExtractOptions> = {
   candidateFps: 2,
   maxWidth: 640,
   minHamming: 5,
+  // 缺省不限时间间隔:老用法(抽 4 张给 Agent 当视觉附件)本来就抽得稀,加闸没意义。
+  // 抽帧宫格那条路会显式传值——它要抽十几张,时间闸才是防重复的主力。
+  minGapSec: 0,
 }
