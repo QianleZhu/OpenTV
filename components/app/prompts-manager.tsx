@@ -8,6 +8,7 @@
 //   · 恢复默认 = 删覆盖
 import { useEffect, useMemo, useState } from "react"
 import { Check, ChevronLeft, ChevronRight, Loader2, RotateCcw, X } from "lucide-react"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 import { useToast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
 
@@ -159,9 +160,12 @@ function PromptEditorModal({
   onClose: () => void
 }) {
   const toast = useToast()
+  const { confirm, dialog } = useConfirm()
   const [draft, setDraft] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [showDefault, setShowDefault] = useState(false)
+  // 确认弹窗开着时,Esc 由它自己消费,别让编辑弹窗跟着连锁关闭
+  const [confirming, setConfirming] = useState(false)
 
   const effective = prompt.override?.body ?? prompt.defaultBody
   const text = draft ?? effective
@@ -169,14 +173,26 @@ function PromptEditorModal({
   // 声明了的变量在正文里不见了 → 大概率要出问题,提醒但不拦(也许是有意删)
   const missingVars = prompt.variables.filter((v) => !text.includes(`{{${v}}}`))
 
-  function requestClose() {
-    if (dirty && !window.confirm("有未保存的改动,确定关闭?")) return
+  async function requestClose() {
+    if (confirming) return
+    if (dirty) {
+      setConfirming(true)
+      const ok = await confirm({
+        title: "有未保存的改动",
+        message: "关闭后这次的修改会丢失。",
+        confirmText: "不保存,关闭",
+        cancelText: "继续编辑",
+        danger: true,
+      })
+      setConfirming(false)
+      if (!ok) return
+    }
     onClose()
   }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") requestClose()
+      if (e.key === "Escape" && !confirming) void requestClose()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
@@ -193,9 +209,12 @@ function PromptEditorModal({
       })
       const data = (await res.json().catch(() => ({}))) as { error?: string }
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`)
+      const isUpdate = !!prompt.override
       onChange({ ...prompt, override: { body: draft!, updatedAt: new Date().toISOString() } })
       setDraft(null)
-      toast("已保存,立即生效", "success")
+      toast(isUpdate ? "已更新覆盖,立即生效" : "已保存覆盖,立即生效", "success", {
+        description: `「${prompt.label}」下一次生成即使用新提示词。`,
+      })
     } catch (e) {
       toast("保存失败", "error", { description: e instanceof Error ? e.message : "请重试" })
     } finally {
@@ -204,8 +223,16 @@ function PromptEditorModal({
   }
 
   async function reset() {
-    if (busy) return
-    if (!window.confirm(`恢复「${prompt.label}」为代码默认值?你的覆盖会被删除。`)) return
+    if (busy || confirming) return
+    setConfirming(true)
+    const ok = await confirm({
+      title: `恢复「${prompt.label}」为默认值?`,
+      message: "你的覆盖会被删除,该条目重新跟随代码默认值。",
+      confirmText: "恢复默认",
+      danger: true,
+    })
+    setConfirming(false)
+    if (!ok) return
     setBusy(true)
     try {
       const res = await fetch(`/api/admin/prompts/${encodeURIComponent(prompt.key)}`, {
@@ -214,7 +241,9 @@ function PromptEditorModal({
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       onChange({ ...prompt, override: null })
       setDraft(null)
-      toast("已恢复默认", "success")
+      toast("已恢复默认", "success", {
+        description: `「${prompt.label}」的覆盖已删除,重新跟随代码默认值。`,
+      })
     } catch (e) {
       toast("恢复失败", "error", { description: e instanceof Error ? e.message : "请重试" })
     } finally {
@@ -226,7 +255,7 @@ function PromptEditorModal({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-[2px]"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) requestClose()
+        if (e.target === e.currentTarget) void requestClose()
       }}
     >
       <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl">
@@ -244,7 +273,7 @@ function PromptEditorModal({
             <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] text-muted-foreground">默认</span>
           )}
           <button
-            onClick={requestClose}
+            onClick={() => void requestClose()}
             className="ml-auto rounded-md p-1 text-muted-foreground transition-colors hover:text-ink"
             aria-label="关闭"
           >
@@ -306,7 +335,10 @@ function PromptEditorModal({
           </button>
           {dirty && (
             <button
-              onClick={() => setDraft(null)}
+              onClick={() => {
+                setDraft(null)
+                toast("已放弃改动", "info")
+              }}
               className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:text-ink"
             >
               <X className="h-3 w-3" />
@@ -333,6 +365,7 @@ function PromptEditorModal({
           )}
         </div>
       </div>
+      {dialog}
     </div>
   )
 }
