@@ -76,6 +76,8 @@ npm run build    # production build (Turbopack)
 npm run lint     # eslint
 npm run typecheck # TypeScript checks
 npm test         # Vitest tests
+npm test -- lib/invite      # 只跑一个文件(路径/名字过滤)
+npm test -- -t "邀请码"      # 只跑一个用例
 npx prisma validate
 npx prisma migrate dev --name <name>   # 需要交互式 shell;非交互环境手写 SQL + migrate deploy
 
@@ -85,6 +87,13 @@ docker compose up -d --build
 ```
 
 Use **npm**, not pnpm. 只有 `package-lock.json`。
+
+**`*.integration.test.ts` 默认自动跳过**,所以 `npm test` 永远安全。要跑得显式给开关:
+`RUN_EVOLINK_IT=1`(Evolink 传输)· `RUN_AGENT_IT=1`(Agent 循环)· `RUN_PRODUCE=1`(真出图/出片)·
+`RUN_GEN_VERIFY=1`(生成校验)· `RUN_SEED_SKILLS=1`(技巧库灌库)——这几个**会真花钱**。
+`RUN_FRAMES_GRID=1` 与 `RUN_AUDIO_IT=1` 是例外:只驱动本机 **ffmpeg**(自己造测试视频,不依赖
+素材),验证抽帧/拼格/抽音轨,一分钱不花;抽帧那个可加 `OUT_DIR=…` 把宫格图落盘看时间戳。
+新写集成测试照这个模式挂开关,别让 `npm test` 变成会计费的命令。
 
 ## Stack
 
@@ -107,6 +116,9 @@ app/
   (app)/                             登录后壳层(workspace/market/billing/account/settings/skills)
   api/projects/[projectId]/
     canvas/  chat/  storyboard/  generate/  keyframes/  assets/   画布侧
+    frames-grid/    视频 → 抽帧宫格图(智能选帧/固定间隔;ffmpeg+sharp,不调模型)
+    extract-audio/  视频 → 原声 mp3(前 15s;可接生视频节点当 BGM 参考)
+    video-script/   视频 → 制作笔记(整段视频喂 Gemini,画面+音轨)
     show/                            节目设定(PATCH 局部更新)
     episodes/                        集列表/新建
     episodes/[episodeId]/            集文档(PUT 乐观锁)/改名/删除
@@ -124,6 +136,10 @@ lib/
   video-dsl/   schema(L1)· compile(L1→L2)· style-packs(生成侧风格包)
   workflow/    graph(LangGraph 管线)· prompts · image · store(show/episode)· messages
   script/      画布侧脚本引擎(storyboard/compose/prompts/refs/video/asset-image/styles)
+  canvas/node-presets.ts  画布节点的内置预设注册表(角色三视图/画面推演/抽帧宫格)
+  video-script/  视频拆解:prompts(证据层/改写层分离)· extract(截 15s → Gemini)
+  media/contact-sheet.ts  抽帧宫格拼图(sharp;比例跟随源视频 + 烙时间戳)
+  media/audio.ts  trim.ts   抽音轨 / 15s 截断(两侧共用同一个 15 秒约定)
   ai/          Evolink client · gateway · model-registry(规范 ID→供应商 ID)· providers/ · credentials
   media/keyframes/  video/render.ts  storage/  assets/store.ts  skills/  agent/  chat/
 prisma/      PostgreSQL;Workflow=节目设定,Episode,EpisodeMessage,Canvas,Storyboard,PromptSkill,Style…
@@ -179,6 +195,20 @@ docs/specs/  设计演进(2026-07-29 生产管线 spec 已按部署事实修订�
   内置预置由 `ensureOrgPresets` 幂等种入 —— **风格/few-shots 全来自 DB 技巧正文,不在代码里**。
 - `lib/agent/skills/` 里的旧蓝图(promo_shots/comic_episode)是**早期测试品**,
   别当可复用地基;其中 SPEC 提示词常量可参考。
+- **节点工具栏那排灰按钮是「该有哪些能力」的清单,不是装饰。** 做好一个功能 = 给
+  `CONFIG[kind].tools` 里对应那条加 `action`,**不要在旁边另起一个按钮**——否则同一能力
+  出现两次(「音频分离」占位旁边又冒出个「提取音频」)。只有一个预设时直接执行,别给单项下拉。
+- **内置预设(`lib/canvas/node-presets.ts`)≠ 技巧库(PromptSkill)**:预设是随产品出厂的
+  成品提示词/本地动作(带自己的 `params` 和出图默认值);技巧是组织级用户内容、给 LLM 当
+  方法论参考。把预设塞进技巧库会得到「新建工作区没有三视图能力」的 bug。
+  参数用 `showWhen` 做条件显示——摆一个调了没反应的控件就是在骗用户(同理:不吃提示词的
+  预设要把提示词框和模型/画幅下拉一起藏掉)。
+- **`@名字` 是引用的唯一形式。** `refs.ts` 只认带 @ 的:裸名字不算引用,否则顺口提一句
+  「模特主体=」就白占一个参考图额度(Seedance 图片上限 9 张),还会生成正文里根本不存在的
+  `@图片N` 锚定行。高亮同理只高亮带 @ 的。替换必须**长名优先**,否则「@模特二」会被
+  「@模特」先吃掉变成「@图片1二」。
+- **15 秒是产品级约定**(穿搭视频只做 15s 内),统一走 `lib/media/trim.ts`:视频拆解、抽帧
+  宫格、抽音轨、将来的复刻节点必须截同一个 15 秒,否则拆出来的节奏和复刻出的画面对不上。
 
 ## Deployment & ops
 

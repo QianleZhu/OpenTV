@@ -1,33 +1,76 @@
 # Repository Guidelines
 
-## Project Structure & Module Organization
+**[CLAUDE.md](CLAUDE.md) is the source of truth** for what this project is, its
+architecture, the full command list, the directory layout, and the hard-won gotchas.
+Read it first. This file only adds the conventions that aren't covered there:
+code style, testing habits, and commit/PR expectations.
 
-Inspira uses Next.js 16 with the App Router. Public and authenticated routes live in `app/`; `(app)` is the shared signed-in shell, while `projects/[id]` is the project workspace. API handlers are under `app/api`. Group feature components in `components/landing`, `components/app`, `components/project`, and `components/auth`; reusable UI primitives belong in `components/ui`. Shared server/client helpers live in `lib/`, Prisma schema and migrations in `prisma/`, static assets in `public/`, and product notes in `doc/` and `docs/`.
+## Orientation (30 seconds)
 
-## Build, Test, and Development Commands
+**OpenTV** — planning + producing serialized short-form video, in **two deliberately
+separate forms**:
+- **创意画布** (`app/canvas/[projectId]`) — one infinite React Flow canvas per project,
+  human-in-the-loop, quality first. Nodes (media / script / text / 视频拆解) + a side Agent.
+- **生产工作流** (`app/workflow/[projectId]`) — unattended LangGraph pipeline, one project =
+  一档节目 (multi-episode), efficiency first. This is the current main front.
 
-Use npm; `package-lock.json` is authoritative.
+`(app)/` is the signed-in shell with a sidebar; both workspaces live outside it (full-screen).
+Everything is org-scoped; every project route goes through `lib/projects/access.ts`.
 
-- `npm install`: install exact project dependencies.
-- `npm run dev`: start the local app at `http://localhost:3000`.
-- `npm run lint`: run ESLint across the repository.
-- `npm run typecheck`: run TypeScript without emitting files.
-- `npm test`: run all Vitest unit and interaction tests once.
-- `npm run build`: create the production Turbopack build.
-- `npx prisma validate`: validate the Prisma schema and environment.
+**Work on the `dev` branch.** Pushing `main` deploys to production (CI gates on checks, then
+rsyncs + rebuilds on the server), so only merge to main when the user says so.
 
-## Coding Style & Naming Conventions
+Commands: `npm run dev` · `npm run lint` · `npm run typecheck` · `npm test` ·
+`npm run build`. On a fresh clone run `npx prisma generate` first, or typecheck reports
+phantom errors. Use **npm** — `package-lock.json` is the only lockfile.
 
-Write TypeScript with two-space indentation and React function components. Use `@/` imports, kebab-case filenames (`password-block.tsx`), PascalCase components, and camelCase helpers. Prefer existing Tailwind theme tokens from `app/globals.css`; use `lucide-react` for icons. Keep server-only code out of client components and validate untrusted input at the API boundary.
+## Coding Style & Naming
 
-## Testing Guidelines
+- TypeScript, React function components, two-space indent, **no semicolons**,
+  **double quotes** — match the file you're editing rather than reformatting it.
+- `@/` path imports. kebab-case filenames (`password-block.tsx`), PascalCase components,
+  camelCase helpers.
+- Reuse the Tailwind design tokens from `app/globals.css` (`bg-card`, `text-ink`,
+  `border-border`, `text-vermilion`, …) — never hardcode colors. Icons from `lucide-react`.
+- Keep server-only code out of client components; validate untrusted input at the API
+  boundary (zod).
+- **Comments explain *why*, in Chinese, and they earn their length.** The house style is a
+  short block above the tricky thing recording the reasoning and the failure it prevents
+  (see `lib/uid.ts`, `lib/invite.ts`, `.github/workflows/deploy.yml`). Don't strip these,
+  and don't replace them with restatements of the code.
 
-Vitest and Testing Library are configured. Colocate tests as `*.test.ts` or `*.test.tsx`. Add focused tests for validation, security boundaries, and user interactions; mock only external I/O. No fixed coverage threshold is enforced. Before opening a PR, run `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build`.
+## Testing
 
-## Commit & Pull Request Guidelines
+Vitest + Testing Library, colocated as `*.test.ts` / `*.test.tsx`. Target validation logic,
+security boundaries, and user interactions; mock only external I/O. No coverage threshold.
 
-Recent commits follow short Conventional Commit summaries such as `fix: secure avatar upload pipeline`. Keep each commit focused. PRs should explain behavior and risk, link the relevant task, list validation commands, call out migrations or configuration changes, and include screenshots for visible UI changes.
+- One file: `npm test -- lib/invite` · one case: `npm test -- -t "邀请码"`.
+- `*.integration.test.ts` files hit real APIs and **cost real money**. They self-skip unless
+  their flag is set (`RUN_EVOLINK_IT`, `RUN_AGENT_IT`, `RUN_PRODUCE`, `RUN_GEN_VERIFY`,
+  `RUN_SEED_SKILLS`), so plain `npm test` is always safe. Keep new ones gated the same way.
+- Before a PR: `npm run lint`, `npm run typecheck`, `npm test`. CI runs exactly
+  `prisma generate` → `prisma validate` → `typecheck` → `lint` → `test`. Don't run
+  `npm run build` while a `next dev` server is up — they share `.next` and it breaks dev.
+
+## Commits & PRs
+
+Scoped Conventional Commits with a **Chinese** subject that says what changed and, when
+there's a surprise, why — e.g. `fix(canvas): 线上点「添加节点」没反应——crypto.randomUUID 仅安全上下文可用`.
+Common scopes: `canvas` `deploy` `ci` `docker` `render` `workspace` `feishu-env`.
+Keep each commit focused. PRs should explain behavior and risk, list the validation
+commands you ran, call out migrations or config changes, and include screenshots for
+visible UI changes.
 
 ## Security & Configuration
 
-Copy values from `.env.example`; never commit `.env` or credentials. Apply new Prisma migrations before deployment. Avatar objects may be public-read, but project assets and knowledge files must remain private and use short-lived signed URLs.
+- Copy `.env.example` → `.env`; never commit `.env` or credentials. Production config is
+  generated from a 飞书 bitable (`npm run env:pull` / `env:push`).
+- **AI provider keys are never in `.env`** — they're per-organization, AES-256-GCM encrypted
+  in `ProviderCredential`, entered at 「设置 → AI 服务」. Any route that calls AI must be
+  wrapped with `withProjectAi` (`lib/credentials/route.ts`).
+- Registration is **invite-only** and fails closed in production (`lib/invite.ts`; the one
+  choke point is `databaseHooks.user.create.before` in `lib/auth.ts`).
+- Avatars and **generated media are currently uploaded public-read** — a deliberate,
+  temporary deviation from the private + short-lived-signed-URL norm, to revisit when the
+  asset library hardens. Don't assume assets are private; don't widen the exception either.
+- Apply Prisma migrations before deploying. Any `schema.prisma` change needs a migration.
