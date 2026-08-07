@@ -55,6 +55,18 @@ export type ModelEntry = {
   /// Gemini 原生族走 Google Search grounding。Anthropic 的 web_search 被网关 400,所以 Claude 是 false。
   /// **别凭印象填这个字段** —— 网关支持哪些是它的行为,只能实测。
   webSearch?: boolean
+  /// 视频模型能选哪些分辨率(**各家取值不同,不能共用一份常量**)。
+  /// 缺省 = 480p/720p/1080p(Seedance / Kling 那套)。UI 的下拉直接读这里 ——
+  /// 摆一个这个模型不认的档位就是在骗用户(网关虽然会兜着映射,但界面不该说假话)
+  videoQualities?: string[]
+  /// 视频模型的默认分辨率(必须在 videoQualities 里)
+  defaultVideoQuality?: string
+  /// 视频模型能选哪些画幅。缺省 = 16:9 / 9:16 / 1:1(保守集,各家都吃)。
+  /// 只在**文档明确支持**时才放宽 —— 多给一个模型不认的画幅,生成时才报错更糟
+  videoAspectRatios?: string[]
+  /// 视频模型支不支持「生成音频」。false = UI 不显示那个喇叭开关,
+  /// 请求体也不带 generate_audio(MiniMax H3 的字段表里根本没有它,硬塞会被拒)
+  videoAudio?: boolean
   /// 一句话卖点(模型下拉的富展示,可选)
   description?: string
   /// 预估生成耗时(如 "2min",模型下拉右侧徽标,可选)
@@ -97,7 +109,7 @@ export const MODEL_REGISTRY: ModelEntry[] = [
   { id: "kling-o3-ref", label: "Kling O3", capability: "video", videoKind: "ref", durationRange: [3, 15], description: "参考图生视频,风格化表现强", eta: "3min", providers: { evolink: "kling-o3-image-to-video" } },
   // MiniMax H3:和 Seedance 同端点、同配额(图 ≤9 / 视频 ≤3 / 音频 ≤3 / 合计 ≤12),
   // 但**提示词里的参考写法不同** —— 它认正文里的「Image 1」,不认 @图片N(见 lib/script/refs.ts)。
-  { id: "minimax-h3-ref", label: "MiniMax H3", capability: "video", videoKind: "ref", durationRange: [4, 15], description: "参考图生视频,人物与运动自然", eta: "3min", providers: { evolink: "minimax-h3-reference-to-video" } },
+  { id: "minimax-h3-ref", label: "MiniMax H3", capability: "video", videoKind: "ref", durationRange: [4, 15], videoQualities: ["768p", "2k"], defaultVideoQuality: "768p", videoAudio: false, videoAspectRatios: ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4"], description: "参考图生视频,人物与运动自然", eta: "3min", providers: { evolink: "minimax-h3-reference-to-video" } },
 ]
 
 /// 当前供应商:由 AI_PROVIDER env 决定(未设/未知回落默认)。返回的是「名字」——
@@ -218,6 +230,47 @@ export function videoDurationRange(canonicalId: unknown): [number, number] {
       ? MODEL_REGISTRY.find((m) => m.capability === "video" && m.id === canonicalId)
       : undefined
   return entry?.durationRange ?? [4, 15]
+}
+
+const videoEntry = (canonicalId: unknown) =>
+  typeof canonicalId === "string"
+    ? MODEL_REGISTRY.find((m) => m.capability === "video" && m.id === canonicalId)
+    : undefined
+
+/// 该视频模型能选的分辨率档。缺省是 480p/720p/1080p(Seedance / Kling 那套)
+export function videoQualities(canonicalId: unknown): string[] {
+  return videoEntry(canonicalId)?.videoQualities ?? ["480p", "720p", "1080p"]
+}
+
+/// 该视频模型的默认分辨率。**顺带把非法值纠正过来** —— 换模型时节点上存的旧档位
+/// (比如从 Seedance 的 720p 切到只认 768p/2k 的 MiniMax)不能继续显示
+export function resolveVideoQuality(canonicalId: unknown, current?: string): string {
+  const allowed = videoQualities(canonicalId)
+  if (current && allowed.includes(current)) return current
+  return videoEntry(canonicalId)?.defaultVideoQuality ?? allowed[1] ?? allowed[0]
+}
+
+/// 该视频模型能选的画幅。缺省是各家都吃的保守集
+export function videoAspectRatios(canonicalId: unknown): string[] {
+  return videoEntry(canonicalId)?.videoAspectRatios ?? ["16:9", "9:16", "1:1"]
+}
+
+/// 换模型时纠正非法画幅(同 resolveVideoQuality 的道理)
+export function resolveVideoAspectRatio(canonicalId: unknown, current?: string): string {
+  const allowed = videoAspectRatios(canonicalId)
+  return current && allowed.includes(current) ? current : (allowed[0] ?? "16:9")
+}
+
+/// 这个视频模型是不是**必须**有参考素材(图/视频/音频至少一个)。
+/// reference-to-video 类模型只给文字会被供应商拒(MiniMax H3 的文档写明了这条约束),
+/// 与其让用户点了才收到一句看不懂的报错,不如在按钮上就不让点
+export function videoNeedsReference(canonicalId: unknown): boolean {
+  return videoEntry(canonicalId)?.videoKind === "ref"
+}
+
+/// 该视频模型支不支持生成音频(缺省支持)
+export function videoSupportsAudio(canonicalId: unknown): boolean {
+  return videoEntry(canonicalId)?.videoAudio ?? true
 }
 
 /// 规范 ID → 当前供应商的真实模型 ID;未知/为空回落该能力的默认模型

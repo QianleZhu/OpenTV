@@ -1,13 +1,19 @@
 import { describe, expect, it } from "vitest"
 import {
+  MODEL_REGISTRY,
   activeProvider,
   chatModelReasoning,
-  MODEL_REGISTRY,
   modelOptions,
   resolveChatModel,
   resolveModelId,
-  videoModelOptions,
+  resolveVideoAspectRatio,
+  resolveVideoQuality,
+  videoAspectRatios,
   videoDurationRange,
+  videoModelOptions,
+  videoNeedsReference,
+  videoQualities,
+  videoSupportsAudio,
 } from "./model-registry"
 
 describe("model registry", () => {
@@ -85,5 +91,73 @@ describe("model registry", () => {
     expect(resolveModelId("chat", "")).toBe("gpt-5.6-sol")
     expect(resolveModelId("chat", "no-such-model")).toBe("gpt-5.6-sol")
     expect(resolveModelId("image", null)).toBe("gpt-image-2")
+  })
+})
+
+describe("视频模型的参数能力(UI 按它渲染,不能共用一份常量)", () => {
+  it("MiniMax H3 只有 768p/2k,且不支持生成音频", () => {
+    expect(videoQualities("minimax-h3-ref")).toEqual(["768p", "2k"])
+    expect(videoSupportsAudio("minimax-h3-ref")).toBe(false)
+  })
+
+  it("Seedance 保持原来那套,支持生成音频", () => {
+    expect(videoQualities("seedance-ref")).toEqual(["480p", "720p", "1080p"])
+    expect(videoSupportsAudio("seedance-ref")).toBe(true)
+  })
+
+  it("换模型时把非法档位纠正过来 —— 界面不能显示这个模型不认的值", () => {
+    // 从 Seedance 的 720p 切到 MiniMax:720p 不在它的档里,得回落到默认
+    expect(resolveVideoQuality("minimax-h3-ref", "720p")).toBe("768p")
+    expect(resolveVideoQuality("minimax-h3-ref", "2k")).toBe("2k")
+    // 反过来也一样
+    expect(resolveVideoQuality("seedance-ref", "768p")).toBe("720p")
+    expect(resolveVideoQuality("seedance-ref", "1080p")).toBe("1080p")
+  })
+
+  it("未知模型给安全缺省(不要抛,画布上可能存着老节点)", () => {
+    expect(videoQualities("no-such-model")).toEqual(["480p", "720p", "1080p"])
+    expect(videoSupportsAudio("no-such-model")).toBe(true)
+    expect(resolveVideoQuality("no-such-model", undefined)).toBe("720p")
+  })
+
+  it("每个视频模型的默认档位都必须在它自己的档位表里", () => {
+    for (const kind of ["i2v", "ref"] as const) {
+      for (const opt of videoModelOptions(kind)) {
+        const allowed = videoQualities(opt.value)
+        expect(allowed, opt.value).toContain(resolveVideoQuality(opt.value, undefined))
+      }
+    }
+  })
+})
+
+describe("画幅与「必须有参考素材」", () => {
+  it("MiniMax H3 的画幅集更宽(文档明确支持),Seedance 保持保守集", () => {
+    expect(videoAspectRatios("minimax-h3-ref")).toContain("21:9")
+    expect(videoAspectRatios("seedance-ref")).toEqual(["16:9", "9:16", "1:1"])
+  })
+
+  it("换模型时纠正非法画幅", () => {
+    expect(resolveVideoAspectRatio("seedance-ref", "21:9")).toBe("16:9")
+    expect(resolveVideoAspectRatio("minimax-h3-ref", "21:9")).toBe("21:9")
+    expect(resolveVideoAspectRatio("seedance-ref", "9:16")).toBe("9:16")
+  })
+
+  it("reference-to-video 类模型必须有参考素材,首帧类不必", () => {
+    // 只给文字会被供应商拒,所以 UI 在按钮上就拦住
+    expect(videoNeedsReference("minimax-h3-ref")).toBe(true)
+    expect(videoNeedsReference("seedance-ref")).toBe(true)
+    expect(videoNeedsReference("kling-o3-ref")).toBe(true)
+    expect(videoNeedsReference("seedance-i2v")).toBe(false)
+    expect(videoNeedsReference("no-such-model")).toBe(false)
+  })
+
+  it("每个视频模型的默认画幅都在自己的画幅集里", () => {
+    for (const kind of ["i2v", "ref"] as const) {
+      for (const opt of videoModelOptions(kind)) {
+        expect(videoAspectRatios(opt.value), opt.value).toContain(
+          resolveVideoAspectRatio(opt.value, undefined),
+        )
+      }
+    }
   })
 })

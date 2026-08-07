@@ -59,7 +59,17 @@ import {
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { uid } from "@/lib/uid"
-import { modelOptions, videoModelOptions, videoDurationRange } from "@/lib/ai/model-registry"
+import {
+  modelOptions,
+  resolveVideoAspectRatio,
+  resolveVideoQuality,
+  videoAspectRatios,
+  videoNeedsReference,
+  videoDurationRange,
+  videoModelOptions,
+  videoQualities,
+  videoSupportsAudio,
+} from "@/lib/ai/model-registry"
 import { anchorPrompt, collectAssetRefs, refUrls, withAudioAnchor } from "@/lib/script/refs"
 import {
   buildPresetPrompt,
@@ -139,7 +149,8 @@ type Icon = ComponentType<{ className?: string }>
 
 const IMAGE_MODELS = modelOptions("image")
 const ASPECTS = ["16:9", "9:16", "1:1"].map((v) => ({ value: v, label: v }))
-const QUALITIES = ["480p", "720p", "1080p"].map((v) => ({ value: v, label: v })) // 视频分辨率
+// 视频分辨率**不用常量**:各家取值不同(Seedance 480p/720p/1080p、MiniMax 只有 768p/2k),
+// 按模型从注册表读(videoQualities / resolveVideoQuality)
 const IMAGE_RESOLUTIONS = ["1K", "2K", "4K"].map((v) => ({ value: v, label: v })) // 生图画质(resolution)
 /// 视频生成模式(对齐 LibTV;灰显的是占位,后续接)
 const MODES = [
@@ -333,6 +344,16 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   const videoModels = videoModelOptions(mode === "i2v" ? "i2v" : "ref")
   const videoModel = videoModels.some((m) => m.value === d.model) ? d.model : videoModels[0]?.value
   const [minDur, maxDur] = videoDurationRange(videoModel)
+  // 参数跟着模型走:摆一个这个模型不认的档位、或一个按了没用的开关,就是在骗用户
+  const qualityOptions = videoQualities(videoModel).map((v) => ({ value: v, label: v }))
+  const quality = resolveVideoQuality(videoModel, d.quality)
+  const audioSupported = videoSupportsAudio(videoModel)
+  const aspectOptions = videoAspectRatios(videoModel).map((v) => ({ value: v, label: v }))
+  const aspectRatio = resolveVideoAspectRatio(videoModel, d.aspectRatio)
+  // 参考图生视频(reference-to-video)**必须**有素材:图 / 视频 / 音频至少一个。
+  // 只给文字会被供应商拒 —— 与其让用户点了才收到一句看不懂的报错,不如按钮就不让点
+  const refsMissing =
+    kind === "video" && mode !== "t2v" && videoNeedsReference(videoModel) && edgeRefs.length === 0 && audioRefs.length === 0
   const duration = Math.min(maxDur, Math.max(minDur, d.duration ?? (shot?.duration ?? 8)))
   const imageModel = d.model && IMAGE_MODELS.some((m) => m.value === d.model) ? d.model : IMAGE_MODELS[0]?.value
 
@@ -383,8 +404,8 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                   model: videoModel,
                   durationSec: duration,
                   aspectRatio: d.aspectRatio ?? "16:9",
-                  quality: d.quality ?? "720p",
-                  generateAudio: d.audio ?? true,
+                  quality,
+                  ...(audioSupported ? { generateAudio: d.audio ?? true } : {}),
                 },
           )
         }
@@ -475,9 +496,9 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                 imageUrls,
                 ...(audioRefs.length > 0 ? { audioUrls: audioRefs.map((a) => a.url) } : {}),
                 durationSec: duration,
-                aspectRatio: d.aspectRatio ?? "16:9",
-                quality: d.quality ?? "720p",
-                generateAudio: d.audio ?? true,
+                aspectRatio,
+                quality,
+                ...(audioSupported ? { generateAudio: d.audio ?? true } : {}),
               },
         ),
       })
@@ -501,11 +522,13 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   }
 
   // 带预设的节点提示词框可以是空的(「点击生成」即可),但缺输入时不给发
-  const canSend = bound
-    ? !!promptVal.trim()
-    : preset
-      ? !presetMissingInput
-      : !!(promptVal || inputText).trim()
+  const canSend =
+    !refsMissing &&
+    (bound
+      ? !!promptVal.trim()
+      : preset
+        ? !presetMissingInput
+        : !!(promptVal || inputText).trim())
 
   // 保存到我的资产:媒体已在 OSS,落一条资产记录(幂等)
   const [saveState, setSaveState] = useState<"idle" | "saving" | "done">("idle")
@@ -1112,13 +1135,16 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                 rows={kind === "video" ? 6 : 3}
                 maxHeight={224}
                 placeholder={
-                  bound
-                    ? "提示词(自动保存;来自阶段3 合成,可改)"
-                    : preset
-                      ? `点击生成 · ${preset.description};也可在此补充额外要求(可选)`
-                      : inputText
-                        ? "已接入文本作提示词,可在此补充/覆盖"
-                        : `描述要生成的${cfg.label},参考图可用 @名字 引用…`
+                  // 缺参考素材时最该说的是这件事,不是「怎么写提示词」
+                  refsMissing
+                    ? "这个模型要参考素材:先连一张图片 / 一段视频 / 一段音频进来"
+                    : bound
+                      ? "提示词(自动保存;来自阶段3 合成,可改)"
+                      : preset
+                        ? `点击生成 · ${preset.description};也可在此补充额外要求(可选)`
+                        : inputText
+                          ? "已接入文本作提示词,可在此补充/覆盖"
+                          : `描述要生成的${cfg.label},参考图可用 @名字 引用…`
                 }
                 className="rounded-lg border border-border bg-background focus-within:border-foreground"
               />
@@ -1141,8 +1167,8 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                       onChange={(v) => updateNodeData(id, { mode: v, model: undefined })}
                     />
                   )}
-                  <Dropdown size="xs" value={d.aspectRatio ?? "16:9"} options={ASPECTS} onChange={(v) => updateNodeData(id, { aspectRatio: v })} />
-                  <Dropdown size="xs" value={d.quality ?? "720p"} options={QUALITIES} onChange={(v) => updateNodeData(id, { quality: v })} />
+                  <Dropdown size="xs" value={aspectRatio} options={aspectOptions} onChange={(v) => updateNodeData(id, { aspectRatio: v })} />
+                  <Dropdown size="xs" value={quality} options={qualityOptions} onChange={(v) => updateNodeData(id, { quality: v })} />
                   <span className="flex items-center gap-0.5 rounded-lg border border-border bg-background px-1.5 py-1 text-[11px] text-muted-foreground">
                     <input
                       type="number"
@@ -1158,16 +1184,19 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                     />
                     s
                   </span>
-                  <button
-                    onClick={() => updateNodeData(id, { audio: !(d.audio ?? true) })}
-                    title={(d.audio ?? true) ? "生成音频:开" : "生成音频:关"}
-                    className={cn(
-                      "flex h-6 w-6 items-center justify-center rounded-lg border border-border bg-background transition-colors",
-                      (d.audio ?? true) ? "text-ink" : "text-muted-foreground/50",
-                    )}
-                  >
-                    {(d.audio ?? true) ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
-                  </button>
+                  {/* 不支持生成音频的模型(MiniMax H3)直接不显示 —— 它的请求体里没这个字段 */}
+                  {audioSupported && (
+                    <button
+                      onClick={() => updateNodeData(id, { audio: !(d.audio ?? true) })}
+                      title={(d.audio ?? true) ? "生成音频:开" : "生成音频:关"}
+                      className={cn(
+                        "flex h-6 w-6 items-center justify-center rounded-lg border border-border bg-background transition-colors",
+                        (d.audio ?? true) ? "text-ink" : "text-muted-foreground/50",
+                      )}
+                    >
+                      {(d.audio ?? true) ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+                    </button>
+                  )}
                 </>
               ) : (
                 <>
@@ -1198,7 +1227,14 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                 <button
                   onClick={() => void generate()}
                   disabled={genBusy || !canSend}
-                  title={url ? `重新生成${cfg.label}` : `生成${cfg.label}`}
+                  // 灰按钮必须说清为什么灰 —— 一个点不动又不解释的按钮比报错更让人困惑
+                  title={
+                    refsMissing
+                      ? "这个模型要参考素材:连一张图片 / 一段视频 / 一段音频进来再生成(纯文字它不接)"
+                      : url
+                        ? `重新生成${cfg.label}`
+                        : `生成${cfg.label}`
+                  }
                   className="flex h-8 w-8 items-center justify-center rounded-full bg-ink text-paper transition-opacity hover:opacity-90 disabled:opacity-30"
                 >
                   {genBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUp className="h-4 w-4" />}

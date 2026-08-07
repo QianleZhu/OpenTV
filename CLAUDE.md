@@ -197,6 +197,12 @@ docs/specs/  设计演进(2026-07-29 生产管线 spec 已按部署事实修订�
   `gpt-5.1`(被 5.6 取代)、`deepseek-v4-pro`(Evolink 不给它 Responses 口,联网走不通)、
   `claude-opus-4-8`(换成 `claude-opus-5`)。改模型时记得一起改**兜底默认值**:
   `lib/ai/evolink.ts` 的 chatModel 回落、`lib/ai/providers/evolink.ts` 的 DEFAULT_CHAT_MODEL。
+- **视频节点的参数必须跟着模型走**(画幅/分辨率/音频开关全从注册表读:`videoQualities`
+  `videoAspectRatios` `videoSupportsAudio` `videoNeedsReference`)。各家取值不同,共用一份常量
+  就会出现「摆了个这个模型不认的档位」。换模型时 `resolveVideoQuality`/`resolveVideoAspectRatio`
+  会把节点上存的非法旧值纠正过来 —— 界面不能显示模型不认的值。
+  **reference-to-video 类模型(videoKind=ref)只给文字会被供应商拒**,所以按钮直接不让点,
+  并在 title 和占位符里说清要连什么进来。
 - **MiniMax H3 与 Seedance 同端点同配额**(`/v1/videos/generations`,图 ≤9/视频 ≤3/音频 ≤3/合计 ≤12),
   但两处不一样,差异收在网关 `createVideoTask` 里:① `quality` 只认 `768p`/`2k`(UI 给的
   480p/720p/1080p 要映射);② **没有 `generate_audio` 字段**,硬塞会被拒。
