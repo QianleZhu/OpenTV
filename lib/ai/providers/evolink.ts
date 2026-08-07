@@ -11,12 +11,15 @@
 import { createDeepSeek } from "@ai-sdk/deepseek"
 import { createAnthropic } from "@ai-sdk/anthropic"
 import { createGoogleGenerativeAI } from "@ai-sdk/google"
-import type { LanguageModel } from "ai"
+import { createOpenAI, openai } from "@ai-sdk/openai"
+import { google } from "@ai-sdk/google"
+import type { LanguageModel, ToolSet } from "ai"
 import { requireAiCredentials } from "../credentials"
 import { getEvolinkClient, isEvolinkConfigured } from "../evolink"
 import type { ChatModelSpec, ProviderAdapter } from "./types"
 
-const DEFAULT_CHAT_MODEL = "gpt-5.1"
+// gpt-5.1 已下掉,兜底跟着换成 5.6(注册表里的 evolink id)
+const DEFAULT_CHAT_MODEL = "gpt-5.6-sol"
 const THINKING_BUDGET = 2048
 
 /// 凭证来自请求上下文(组织的配置表),不读 .env——见 lib/ai/credentials.ts。
@@ -56,6 +59,19 @@ function evolinkFetch(
 }
 
 /* ---------------- 各族的 LanguageModel 构造 ---------------- */
+
+/// 要联网时 OpenAI 族换走 **Responses 口**(/v1/responses,Evolink 文档里叫 Codex integration)。
+/// 实测只有这条路能带 tools:[{type:"web_search"}] 并真的执行搜索;chat/completions 口不行。
+/// 注意 thinking 那套注入不搬过来:Responses 的请求体是另一套(它有自己的 reasoning 字段),
+/// 硬塞 chat/completions 的 thinking 字段只会被拒。
+function openaiResponsesModel(id: string): LanguageModel {
+  const { apiKey, baseUrl } = chatConfig()
+  return createOpenAI({
+    baseURL: `${baseUrl}/v1`,
+    apiKey,
+    fetch: evolinkFetch(apiKey),
+  }).responses(id || DEFAULT_CHAT_MODEL)
+}
 
 function openaiModel(id: string, thinking?: "enabled" | "disabled"): LanguageModel {
   // DeepSeek 系:thinking 扩展字段注入顶层;GPT 无此字段但注入无害(默认模型兜底 GPT)
@@ -108,8 +124,30 @@ export const evolinkAdapter: ProviderAdapter = {
     return getEvolinkClient()
   },
 
+  /// 各族的原生联网搜索工具。**由供应商服务端执行**,不是我们实现的 tool ——
+  /// 所以它不进 buildAgentTools,而是在这里给出、由聊天路由 merge 进 streamText 的 tools。
+  /// 不支持的族返回空:调用方不用判族,直接展开就行。
+  webSearchTools(spec: ChatModelSpec): ToolSet {
+    // 这里的 as ToolSet 是必要的:provider-executed 工具(服务端执行、没有本地 execute)
+    // 不结构匹配泛型 ToolSet —— AI SDK 期望它们在 streamText 调用点被推断,而我们要把
+    // 「哪个族用哪个搜索工具」收敛在适配器里(供应商差异不该漏到路由层)。
+    if (spec.family === "google") {
+      // Gemini 走 Google Search grounding(原生 /v1beta 那条路)
+      return { google_search: google.tools.googleSearch({}) } as unknown as ToolSet
+    }
+    if (spec.family === "anthropic") {
+      // Anthropic 的 web_search 被 Evolink 直接 400(实测),不给
+      return {}
+    }
+    return { web_search: openai.tools.webSearch({}) } as unknown as ToolSet
+  },
+
   languageModel(spec: ChatModelSpec, options): LanguageModel {
     const thinking = options?.thinking
+    // 联网 + OpenAI 族 → 换 Responses 口。其余族的搜索是「加个工具」,模型构造不变
+    if (options?.webSearch && spec.family !== "anthropic" && spec.family !== "google") {
+      return openaiResponsesModel(spec.providerModelId)
+    }
     switch (spec.family) {
       case "anthropic":
         return anthropicModel(spec.providerModelId, thinking)

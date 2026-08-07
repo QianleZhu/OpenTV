@@ -50,6 +50,11 @@ export type ModelEntry = {
   /// 只有走原生端点的 Gemini(family=google)行:视频要经 Gemini 的 inlineData,
   /// OpenAI 兼容口没有这个通道——所以 gemini-3.5-flash(family=openai)是 false。
   videoInput?: boolean
+  /// 聊天模型是否支持**原生联网搜索**。2026-08-07 实测(见 lib/ai/websearch-probe.integration.test.ts):
+  /// 走 Evolink 的 /v1/responses(它文档里叫 Codex integration)带 tools:[{type:"web_search"}];
+  /// Gemini 原生族走 Google Search grounding。Anthropic 的 web_search 被网关 400,所以 Claude 是 false。
+  /// **别凭印象填这个字段** —— 网关支持哪些是它的行为,只能实测。
+  webSearch?: boolean
   /// 一句话卖点(模型下拉的富展示,可选)
   description?: string
   /// 预估生成耗时(如 "2min",模型下拉右侧徽标,可选)
@@ -62,17 +67,17 @@ export type ModelEntry = {
 export const MODEL_REGISTRY: ModelEntry[] = [
   // ── 文本(chat completions,OpenAI 兼容)──
   // OpenAI 族(OpenAI 兼容口):GPT 无可见思考;DeepSeek 思考内容走 reasoning_content 可见可关
-  // 实测(2026-08-04):用户 key 分组里没有 "gpt-5.1-chat",API 明确提示该用 "gpt-5.1"。
-  { id: "gpt-5.1", label: "GPT-5.1", capability: "chat", family: "openai", reasoning: "none", vision: true, providers: { evolink: "gpt-5.1" } },
-  { id: "gpt-5.6", label: "GPT-5.6", capability: "chat", family: "openai", reasoning: "none", vision: true, providers: { evolink: "gpt-5.6-sol" } },
-  { id: "deepseek-v4-flash", label: "DeepSeek V4 Flash", capability: "chat", family: "openai", reasoning: "optional", vision: false, providers: { evolink: "deepseek-v4-flash" } },
-  { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro(深度推理)", capability: "chat", family: "openai", reasoning: "optional", vision: false, providers: { evolink: "deepseek-v4-pro" } },
+  // 下过的型号别再加回来:gpt-5.1(被 5.6 取代)、deepseek-v4-pro(Evolink 明确回
+  // 「Codex integration 要到 2026 年 8 月初才有」,即不支持 Responses,也就没法联网)。
+  { id: "gpt-5.6", label: "GPT-5.6", capability: "chat", family: "openai", reasoning: "none", vision: true, webSearch: true, providers: { evolink: "gpt-5.6-sol" } },
+  { id: "deepseek-v4-flash", label: "DeepSeek V4 Flash", capability: "chat", family: "openai", reasoning: "optional", vision: false, webSearch: true, providers: { evolink: "deepseek-v4-flash" } },
   { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", capability: "chat", family: "openai", reasoning: "none", vision: true, providers: { evolink: "gemini-3.5-flash" } },
-  // Anthropic 族(Claude 原生 /v1/messages):extended thinking
-  { id: "claude-opus-4-8", label: "Claude Opus 4.8", capability: "chat", family: "anthropic", reasoning: "optional", vision: true, providers: { evolink: "claude-opus-4-8" } },
+  // Anthropic 族(Claude 原生 /v1/messages):extended thinking。
+  // webSearch 一律 false —— Anthropic 的 web_search 被 Evolink 直接 400(实测)
+  { id: "claude-opus-5", label: "Claude Opus 5", capability: "chat", family: "anthropic", reasoning: "optional", vision: true, providers: { evolink: "claude-opus-5" } },
   { id: "claude-sonnet-5", label: "Claude Sonnet 5", capability: "chat", family: "anthropic", reasoning: "optional", vision: true, providers: { evolink: "claude-sonnet-5" } },
   // Google 族(Gemini 原生 /v1beta):thinkingConfig
-  { id: "gemini-3.1-pro", label: "Gemini 3.1 Pro", capability: "chat", family: "google", reasoning: "optional", vision: true, videoInput: true, description: "能直接读整段视频(画面+音轨)", providers: { evolink: "gemini-3.1-pro-preview" } },
+  { id: "gemini-3.1-pro", label: "Gemini 3.1 Pro", capability: "chat", family: "google", reasoning: "optional", vision: true, videoInput: true, webSearch: true, description: "能直接读整段视频(画面+音轨)", providers: { evolink: "gemini-3.1-pro-preview" } },
 
   // ── 生图 ── 同端点 /v1/images/generations 靠 model 区分。画质档(1K/2K/4K)的请求字段
   //   随模型不同:gpt-image-2 用 resolution(其 quality=low/med/high 另一轴);
@@ -90,6 +95,9 @@ export const MODEL_REGISTRY: ModelEntry[] = [
   { id: "seedance-i2v", label: "Seedance 2.0", capability: "video", videoKind: "i2v", durationRange: [4, 15], description: "首帧 / 首尾帧生视频,音画同步", eta: "2min", providers: { evolink: "seedance-2.0-image-to-video" } },
   { id: "seedance-ref", label: "Seedance 2.0", capability: "video", videoKind: "ref", durationRange: [4, 15], description: "参考图锁形象,最强通用视频模型", eta: "2min", providers: { evolink: "seedance-2.0-reference-to-video" } },
   { id: "kling-o3-ref", label: "Kling O3", capability: "video", videoKind: "ref", durationRange: [3, 15], description: "参考图生视频,风格化表现强", eta: "3min", providers: { evolink: "kling-o3-image-to-video" } },
+  // MiniMax H3:和 Seedance 同端点、同配额(图 ≤9 / 视频 ≤3 / 音频 ≤3 / 合计 ≤12),
+  // 但**提示词里的参考写法不同** —— 它认正文里的「Image 1」,不认 @图片N(见 lib/script/refs.ts)。
+  { id: "minimax-h3-ref", label: "MiniMax H3", capability: "video", videoKind: "ref", durationRange: [4, 15], description: "参考图生视频,人物与运动自然", eta: "3min", providers: { evolink: "minimax-h3-reference-to-video" } },
 ]
 
 /// 当前供应商:由 AI_PROVIDER env 决定(未设/未知回落默认)。返回的是「名字」——
@@ -138,6 +146,17 @@ export function chatModelVision(canonicalId: unknown): boolean {
       ? MODEL_REGISTRY.find((m) => m.capability === "chat" && m.id === canonicalId)
       : undefined
   return entry?.vision ?? false
+}
+
+/// 某聊天模型支不支持原生联网搜索;未知/非 chat 一律 false。
+/// **两条不同的路**(见 lib/ai/providers/evolink.ts):family=openai 走 /v1/responses 的
+/// web_search 工具;family=google 走原生 /v1beta 的 Google Search grounding。
+export function chatModelWebSearch(canonicalId: unknown): boolean {
+  const entry =
+    typeof canonicalId === "string"
+      ? MODEL_REGISTRY.find((m) => m.capability === "chat" && m.id === canonicalId)
+      : undefined
+  return entry?.webSearch ?? false
 }
 
 /// 某聊天模型的展示名(规范 ID → label);未知则回落到 id 本身。

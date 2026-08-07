@@ -190,9 +190,18 @@ docs/specs/  设计演进(2026-07-29 生产管线 spec 已按部署事实修订�
 - 模型 ID 一律走注册表规范 ID(`lib/ai/model-registry.ts`),运行时解析供应商 ID。
   工作流的文字模型是**节目级设定**(`Workflow.chatModel`),对话与管线共用。
 - **结构化输出必须用 `streamText + await result.output`,不用 `generateText`**:
-  深度推理模型(deepseek-v4-pro)思考期间非流式连接零字节,网关 ~60s idle 掐 socket
+  深度推理模型思考期间非流式连接零字节,网关 ~60s idle 掐 socket
   (「other side closed」,无状态码,重试必死)。两侧的 llmObject 都已改。
 - 不下发 temperature(推理型模型只认默认值,显式传会 400)。
+- **模型注册表是唯一事实源**(`lib/ai/model-registry.ts`)。已下掉、别加回来的:
+  `gpt-5.1`(被 5.6 取代)、`deepseek-v4-pro`(Evolink 不给它 Responses 口,联网走不通)、
+  `claude-opus-4-8`(换成 `claude-opus-5`)。改模型时记得一起改**兜底默认值**:
+  `lib/ai/evolink.ts` 的 chatModel 回落、`lib/ai/providers/evolink.ts` 的 DEFAULT_CHAT_MODEL。
+- **MiniMax H3 与 Seedance 同端点同配额**(`/v1/videos/generations`,图 ≤9/视频 ≤3/音频 ≤3/合计 ≤12),
+  但两处不一样,差异收在网关 `createVideoTask` 里:① `quality` 只认 `768p`/`2k`(UI 给的
+  480p/720p/1080p 要映射);② **没有 `generate_audio` 字段**,硬塞会被拒。
+  参考图写法也不同:它**没有锚定语法**,靠正文里按顺序称呼「Image 1」(见 `lib/script/refs.ts` 的
+  `refToken`)—— 写成 `@图片1` 等于没引用。
 - **联网搜索:两条原生路子可用**(2026-08-07 实测,`lib/ai/websearch-probe.integration.test.ts`)。
   ① **Responses + web_search(推荐)**:Evolink 有 `/v1/responses`,带
   `tools:[{type:"web_search"}]` 时输出里有 `web_search_call` + `url_citation`,工具真执行。

@@ -28,9 +28,15 @@ export function collectAssetRefs(prompt: string, assets: ScriptAsset[]): AssetRe
     .map((x, i) => ({ asset: x.asset, slot: i + 1 }))
 }
 
-/// 参考图引用 token,按模型解析语法:Seedance = @图片N;Kling = <<<image_N>>>
+/// 参考图引用 token,按模型解析语法。**各家不一样,写错就等于没引用**:
+///   Seedance  = @图片N
+///   Kling     = <<<image_N>>>
+///   MiniMax H3 = Image N —— 它**没有**锚定语法,官方文档明确说不支持 @image1 这类写法,
+///                靠的是正文里按数组顺序称呼「Image 1」「Image 2」(位置命名)
 export function refToken(slot: number, model?: string): string {
-  return model?.startsWith("kling") ? `<<<image_${slot}>>>` : `@图片${slot}`
+  if (model?.startsWith("kling")) return `<<<image_${slot}>>>`
+  if (model?.startsWith("minimax")) return `Image ${slot}`
+  return `@图片${slot}`
 }
 
 /// 「资产图锚定」块 + 重写后的提示词(@资产名 → 按模型语法的引用 token)

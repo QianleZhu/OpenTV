@@ -32,14 +32,17 @@ describe("工具开关的向前兼容", () => {
 
   it("带 toolsSeen 时,主动关掉的就保持关掉", () => {
     // 他见过全部目录,并且只留了 plan_todos —— 这是明确表态,要尊重
+    // 用 ALL_AGENT_TOOL_NAMES 而不是写死列表:写死的话每次加新工具这条都会假失败
+    //(新工具不在列表里 → 按「没见过」默认开 → 断言不符),而它测的根本不是那件事
     const c = normalizeAgentConfig({
       tools: ["plan_todos"] as never,
-      toolsSeen: ["plan_todos", "self_check", "update_node"] as never,
+      toolsSeen: ALL_AGENT_TOOL_NAMES,
     })
     expect(c.tools).toEqual(["plan_todos"])
   })
 
   it("见过一部分目录时:关掉的保持关掉,没见过的默认开", () => {
+    // 见过前两个、都关了;没见过的(update_node / web_search)按默认开
     const c = normalizeAgentConfig({
       tools: [] as never,
       toolsSeen: ["plan_todos", "self_check"] as never,
@@ -47,6 +50,7 @@ describe("工具开关的向前兼容", () => {
     expect(c.tools).not.toContain("plan_todos")
     expect(c.tools).not.toContain("self_check")
     expect(c.tools).toContain("update_node")
+    expect(c.tools).toContain("web_search")
   })
 
   it("规整后总是盖上当前目录的 toolsSeen(不信客户端报的)", () => {

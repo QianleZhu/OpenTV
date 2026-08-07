@@ -18,7 +18,7 @@ import { prisma } from "@/lib/db"
 import { withProjectAi } from "@/lib/credentials/route"
 import { requireProjectAccess } from "@/lib/projects/access"
 import { resolveActiveOrganization } from "@/lib/active-org"
-import { getAgentModel } from "@/lib/ai/agent-model"
+import { getAgentModel, getAgentWebSearchTools } from "@/lib/ai/agent-model"
 import { chatModelReasoning } from "@/lib/ai/model-registry"
 import {
   getOrCreateDefaultSession,
@@ -132,7 +132,7 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
     nodeContext: typeof body?.nodeContext === "string" ? body.nodeContext.slice(0, 6000) : undefined,
   })
 
-  // 模型选择:前端传规范 ID(gpt-5.1/claude-opus-4-8/gemini-3.1-pro…);getAgentModel 内部
+  // 模型选择:前端传规范 ID(gpt-5.6/claude-opus-5/gemini-3.1-pro…);getAgentModel 内部
   // 按模型族分派到对应原生 SDK。思考开关仅对 reasoning=optional 的模型下发 thinking;
   // 思考内容由各族 SDK 映射为 reasoning parts,下面 sendReasoning 随流下发,前端折叠展示。
   const thinking =
@@ -149,12 +149,20 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
   // 落库的 assistant 消息会带「无结果的工具调用」;刷新后历史回放若不剔除会抛
   // AI_MissingToolResultsError(与网络无关的确定性失败)。
   const modelMessages = await convertToModelMessages(messages, { ignoreIncompleteToolCalls: true })
+
+  // 联网:两道门都要过 —— 用户在配置里开了「联网搜索」,且这个模型真支持
+  //(注册表的 webSearch 是实测填的)。搜索工具由供应商服务端执行,不是我们实现的 tool,
+  // 所以不在 buildAgentTools 里,而是在这里 merge 进去;OpenAI 族还要换到 Responses 口。
+  const wantSearch = config.tools.includes("web_search")
+  const searchTools = getAgentWebSearchTools(body?.model, wantSearch)
+  const searchOn = Object.keys(searchTools).length > 0
+
   const runStreamText = () =>
     streamText({
-      model: getAgentModel(body?.model, { thinking }),
+      model: getAgentModel(body?.model, { thinking, webSearch: searchOn }),
       system,
       messages: modelMessages,
-      tools: buildAgentTools({ enabledTools: config.tools, organizationId }),
+      tools: { ...buildAgentTools({ enabledTools: config.tools, organizationId }), ...searchTools },
       // 一轮内最多调几次工具(可在 Agent 配置里改);防失控
       stopWhen: stepCountIs(config.maxTurns),
       // 关掉 SDK 静默重试,自己控制以便把「正在重试」反馈给前端

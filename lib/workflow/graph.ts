@@ -202,7 +202,7 @@ async function llmObject<T>(
   // 不下发 temperature:推理型模型只接受默认值,显式传会 400(创作侧踩过)。
   //
   // ⚠️ 必须用 streamText 而不是 generateText(2026-08-04 实测):
-  // 深度推理模型(deepseek-v4-pro)一口气写整集剧本要思考很久,非流式请求在拿到
+  // 深度推理模型一口气写整集剧本要思考很久,非流式请求在拿到
   // 完整回复前连接上一个字节都不动 —— 中间的网关/代理到 idle 超时(~60s)就把 socket
   // 掐了,报「Cannot connect to API: other side closed」,而且重试三次每次都死在同一刀。
   // 流式则推理 token 持续往回流,连接一直是活的。结果照样等完整对象(result.output),

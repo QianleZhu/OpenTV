@@ -49,7 +49,8 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
   // 用 || 而非 ??:.env.example 的占位是空字符串,必须一并回落默认值
   const baseUrl = (config.baseUrl || "https://api.evolink.ai").replace(/\/$/, "")
   const chatBaseUrl = (config.chatBaseUrl || "https://direct.evolink.ai").replace(/\/$/, "")
-  const chatModel = config.chatModel || "gpt-5.1"
+  // gpt-5.1 已下掉(被 5.6 取代),兜底跟着换 —— 留着旧 id 会在没配 chatModel 时打到不存在的模型
+  const chatModel = config.chatModel || "gpt-5.6-sol"
   const fetchImpl: EvolinkFetch = config.fetchImpl ?? fetch
   const pollIntervalMs = config.pollIntervalMs ?? 3000
 
@@ -182,18 +183,31 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
       /// 是否让模型生成同步音频(音效/配乐)
       generateAudio?: boolean
     }): Promise<string> {
+      // 同端点、靠 model 区分,但**各家吃的字段不一样**,差异收敛在这儿(和 createImageTask 同一做法)。
+      // MiniMax H3:quality 只认 768p / 2k(UI 给的是 480p/720p/1080p,得映射),
+      //             而且它的字段表里**没有 generate_audio** —— 硬塞会被拒。
+      const model = params.model ?? "seedance-2.0-image-to-video"
+      const isMiniMax = model.startsWith("minimax")
+      const quality = isMiniMax
+        ? params.quality === "1080p" || params.quality === "2k"
+          ? "2k"
+          : "768p"
+        : params.quality
+
       const body = (await request("/v1/videos/generations", {
         method: "POST",
         body: JSON.stringify({
-          model: params.model ?? "seedance-2.0-image-to-video",
+          model,
           prompt: params.prompt,
           image_urls: params.imageUrls,
           ...(params.videoUrls && params.videoUrls.length > 0 ? { video_urls: params.videoUrls } : {}),
           ...(params.audioUrls && params.audioUrls.length > 0 ? { audio_urls: params.audioUrls } : {}),
           ...(params.durationSec !== undefined ? { duration: params.durationSec } : {}),
-          ...(params.quality ? { quality: params.quality } : {}),
+          ...(quality ? { quality } : {}),
           ...(params.aspectRatio ? { aspect_ratio: params.aspectRatio } : {}),
-          ...(params.generateAudio !== undefined ? { generate_audio: params.generateAudio } : {}),
+          ...(!isMiniMax && params.generateAudio !== undefined
+            ? { generate_audio: params.generateAudio }
+            : {}),
         }),
       })) as { id?: string }
 

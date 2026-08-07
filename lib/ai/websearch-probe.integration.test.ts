@@ -218,4 +218,68 @@ d("原生联网搜索透传探测(需 RUN_WEBSEARCH_PROBE=1,会花钱)", () => {
     },
     120_000,
   )
+
+  // DeepSeek 有没有原生联网?两条都试:Responses 口(带 web_search 工具)+ chat/completions 口。
+  // 它是当前默认模型,能搜的话就不用为它单独封工具了
+  it(
+    "DeepSeek 能不能联网",
+    async () => {
+      const { credentials, prisma } = await loadDeps()
+      const base = (credentials.chatBaseUrl || "https://direct.evolink.ai").replace(/\/$/, "")
+      const headers = { "content-type": "application/json", Authorization: `Bearer ${credentials.apiKey}` }
+      try {
+        for (const model of ["deepseek-v4-flash", "deepseek-v4-pro"]) {
+          const r1 = await fetch(`${base}/v1/responses`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ model, input: QUERY, tools: [{ type: "web_search" }] }),
+          })
+          const b1 = await r1.text()
+          const searched = b1.includes("web_search_call") || b1.includes("url_citation")
+          console.log(`\n── ${model} · Responses+web_search ── HTTP ${r1.status} 搜了=${searched}`)
+          if (!r1.ok || !searched) console.log("  响应片段:", b1.slice(0, 300))
+        }
+      } finally {
+        await prisma.$disconnect()
+      }
+    },
+    180_000,
+  )
+
+  // 把**最终要上的那批模型**逐个过一遍,注册表里的 webSearch 标记按这个结果填,不靠猜。
+  // Responses 口(Evolink 文档里叫 Codex integration)带 web_search;Gemini 走 grounding
+  it(
+    "最终模型集的联网能力矩阵",
+    async () => {
+      const { credentials, prisma } = await loadDeps()
+      const base = (credentials.chatBaseUrl || "https://direct.evolink.ai").replace(/\/$/, "")
+      const headers = { "content-type": "application/json", Authorization: `Bearer ${credentials.apiKey}` }
+      const models = [
+        "gpt-5.6-sol",
+        "deepseek-v4-flash",
+        "deepseek-v4-pro",
+        "gemini-3.5-flash",
+        "gemini-3.1-pro-preview",
+        "claude-opus-5",
+        "claude-sonnet-5",
+      ]
+      try {
+        console.log("\n════ Responses + web_search ════")
+        for (const model of models) {
+          const r = await fetch(`${base}/v1/responses`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ model, input: QUERY, tools: [{ type: "web_search" }] }),
+          })
+          const b = await r.text()
+          const searched = b.includes("web_search_call") || b.includes("url_citation")
+          const why = r.ok ? "" : `  ← ${(b.match(/"message":"([^"]{0,120})/)?.[1] ?? b.slice(0, 90))}`
+          console.log(`${searched ? "✅" : "❌"} ${model.padEnd(24)} HTTP ${r.status}${why}`)
+        }
+      } finally {
+        await prisma.$disconnect()
+      }
+    },
+    300_000,
+  )
 })

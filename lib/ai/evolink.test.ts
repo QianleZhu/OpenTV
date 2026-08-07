@@ -194,7 +194,7 @@ describe("createEvolinkClient", () => {
     const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
       // chat 默认走 direct 直连
       expect(url).toBe("https://direct.evolink.ai/v1/chat/completions")
-      expect(JSON.parse(String(init?.body)).model).toBe("gpt-5.1")
+      expect(JSON.parse(String(init?.body)).model).toBe("gpt-5.6-sol")
       return jsonResponse({
         choices: [{ message: { role: "assistant", content: "ok" } }],
       })

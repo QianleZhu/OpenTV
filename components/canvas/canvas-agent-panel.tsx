@@ -96,7 +96,7 @@ export function CanvasAgentPanel({
 }) {
   const toast = useToast()
   const [input, setInput] = useState("")
-  const [model, setModel] = useState(CHAT_MODELS[0]?.value ?? "gpt-5.1")
+  const [model, setModel] = useState(CHAT_MODELS[0]?.value ?? "gpt-5.6")
   const [thinking, setThinking] = useState(true)
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [uploadError, setUploadError] = useState<string | null>(null)

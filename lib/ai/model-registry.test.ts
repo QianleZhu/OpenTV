@@ -20,7 +20,7 @@ describe("model registry", () => {
 
   it("produces dropdown options per capability", () => {
     const chat = modelOptions("chat").map((o) => o.value)
-    expect(chat).toContain("gpt-5.1")
+    expect(chat).toContain("gpt-5.6")
     expect(chat).toContain("deepseek-v4-flash")
     // 生图:gpt-image-2 + nano-banana-pro(Gemini 3 Pro)
     expect(modelOptions("image").map((o) => o.value)).toEqual(["gpt-image-2", "nano-banana-pro"])
@@ -28,10 +28,10 @@ describe("model registry", () => {
   })
 
   it("declares chat reasoning capability: DeepSeek/Claude/Gemini-pro 可选,GPT none", () => {
-    expect(chatModelReasoning("deepseek-v4-pro")).toBe("optional")
-    expect(chatModelReasoning("claude-opus-4-8")).toBe("optional")
+    expect(chatModelReasoning("deepseek-v4-flash")).toBe("optional")
+    expect(chatModelReasoning("claude-opus-5")).toBe("optional")
     expect(chatModelReasoning("gemini-3.1-pro")).toBe("optional")
-    expect(chatModelReasoning("gpt-5.1")).toBe("none")
+    expect(chatModelReasoning("gpt-5.6")).toBe("none")
     expect(chatModelReasoning("gemini-3.5-flash")).toBe("none")
     // 未知/空 → none(不误报开关)
     expect(chatModelReasoning("no-such")).toBe("none")
@@ -39,11 +39,11 @@ describe("model registry", () => {
   })
 
   it("resolveChatModel 解析出供应商真实 ID + 模型族(分派 SDK 用)", () => {
-    expect(resolveChatModel("gpt-5.1")).toMatchObject({ providerModelId: "gpt-5.1", family: "openai" })
-    expect(resolveChatModel("claude-opus-4-8")).toMatchObject({ providerModelId: "claude-opus-4-8", family: "anthropic", reasoning: "optional" })
+    expect(resolveChatModel("gpt-5.6")).toMatchObject({ providerModelId: "gpt-5.6-sol", family: "openai" })
+    expect(resolveChatModel("claude-opus-5")).toMatchObject({ providerModelId: "claude-opus-5", family: "anthropic", reasoning: "optional" })
     expect(resolveChatModel("gemini-3.1-pro")).toMatchObject({ providerModelId: "gemini-3.1-pro-preview", family: "google" })
     // 未知回落默认(第一条 chat 模型)
-    expect(resolveChatModel("no-such").providerModelId).toBe("gpt-5.1")
+    expect(resolveChatModel("no-such").providerModelId).toBe("gpt-5.6-sol")
   })
 
   it("filters video options by sub-kind (i2v vs reference)", () => {
@@ -64,7 +64,7 @@ describe("model registry", () => {
   })
 
   it("resolves canonical ids to provider-specific ids", () => {
-    expect(resolveModelId("chat", "gpt-5.1")).toBe("gpt-5.1")
+    expect(resolveModelId("chat", "gpt-5.6")).toBe("gpt-5.6-sol")
     expect(resolveModelId("chat", "gpt-5.6")).toBe("gpt-5.6-sol")
     expect(resolveModelId("image", "gpt-image-2")).toBe("gpt-image-2")
     // 已注释的生图模型回落到默认(gpt-image-2)
@@ -81,9 +81,9 @@ describe("model registry", () => {
   })
 
   it("falls back to the capability default for unknown or empty values", () => {
-    expect(resolveModelId("chat", undefined)).toBe("gpt-5.1")
-    expect(resolveModelId("chat", "")).toBe("gpt-5.1")
-    expect(resolveModelId("chat", "no-such-model")).toBe("gpt-5.1")
+    expect(resolveModelId("chat", undefined)).toBe("gpt-5.6-sol")
+    expect(resolveModelId("chat", "")).toBe("gpt-5.6-sol")
+    expect(resolveModelId("chat", "no-such-model")).toBe("gpt-5.6-sol")
     expect(resolveModelId("image", null)).toBe("gpt-image-2")
   })
 })

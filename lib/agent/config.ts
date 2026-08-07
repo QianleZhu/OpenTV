@@ -4,7 +4,7 @@
 /// 可配置的工具名(与 buildAgentTools 的键一一对应)。
 /// 画布形态下 Agent = 创作对话顾问 + 被引用节点的编辑器;不搭工作流 / 不建节点 / 不生成媒体。
 /// read_skill 是「恒开」的基础设施(渐进披露的机制本身,关掉等于让它凭记忆臆造手艺),故不在此列。
-export type AgentToolName = "plan_todos" | "self_check" | "update_node"
+export type AgentToolName = "plan_todos" | "self_check" | "update_node" | "web_search"
 
 /// 工具目录:配置弹窗勾选用(名 + 展示名 + 一句说明)
 export const AGENT_TOOL_CATALOG: { name: AgentToolName; label: string; desc: string }[] = [
@@ -12,6 +12,9 @@ export const AGENT_TOOL_CATALOG: { name: AgentToolName; label: string; desc: str
   { name: "self_check", label: "交付前自检", desc: "按阶段拉检查清单,逐条核对再交付" },
   // 唯一的**写**操作,所以给开关:「只给我建议,别动我的节点」是个合理偏好
   { name: "update_node", label: "改写引用的节点", desc: "直接改你点中的节点(提示词/画幅/时长…)" },
+  // 供应商服务端执行,不是我们实现的 tool —— 所以它不进 buildAgentTools,
+  // 由聊天路由按「开关 + 模型是否支持」决定要不要下发(见 getAgentWebSearchTools)
+  { name: "web_search", label: "联网搜索", desc: "查资料并带回链接;只有部分模型支持" },
 ]
 
 export const ALL_AGENT_TOOL_NAMES: AgentToolName[] = AGENT_TOOL_CATALOG.map((t) => t.name)
