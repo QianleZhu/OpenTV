@@ -76,7 +76,7 @@ const MAX_NODE_REFS = 6
 /// 视觉 token 和响应时间都撑不住
 const MAX_ATTACHED_IMAGES = 8
 
-/// 单个节点最多附几张输入参考图(超过的只在文字快照里提一句)
+/// 单个节点最多附几张输入参考图(超过的不附,只在给模型的说明里提一句)
 const MAX_REFS_PER_NODE = 3
 
 /// 一条待附的素材。**UI 缩略图条和实际发送用的是同一份清单**
@@ -147,7 +147,7 @@ export function CanvasAgentPanel({
   }
 
   // 画面附带开关(眼睛),**按节点各记一份**:只对带资源产出的节点(图片/视频)显示。
-  // 开 = 发送时真喂画面(参考图 + 输出图直附;视频抽关键帧);关 = 只传文字快照。
+  // 开 = 发送时真喂画面(参考图 + 输出图直附;视频抽关键帧);关 = 不传图。
   //
   // **默认关。** 附画面是花钱的:视觉 token 贵,视频还要跑 ffmpeg 抽帧。
   // 大多数对话(改提示词、问结构)根本不需要看画面,不该默认替用户花这笔钱 ——
@@ -512,7 +512,7 @@ export function CanvasAgentPanel({
         }
       }
       if (planTruncated) {
-        nodeContext = `${nodeContext ?? ""}\n(附件已达上限 ${MAX_ATTACHED_IMAGES} 张,更靠后的节点只传了文字快照)`
+        nodeContext = `${nodeContext ?? ""}\n(附件已达上限 ${MAX_ATTACHED_IMAGES} 张,更靠后节点的图没有附上)`
       }
       // 画面已进对话历史 → 自动合上这些节点的眼睛,后续消息不再重复附带
       if (attached.size > 0) setEyesOn((prev) => prev.filter((x) => !attached.has(x)))
@@ -742,9 +742,8 @@ export function CanvasAgentPanel({
           {/* 模型看不到画面时必须明说。否则用户点眼睛 → 什么都没发生 → 以为功能坏了。
               静默无反应比报错更糟:他会一直点 */}
           {visionBlocked && (
-            <p className="mb-2 rounded-lg border border-border/70 bg-muted/30 px-2 py-1.5 text-[10px] leading-relaxed text-muted-foreground">
-              当前模型（{chatModelLabel(model)}）看不到图片，引用的画面这次只会以文字快照传过去。
-              想让它真看到参考图和产出，换成 <strong className="font-medium text-ink">Gemini / GPT / Claude</strong> 系。
+            <p className="mb-2 text-[10px] text-muted-foreground">
+              {chatModelLabel(model)} 看不到图片，换 Gemini / GPT / Claude
             </p>
           )}
 
@@ -937,8 +936,8 @@ function NodeRefChip({
             !visionOk
               ? "当前文字模型读不了图片,附画面这条路走不通 —— 换成 Gemini / GPT / Claude 系再试"
               : mediaOn
-                ? "画面附带:开——参考图 + 产出一起交给模型(视频抽关键帧)。发送后自动关闭"
-                : "画面附带:关(默认)——只传文字快照。点击开启:让模型真看到参考图和产出,会多花视觉 token"
+                ? "画面附带:开——参考图 + 产出交给模型(视频抽关键帧)。发送后自动关闭"
+                : "画面附带:关(默认)——不传图。点击开启:把参考图和产出交给模型,会多花视觉 token"
           }
         >
           {!mediaOn ? (
