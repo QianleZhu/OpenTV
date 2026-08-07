@@ -44,9 +44,13 @@ export function AppSidebar() {
   return (
     <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-border bg-sidebar lg:flex">
       {/* brand:真品牌标(V 字标,同源 public/icon.svg)。
-          原来这里放的是 lucide 的 Sparkles —— 那是装饰图标,不是 Logo */}
+          原来这里放的是 lucide 的 Sparkles —— 那是装饰图标,不是 Logo。
+          **字标必须带壳**:裸着放会和以字母开头的字标连读成「V OpenTV」,
+          壳就是那道分隔(横排才有这个问题;竖排叠放时裸标更利落) */}
       <Link href="/workspace" className="flex items-center gap-2.5 px-6 py-5">
-        <BrandMark className="h-7 w-7 text-ink" />
+        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-ink text-paper">
+          <BrandMark className="h-[15px] w-[15px]" />
+        </span>
         <span className="font-heading text-xl font-semibold tracking-tight text-ink">OpenTV</span>
       </Link>
 
