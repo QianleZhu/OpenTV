@@ -547,12 +547,16 @@ export function CanvasAgentPanel({
   const lastMsg = messages[messages.length - 1]
   const lastAssistantHasText =
     lastMsg?.role === "assistant" && lastMsg.parts.some((p) => p.type === "text" && p.text.trim().length > 0)
-  // 「在想」= 已经发出去但还没有任何正文回来。**不能只在有 agentNotice 时才显示** ——
-  // 那个 notice 只有抽帧之类的特定环节才会设,平时是 null,于是发完消息界面一片空白,
-  // 用户不知道到底发出去没有(模型开始吐字前可能要好几秒)
+  // 「在想」分两种情况,合起来才能保证**始终只有一个头像**:
+  //   ① 助手消息还没建出来(status=submitted,最后一条还是用户的)→ 这里补一行
+  //   ② 助手消息建出来了但还空着 → 由 MessageRow 在**那一行里**显示,这里不管
+  // 只做 ① 会漏掉「消息建出来但半天不吐字」那段;两边都在外面渲染就会冒出两个头像(踩过)。
+  //
+  // 另外这个提示**不能只在有 agentNotice 时才显示**:那个 notice 只在抽帧之类的
+  // 特定环节才设,平时是 null,于是发完消息界面一片空白,用户不知道到底发出去没有。
   // 名字别叫 thinking —— 那个已经是「模型深度思考开关」了,撞名会很难读
-  const awaitingReply = busy && !lastAssistantHasText
-  const showAgentNotice = !!agentNotice && awaitingReply
+  const awaitingFirstRow = busy && lastMsg?.role !== "assistant"
+  const showAgentNotice = !!agentNotice && busy && !lastAssistantHasText
   const isEmpty = !loading && messages.length === 0
 
   return (
@@ -641,7 +645,7 @@ export function CanvasAgentPanel({
 
           {/* 发出去了但还没回字:占一行「在想」。有具体环节说明(如抽帧)就说那个,
               否则就是通用的思考态 —— 关键是**必须有东西动**,让人知道消息进去了 */}
-          {awaitingReply && (
+          {awaitingFirstRow && (
             <div className="flex gap-2.5">
               <span className="mt-0.5 flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-full border border-border bg-accent text-ink">
                 <BrandMark className="h-3 w-3" />

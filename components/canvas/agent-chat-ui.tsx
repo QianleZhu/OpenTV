@@ -265,6 +265,14 @@ export function MessageRow({
         <BrandMark className="h-3 w-3" />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
+        {/* 这条助手消息还没有任何能渲染的东西(刚建出来、正文没到)→ 就地显示「在想」。
+            **不能在外面另起一行** —— 那样会出现两个头像:一个属于这条空消息,
+            一个属于外面那个提示块(踩过) */}
+        {isLastAssistant && busy && !hasRenderableParts(message) && (
+          <div className="pt-1">
+            <ThinkingDots />
+          </div>
+        )}
         {message.parts.map((part, i) => {
           if (part.type === "reasoning") {
             const reasoning = part as {
@@ -800,4 +808,16 @@ export function ThinkingDots() {
       <span className="ml-1 text-xs text-muted-foreground">在想…</span>
     </span>
   )
+}
+
+/// 这条消息有没有「能看见的内容」。用来判断助手行是不是还空着 ——
+/// 空着且还在跑,就在同一行里显示「在想」,而不是在外面另加一行(会多出一个头像)。
+/// 只有推理块和有实际文字的 text 算 —— 空 text part 和工具调用状态都不算「有正文了」
+function hasRenderableParts(message: UIMessage): boolean {
+  return message.parts.some((p) => {
+    if (p.type === "text") return !!(p as { text?: string }).text?.trim()
+    if (p.type === "reasoning") return !!(p as { text?: string }).text?.trim()
+    // 工具调用有自己的展示(卡片/状态行),也算有东西看
+    return p.type.startsWith("tool-") || p.type === "dynamic-tool"
+  })
 }
