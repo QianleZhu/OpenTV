@@ -6,11 +6,15 @@ import { jsonError } from "@/lib/http"
 import { requireProjectAccess } from "@/lib/projects/access"
 import { resolveAiCredentials } from "./store"
 
-// 会调 AI 的项目级路由,统一用这个包一层:项目权限 + 该组织的服务密钥 + 凭证作用域。
+// 会调 AI 的项目级路由,统一用这个包一层:项目权限 + **操作者本人**的服务密钥 + 凭证作用域。
 //
 //   export const POST = withProjectAi(async (request, { projectId, session }) => {
-//     ...原来的逻辑;里面所有 AI 调用自动用这个组织的 key,不用传参...
+//     ...原来的逻辑;里面所有 AI 调用自动用这个人的 key,不用传参...
 //   })
+//
+// 密钥取的是【当前登录的人】,不是【项目所属的工作区】:密钥是私人的,加入别人的工作区
+// 共享的是资产(项目、技巧库、素材),不是花钱的能力。在别人的工作区里跑生成,烧的是
+// 自己的额度 —— 这也意味着**没配密钥的成员进来只能看,不能生成**,那是刻意的。
 //
 // 为什么是包装器,而不是「守卫函数里 enterWith 一下」:
 // AsyncLocalStorage.enterWith 只影响【当前同步执行及其后续异步续接】。在一个被 await 的
@@ -38,10 +42,10 @@ export function withProjectAi(
     const gate = await requireProjectAccess(request, projectId)
     if (!gate.ok) return gate.response
 
-    const credentials = await resolveAiCredentials(gate.project.organizationId)
+    const credentials = await resolveAiCredentials(gate.session.user.id)
     if (!credentials) {
       return jsonError(
-        "尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 API Key",
+        "你还没有配置 AI 服务密钥,请到「设置 → AI 服务」填写自己的 API Key",
         400,
       )
     }

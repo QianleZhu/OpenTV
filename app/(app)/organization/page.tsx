@@ -213,8 +213,12 @@ export default function OrganizationPage() {
       <div className="mb-6">
         <h2 className="font-heading text-3xl font-semibold tracking-tight text-ink">工作区</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          邀请他人加入后，他能访问这个工作区里的<strong className="font-medium text-ink">全部项目与技巧库</strong>。
+          邀请他人加入后，他能访问这个工作区里的<strong className="font-medium text-ink">全部项目、技巧库与素材</strong>。
           角色目前只决定谁能管理成员，不限制看哪些项目。
+        </p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          共享的只有这些<strong className="font-medium text-ink">资产</strong>——
+          AI 密钥是各人自己的，不会被带进来：成员在这里跑生成，烧的是他自己的额度。
         </p>
       </div>
 

@@ -3,22 +3,16 @@
 // 代价是几个 token,可以忽略。
 
 import { NextRequest, NextResponse } from "next/server"
-import { resolveActiveOrganization } from "@/lib/active-org"
 import { runWithAiCredentials } from "@/lib/ai/credentials"
 import { createEvolinkClient } from "@/lib/ai/evolink"
 import { auth } from "@/lib/auth"
-import { prisma } from "@/lib/db"
 import { jsonError } from "@/lib/http"
 import { isProviderName, resolveAiCredentials } from "@/lib/credentials/store"
 
 export async function POST(request: NextRequest) {
+  // 密钥是私人的:测的永远是自己那把,和当前在哪个工作区无关
   const session = await auth.api.getSession({ headers: request.headers })
   if (!session) return jsonError("未登录", 401)
-  const organizationId = await resolveActiveOrganization(
-    { userId: session.user.id, activeOrganizationId: session.session.activeOrganizationId },
-    prisma,
-  )
-  if (!organizationId) return jsonError("没有可用的工作区", 403)
 
   const body = (await request.json().catch(() => null)) as
     | { provider?: string; apiKey?: string; baseUrl?: string; chatBaseUrl?: string; chatModel?: string }
@@ -34,7 +28,7 @@ export async function POST(request: NextRequest) {
         ...(body?.chatBaseUrl?.trim() ? { chatBaseUrl: body.chatBaseUrl.trim() } : {}),
         ...(body?.chatModel?.trim() ? { chatModel: body.chatModel.trim() } : {}),
       }
-    : await resolveAiCredentials(organizationId, body.provider)
+    : await resolveAiCredentials(session.user.id, body.provider)
   if (!credentials) return jsonError("还没有保存密钥,请先填写 API Key", 400)
 
   try {

@@ -1,7 +1,10 @@
 // 组织级路由的统一入口守卫(对标 lib/projects/access.ts 的 requireProjectAccess)。
 //
-// 组织级资源(成员、邀请链接、AI 密钥…)不带 projectId,所以走
+// 组织级资源(成员、邀请链接…)不带 projectId,所以走
 // 「会话 → 活跃组织 → 成员资格 + 角色」这条路。角色一并返回,免得每个路由再查一次。
+//
+// 注意 AI 密钥**不**是组织级资源:它挂在人身上(见 lib/credentials/store.ts),
+// 走的是「会话 → 本人」,不经过这里。
 
 import "server-only"
 

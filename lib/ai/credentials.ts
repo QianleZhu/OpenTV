@@ -5,11 +5,11 @@ import { AsyncLocalStorage } from "node:async_hooks"
 // 为什么用 AsyncLocalStorage,而不是把 credentials 一路当参数传下去:
 // key 的消费点埋得很深(LangGraph 图节点内部、后台异步生成任务),沿途每一层都加一个
 // 参数会污染十来个签名,而且漏传一处就会静默降级(拿不到 key → 报"未配置"),很难查。
-// ALS 让「谁付费」成为请求上下文的一部分:路由入口取一次组织凭证并 run 起来,
+// ALS 让「谁付费」成为请求上下文的一部分:路由入口取一次**操作者本人**的凭证并 run 起来,
 // 里面无论多深、包括 fire-and-forget 的后台任务(只要在 run 内启动)都能拿到同一份。
 //
 // 铁律:凭证只从这里来。lib/ai 内部不再读 process.env.EVOLINK_*——
-// 每个组织用自己的 key(见 lib/credentials/store.ts + 设置页)。
+// 每个**人**用自己的 key(见 lib/credentials/store.ts + 设置页),不是每个组织。
 
 export type AiCredentials = {
   /// 供应商 API key(明文,只在服务端内存里)

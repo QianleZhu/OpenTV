@@ -37,13 +37,15 @@ describe.skipIf(!enabled)("视频拆解 · 真实调用(计费,需 RUN_VIDEO_SCR
     const { resolveAiCredentials } = await import("@/lib/credentials/store")
     const { runWithAiCredentials } = await import("@/lib/ai/credentials")
 
+    // 密钥挂在人身上不挂在项目上:用项目创建者的那把(线上跑时可用 IT_USER_ID 指定)
     const project = await prisma.project.findUnique({
       where: { id: projectId },
-      select: { organizationId: true },
+      select: { createdById: true },
     })
     if (!project) throw new Error(`项目 ${projectId} 不存在`)
-    const credentials = await resolveAiCredentials(project.organizationId)
-    if (!credentials) throw new Error("该组织还没配 AI 服务密钥(设置 → AI 服务)")
+    const userId = process.env.IT_USER_ID || project.createdById
+    const credentials = await resolveAiCredentials(userId)
+    if (!credentials) throw new Error("这个人还没配 AI 服务密钥(设置 → AI 服务)")
     try {
       return await runWithAiCredentials(credentials, fn)
     } finally {

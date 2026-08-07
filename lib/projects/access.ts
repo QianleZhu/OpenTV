@@ -16,7 +16,8 @@ export async function findAccessibleProject(projectId: string, userId: string) {
         members: { some: { userId, deletedAt: null } },
       },
     },
-    // organizationId:AI 路由要用它取该组织的服务密钥(lib/credentials/store.ts)
+    // organizationId:项目归属哪个工作区(素材、技巧库按它取)。
+    // **AI 密钥不看它** —— 密钥挂在人身上,取的是当前操作者本人的
     select: { id: true, organizationId: true },
   })
 }

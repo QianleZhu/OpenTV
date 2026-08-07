@@ -27,13 +27,14 @@ describe.skipIf(!enabled)("Evolink 额度查询(需 RUN_CREDITS_IT=1)", () => {
     const { runWithAiCredentials } = await import("@/lib/ai/credentials")
     const { getConfiguredProvider } = await import("./providers/registry")
 
-    const organizationId =
-      process.env.IT_ORG_ID ||
-      (await prisma.providerCredential.findFirst({ select: { organizationId: true } }))?.organizationId
-    if (!organizationId) throw new Error("库里没有任何 provider_credential,先在「设置 → AI 服务」填一个")
+    // 密钥是**用户级**的:随便挑一个配过密钥的人来查(本地就一个,线上取谁都行)
+    const userId =
+      process.env.IT_USER_ID ||
+      (await prisma.providerCredential.findFirst({ select: { userId: true } }))?.userId
+    if (!userId) throw new Error("库里没有任何 provider_credential,先在「设置 → AI 服务」填一个")
 
-    const credentials = await resolveAiCredentials(organizationId)
-    if (!credentials) throw new Error(`组织 ${organizationId} 没有可用凭证`)
+    const credentials = await resolveAiCredentials(userId)
+    if (!credentials) throw new Error(`用户 ${userId} 没有可用凭证`)
 
     try {
       const credits = await runWithAiCredentials(credentials, () =>

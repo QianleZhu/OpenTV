@@ -51,6 +51,8 @@ model User {
   members            Member[]
   invitations        Invitation[]
   createdInviteLinks OrgInviteLink[]
+  /// 自己的 AI 服务密钥(私人的,不随工作区共享)
+  providerCredentials ProviderCredential[]
   createdProjects    Project[]
   projectMemberships ProjectMember[]
   auditLogs          AuditLog[]
@@ -218,7 +220,6 @@ model Organization {
   auditLogs   AuditLog[]
   promptSkills PromptSkill[]
   styles      Style[]
-  providerCredentials ProviderCredential[]
   inviteLinks OrgInviteLink[]
 
   @@map("organization")
@@ -228,14 +229,19 @@ model Organization {
 /// 由用户在设置页自己填 key —— 不再走 .env,每个组织用自己的额度、自己付费。
 /// key 用 AES-256-GCM 加密后落库(lib/crypto/secret.ts),明文只在服务端内存里出现;
 /// 接口一律只回显掩码(apiKeyHint),任何情况下不把明文发回浏览器。
+/// 第三方 AI 服务凭证。
+///
+/// **挂在人身上,不挂在组织上** —— 密钥是私人的:加入别人的工作区共享的是资产
+/// (项目、技巧库、素材),不是花钱的能力。谁跑生成就烧谁的额度。
+/// 2026-08-07 从组织级改成用户级,历史行按「最后填写者」归属。
 model ProviderCredential {
   /// CUID 主键
   id String @id @default(cuid())
 
-  /// 所属组织
-  organizationId String
+  /// 密钥的主人。跨工作区通用:同一个人在哪个工作区干活都用自己这把
+  userId String
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   /// 供应商标识:evolink(以后接别家服务时加新值)
   provider String
@@ -255,14 +261,11 @@ model ProviderCredential {
   /// 可选覆盖:默认文本模型
   chatModel String?
 
-  /// 最后一次填写/修改的人
-  updatedById String
-
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  /// 一个组织每家供应商只有一份凭证
-  @@unique([organizationId, provider])
+  /// 一个人每家供应商只有一份凭证
+  @@unique([userId, provider])
   @@map("provider_credential")
 }
 

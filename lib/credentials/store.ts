@@ -2,7 +2,11 @@ import type { AiCredentials } from "@/lib/ai/credentials"
 import { decryptSecret, encryptSecret, secretHint } from "@/lib/crypto/secret"
 import { prisma } from "@/lib/db"
 
-// 组织级第三方服务凭证的读写。
+// **用户级**第三方服务凭证的读写。
+//
+// 密钥是私人的,不随工作区共享:加入别人的工作区共享的是资产(项目、技巧库、素材),
+// 不是花钱的能力。谁跑生成就烧谁的额度 —— 所以这里一律以 userId 寻址,
+// 别再顺手改回 organizationId(2026-08-07 从组织级改过来的)。
 //
 // 明文 key 只出现在两个瞬间:用户提交时(加密后立刻丢掉明文)、调用 AI 前解密。
 // 其余时候库里、接口回包里、日志里都只有密文或尾 4 位掩码。
@@ -51,12 +55,12 @@ const emptyView = (provider: ProviderName): ProviderCredentialView => ({
   updatedAt: null,
 })
 
-/// 列出该组织所有供应商的配置状态(没配的也给一条空壳,页面好渲染)
+/// 列出这个人所有供应商的配置状态(没配的也给一条空壳,页面好渲染)
 export async function listProviderCredentials(
-  organizationId: string,
+  userId: string,
 ): Promise<ProviderCredentialView[]> {
   const rows = await prisma.providerCredential.findMany({
-    where: { organizationId },
+    where: { userId },
     select: {
       provider: true,
       apiKeyHint: true,
@@ -84,9 +88,8 @@ export async function listProviderCredentials(
 
 /// 保存/覆盖凭证。返回给页面的视图(掩码)
 export async function saveProviderCredential(
-  organizationId: string,
-  provider: ProviderName,
   userId: string,
+  provider: ProviderName,
   input: ProviderCredentialInput,
 ): Promise<ProviderCredentialView> {
   const apiKey = input.apiKey.trim()
@@ -99,11 +102,10 @@ export async function saveProviderCredential(
     baseUrl: input.baseUrl?.trim() || null,
     chatBaseUrl: input.chatBaseUrl?.trim() || null,
     chatModel: input.chatModel?.trim() || null,
-    updatedById: userId,
   }
   const row = await prisma.providerCredential.upsert({
-    where: { organizationId_provider: { organizationId, provider } },
-    create: { organizationId, provider, ...data },
+    where: { userId_provider: { userId, provider } },
+    create: { userId, provider, ...data },
     update: data,
     select: {
       apiKeyHint: true,
@@ -127,13 +129,12 @@ export async function saveProviderCredential(
 
 /// 只改可选项(基址 / 默认模型),保留已存的密钥。对应页面上「留空则保持现有密钥不变」
 export async function updateProviderOptions(
-  organizationId: string,
-  provider: ProviderName,
   userId: string,
+  provider: ProviderName,
   input: Omit<ProviderCredentialInput, "apiKey">,
 ): Promise<ProviderCredentialView | null> {
   const existing = await prisma.providerCredential.findUnique({
-    where: { organizationId_provider: { organizationId, provider } },
+    where: { userId_provider: { userId, provider } },
     select: { id: true },
   })
   if (!existing) return null // 没有旧密钥可留,调用方要求用户填 key
@@ -144,7 +145,6 @@ export async function updateProviderOptions(
       baseUrl: input.baseUrl?.trim() || null,
       chatBaseUrl: input.chatBaseUrl?.trim() || null,
       chatModel: input.chatModel?.trim() || null,
-      updatedById: userId,
     },
     select: {
       apiKeyHint: true,
@@ -167,22 +167,25 @@ export async function updateProviderOptions(
 }
 
 export async function deleteProviderCredential(
-  organizationId: string,
+  userId: string,
   provider: ProviderName,
 ): Promise<void> {
-  await prisma.providerCredential.deleteMany({ where: { organizationId, provider } })
+  await prisma.providerCredential.deleteMany({ where: { userId, provider } })
 }
 
 /**
  * 取出可直接调用 AI 的明文凭证。没配返回 null —— 调用方据此回 400 并引导去设置页。
  * 只在服务端、真要发请求前调用;拿到的明文不要落日志、不要进响应体。
+ *
+ * 传的是**当前操作者**的 userId,不是项目所属组织:在别人的工作区里干活,
+ * 烧的也是自己的额度。
  */
 export async function resolveAiCredentials(
-  organizationId: string,
+  userId: string,
   provider: ProviderName = "evolink",
 ): Promise<AiCredentials | null> {
   const row = await prisma.providerCredential.findUnique({
-    where: { organizationId_provider: { organizationId, provider } },
+    where: { userId_provider: { userId, provider } },
     select: { apiKeyCipher: true, baseUrl: true, chatBaseUrl: true, chatModel: true },
   })
   if (!row) return null
