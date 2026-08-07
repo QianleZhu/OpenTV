@@ -34,6 +34,20 @@ describe("内置技巧清单", () => {
     }
   })
 
+  it("每条都要带 few-shot 样例 —— 规则防差,样例才教好", () => {
+    // 只给规则,模型产出的是「没有明显毛病的平庸」:它知道「写物理事实」,
+    // 但不知道物理事实能具体到什么密度。样例是唯一能传递密度的东西
+    for (const s of BUILTIN_SKILLS) {
+      expect(s.body.includes("参考示例"), `${s.builtinKey} 缺 few-shot 样例`).toBe(true)
+    }
+  })
+
+  it("正文里不能出现三反引号代码块(这些是模板字符串,转义过的下次编辑必被改坏)", () => {
+    for (const s of BUILTIN_SKILLS) {
+      expect(s.body.includes("```"), `${s.builtinKey} 正文里有代码块`).toBe(false)
+    }
+  })
+
   it("覆盖了管线的关键步骤,不是只堆在一个分类里", () => {
     const cats = new Set(BUILTIN_SKILLS.map((s) => s.category))
     for (const need of ["script", "shots", "image", "compose"]) {
