@@ -50,6 +50,7 @@ model User {
   accounts           Account[]
   members            Member[]
   invitations        Invitation[]
+  createdInviteLinks OrgInviteLink[]
   createdProjects    Project[]
   projectMemberships ProjectMember[]
   auditLogs          AuditLog[]
@@ -218,6 +219,7 @@ model Organization {
   promptSkills PromptSkill[]
   styles      Style[]
   providerCredentials ProviderCredential[]
+  inviteLinks OrgInviteLink[]
 
   @@map("organization")
 }
@@ -892,4 +894,51 @@ model Asset {
 
   @@index([projectId, kind])
   @@map("asset")
+}
+
+/// 组织邀请链接。**与 better-auth 的 Invitation 是两码事**:
+/// Invitation 是「发给某个邮箱、一次性」的;这里是「一条链接、谁拿到谁能用」,
+/// 分享到群里即可,不发邮件。两者语义不同,所以另开一张表而不是硬塞进 Invitation。
+///
+/// 安全边界:这条链接**只能把人加进组织,不能让人注册账号**。没有账号的人点了会被
+/// 引导去登录/注册,注册照旧要过 INVITE_CODES 门禁(生成能力花的是真钱,不能因为
+/// 一条链接泄露就对全网敞开)。
+model OrgInviteLink {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 所属组织
+  organizationId String
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  /// URL 里那一段。随机生成、全局唯一,不可猜
+  code String @unique
+
+  /// 通过这条链接加入时获得的角色(owner 不允许经链接授予)
+  role String @default("member")
+
+  /// 过期时间。null = 不过期(不推荐:链接一旦外流就长期有效)
+  expiresAt DateTime?
+
+  /// 最多可被使用几次。null = 不限
+  maxUses Int?
+
+  /// 已被成功使用几次(每成功加入一人 +1)
+  usedCount Int @default(0)
+
+  /// 谁建的
+  createdById String
+
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  /// 撤销时间戳。非 null 即刻失效(比删行好:留痕,且能看出是谁撤的)
+  revokedAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId, revokedAt])
+  @@map("org_invite_link")
 }

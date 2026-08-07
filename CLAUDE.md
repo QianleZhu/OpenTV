@@ -101,6 +101,8 @@ Use **npm**, not pnpm. 只有 `package-lock.json`。
 `RUN_EVOLINK_IT=1`(Evolink 传输)· `RUN_AGENT_IT=1`(Agent 循环)· `RUN_PRODUCE=1`(真出图/出片)·
 `RUN_GEN_VERIFY=1`(生成校验)· `RUN_SEED_SKILLS=1`(技巧库灌库)——这几个**会真花钱**。
 `RUN_CREDITS_IT=1` 只读账户额度(不计费,但要真密钥)。
+`RUN_ORG_IT=1` 打本地 Postgres 验邀请链接全链路(建/peek/兑换/三道闸/并发抢次数),
+自建自清的临时组织与用户,不花钱也不动真实数据。
 `RUN_FRAMES_GRID=1` 与 `RUN_AUDIO_IT=1` 是例外:只驱动本机 **ffmpeg**(自己造测试视频,不依赖
 素材),验证抽帧/拼格/抽音轨,一分钱不花;抽帧那个可加 `OUT_DIR=…` 把宫格图落盘看时间戳。
 新写集成测试照这个模式挂开关,别让 `npm test` 变成会计费的命令。
@@ -233,7 +235,8 @@ docs/specs/  设计演进(2026-07-29 生产管线 spec 已按部署事实修订�
   日常开发在 **`dev` 分支**(只跑检查),用户说合并才动 main。
 - 线上:腾讯云 4C/3.6G(维护者 Mac 上 `ssh opentv` 免密,目录 `/opt/opentv`,
   **服务器没装 node** —— 需要时借 node 容器)。四容器:app/db/redis/caddy;
-  防火墙 22/80/443(/3000 待删)。运维细节看 `docs/deploy-runbook.md`,别在这复述。
+  防火墙只开 22/80/443(3000 已于 2026-08-06 从安全组关掉——它会绕过 Caddy 走明文 HTTP,
+  session cookie 裸奔)。运维细节看 `docs/deploy-runbook.md`,别在这复述。
 - **线上配置的唯一事实源是飞书多维表格**(`scripts/feishu-env.mjs`,凭证在 `.feishu.env`,
   不进 git)。部署时自动生成 `.env`。运行时变量改完要**重新部署**才生效;
   **`ICP_LICENSE` 例外:它是构建参数**(落地页是构建期预渲染的),改了必须重新构建。
