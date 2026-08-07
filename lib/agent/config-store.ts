@@ -28,6 +28,8 @@ export async function upsertAgentConfig(
     maxTurns: next.maxTurns,
     instructions: next.instructions,
     tools: next.tools, // Json 存字符串数组
+    // 记下「这次保存时目录里有哪些」,以后加新工具才分得清「主动关掉」和「还没见过」
+    toolsSeen: next.toolsSeen,
   }
   await prisma.agentConfig.upsert({
     where: { projectId_userId: { projectId, userId } },

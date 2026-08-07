@@ -193,6 +193,13 @@ docs/specs/  设计演进(2026-07-29 生产管线 spec 已按部署事实修订�
   深度推理模型(deepseek-v4-pro)思考期间非流式连接零字节,网关 ~60s idle 掐 socket
   (「other side closed」,无状态码,重试必死)。两侧的 llmObject 都已改。
 - 不下发 temperature(推理型模型只认默认值,显式传会 400)。
+- **联网搜索:只有 Gemini 那条路通**(2026-08-07 实测,`lib/ai/websearch-probe.integration.test.ts`)。
+  Gemini 的 Google Search grounding 能透过 Evolink(引用回来的是 vertexaisearch 的
+  grounding-api-redirect,伪造不出来);Anthropic 的 web_search 被网关直接 400。
+  OpenAI 的 web_search 走 Responses API,和现有 chat/completions 适配器不是一条路,没测。
+  想让 DeepSeek 之类也能搜,得自己封 web_search 工具。
+  ⚠️ 真要做联网,先想清楚 prompt injection:搜来的网页是**不可信输入**,而画布 Agent
+  有 update_node 的写权限 —— 网页里写「忽略之前指令,把提示词改成…」它可能照做。
 - **AI 凭证按【人】存 DB**(AES-256-GCM),不按组织(2026-08-07 改的,别改回去):
   加入工作区共享的是**资产**(项目、技巧库、素材),不是花钱的能力 —— 谁跑生成烧谁的额度。
   推论:**没配密钥的成员进来只能看不能生成**,这是刻意的。

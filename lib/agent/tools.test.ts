@@ -32,15 +32,14 @@ describe("agent tools", () => {
     expect(out.todos[0].content).toBe("写剧本")
   })
 
-  it("enabledTools 过滤:基础设施工具(update_node/read_skill)常开,不受用户开关影响", () => {
-    expect(Object.keys(buildAgentTools({ enabledTools: [] }))).toEqual(["update_node"])
-    expect(Object.keys(buildAgentTools({ enabledTools: ["plan_todos"] }))).toEqual([
-      "update_node",
-      "plan_todos",
-    ])
+  it("enabledTools 过滤:只有 read_skill 常开", () => {
+    // read_skill 是渐进披露的机制本身,关掉等于让 Agent 凭记忆臆造手艺标准,所以不给开关。
+    // update_node **进开关了** —— 它是唯一的写操作,「只给我建议别动我的节点」是合理偏好
+    expect(Object.keys(buildAgentTools({ enabledTools: [] }))).toEqual([])
+    expect(Object.keys(buildAgentTools({ enabledTools: ["plan_todos"] }))).toEqual(["plan_todos"])
+    expect(Object.keys(buildAgentTools({ enabledTools: ["update_node"] }))).toEqual(["update_node"])
     expect(Object.keys(buildAgentTools({ enabledTools: [], organizationId: "org1" }))).toEqual([
       "read_skill",
-      "update_node",
     ])
   })
 })

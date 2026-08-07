@@ -87,8 +87,9 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
   }
 
   // 未指定则全开;指定则只保留启用的工具(Agent 配置的「可用工具开关」)。
-  // read_skill / update_node 是基础设施(渐进披露 / 节点引用),常开、不进用户开关。
+  // 只有 read_skill 恒开:它是渐进披露的机制本身,关掉等于让 Agent 凭记忆臆造手艺标准。
+  // update_node 进开关了 —— 它是唯一的写操作,「只给我建议别动我的节点」是合理偏好。
   if (!enabledTools) return all
-  const allow = new Set([...enabledTools, "read_skill", "update_node"])
+  const allow = new Set([...enabledTools, "read_skill"])
   return Object.fromEntries(Object.entries(all).filter(([name]) => allow.has(name)))
 }

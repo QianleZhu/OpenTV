@@ -720,6 +720,11 @@ model AgentConfig {
   /// 启用的工具名数组(string[]);缺省视为全部启用
   tools Json?
 
+  /// 保存那一刻工具目录里有哪些(字符串数组)。用来区分「用户主动关掉了某工具」和
+  /// 「保存时还没有这个工具」—— 没有它的话每加一个新工具,老配置都会把它当成关闭,
+  /// 表现成功能凭空消失(self_check 上线时踩过)
+  toolsSeen Json?
+
   /// 为本 Agent 勾选启用的技巧库(PromptSkill)id 数组;Agent 读其元数据、按需 read_skill 取全文
   enabledSkillIds String[] @default([])
 
