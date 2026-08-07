@@ -3,6 +3,7 @@ import {
   MODEL_REGISTRY,
   activeProvider,
   chatModelReasoning,
+  chatModelWebSearch,
   modelOptions,
   resolveChatModel,
   resolveModelId,
@@ -185,5 +186,25 @@ describe("参数逐条对齐 Evolink 文档(2026-08-07 查的)", () => {
   it("各家参考图上限不同(超了整条请求会被拒,不是静默截断)", () => {
     expect(videoMaxRefImages("seedance-ref")).toBe(9)
     expect(videoMaxRefImages("minimax-h3-ref")).toBe(9)
+  })
+})
+
+describe("联网搜索只剩 Gemini 一条路(2026-08-07 三次 400 之后的结论)", () => {
+  it("只有 Gemini 原生族标了 webSearch", () => {
+    // GPT / DeepSeek 的 web_search 只在 /v1/responses 上有,而那条口跑不了多轮历史:
+    // Evolink 路由到多个上游 Azure 实例,服务端 item id 只在创建它的实例上有效。
+    // 这条盯着别再把它们标回 true —— 标了会让整轮请求 400,比没有这个能力更糟
+    expect(chatModelWebSearch("gemini-3.1-pro")).toBe(true)
+    expect(chatModelWebSearch("gpt-5.6")).toBe(false)
+    expect(chatModelWebSearch("deepseek-v4-flash")).toBe(false)
+    expect(chatModelWebSearch("claude-opus-5")).toBe(false)
+    expect(chatModelWebSearch("gemini-3.5-flash")).toBe(false)
+  })
+
+  it("标了 webSearch 的必须是 family=google —— 别的族要么没有、要么走不通", () => {
+    for (const o of modelOptions("chat")) {
+      if (!chatModelWebSearch(o.value)) continue
+      expect(resolveChatModel(o.value).family, o.value).toBe("google")
+    }
   })
 })

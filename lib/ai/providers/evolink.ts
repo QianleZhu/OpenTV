@@ -11,7 +11,7 @@
 import { createDeepSeek } from "@ai-sdk/deepseek"
 import { createAnthropic } from "@ai-sdk/anthropic"
 import { createGoogleGenerativeAI } from "@ai-sdk/google"
-import { createOpenAI, openai } from "@ai-sdk/openai"
+import { createOpenAI } from "@ai-sdk/openai"
 import { google } from "@ai-sdk/google"
 import type { LanguageModel, ToolSet } from "ai"
 import { requireAiCredentials } from "../credentials"
@@ -60,26 +60,35 @@ function evolinkFetch(
 
 /* ---------------- 各族的 LanguageModel 构造 ---------------- */
 
-/// 要联网时 OpenAI 族换走 **Responses 口**(/v1/responses,Evolink 文档里叫 Codex integration)。
-/// 实测只有这条路能带 tools:[{type:"web_search"}] 并真的执行搜索;chat/completions 口不行。
-/// 注意 thinking 那套注入不搬过来:Responses 的请求体是另一套(它有自己的 reasoning 字段),
-/// 硬塞 chat/completions 的 thinking 字段只会被拒。
-function openaiResponsesModel(id: string): LanguageModel {
-  const { apiKey, baseUrl } = chatConfig()
-  return createOpenAI({
-    baseURL: `${baseUrl}/v1`,
-    apiKey,
-    fetch: evolinkFetch(apiKey),
-  }).responses(id || DEFAULT_CHAT_MODEL)
-}
+// ⚠️ **Responses 口(/v1/responses)不能用来跑多轮对话**,实测三次撞墙后放弃:
+//   ① 「Duplicate item found with id rs_…」—— 多步工具循环把同一个推理项存进多条消息
+//   ② 剥掉推理后换成「…with id msg_…」—— 正文项也一样
+//   ③ 剥掉全部 providerMetadata 后换成「The requested item was created under a
+//      **different Azure OpenAI resource**」
+// ③ 是决定性的:Evolink 是网关,会把请求路由到多个上游 Azure 实例,而服务端 item id
+// **只在创建它的那个实例上有效**。也就是说哪怕我们把 id 剥得再干净,只要历史里还带着
+// 任何服务端 item 引用、且这次请求落到另一个实例,就必然 400 —— 这不是清理能解决的,
+// 是这层网关下 Responses 有状态语义本身不成立。
+// 所以 OpenAI 族的联网搜索(只有 Responses 口支持)在 Evolink 上用不了,
+// 注册表里那两个 webSearch 已改回 false。Gemini 的 grounding 不受影响:
+// 它是**无状态**的 —— 搜索是普通 generateContent 上的一个工具,不回传 item id。
 
+/// OpenAI 族的 chat/completions 模型。
+/// **DeepSeek 系和其它分开建**:
+///   · DeepSeek 要 @ai-sdk/deepseek(它认 reasoning_content,思考内容才看得见)
+///   · GPT / Gemini 兼容口要 @ai-sdk/openai —— deepseek 那个 provider **不支持 file part**,
+///     用它建 GPT 会把图片附件静默丢掉(日志里那句
+///     「deepseek.chat / gpt-5.6-sol: user message part type: file is not supported」),
+///     于是「把参考图和产出喂给模型」对 GPT 一直是失效的。
 function openaiModel(id: string, thinking?: "enabled" | "disabled"): LanguageModel {
-  // DeepSeek 系:thinking 扩展字段注入顶层;GPT 无此字段但注入无害(默认模型兜底 GPT)
-  const merge = thinking ? (b: Record<string, unknown>) => ({ ...b, thinking: { type: thinking } }) : undefined
   const { apiKey, baseUrl } = chatConfig()
-  return createDeepSeek({ baseURL: `${baseUrl}/v1`, apiKey, fetch: evolinkFetch(apiKey, merge) })(
-    id || DEFAULT_CHAT_MODEL,
-  )
+  const modelId = id || DEFAULT_CHAT_MODEL
+  if (modelId.startsWith("deepseek")) {
+    // DeepSeek 的 thinking 是顶层扩展字段
+    const merge = thinking ? (b: Record<string, unknown>) => ({ ...b, thinking: { type: thinking } }) : undefined
+    return createDeepSeek({ baseURL: `${baseUrl}/v1`, apiKey, fetch: evolinkFetch(apiKey, merge) })(modelId)
+  }
+  return createOpenAI({ baseURL: `${baseUrl}/v1`, apiKey, fetch: evolinkFetch(apiKey) }).chat(modelId)
 }
 
 function anthropicModel(id: string, thinking?: "enabled" | "disabled"): LanguageModel {
@@ -135,19 +144,16 @@ export const evolinkAdapter: ProviderAdapter = {
       // Gemini 走 Google Search grounding(原生 /v1beta 那条路)
       return { google_search: google.tools.googleSearch({}) } as unknown as ToolSet
     }
-    if (spec.family === "anthropic") {
-      // Anthropic 的 web_search 被 Evolink 直接 400(实测),不给
-      return {}
-    }
-    return { web_search: openai.tools.webSearch({}) } as unknown as ToolSet
+    // Anthropic:web_search 被 Evolink 直接 400。
+    // OpenAI 族:它的 web_search 只在 Responses 口上有,而那条路跑不了多轮历史(见上)。
+    // 两个都不给 —— 与其下发一个必然让整轮请求 400 的工具,不如没有这个能力。
+    return {}
   },
 
   languageModel(spec: ChatModelSpec, options): LanguageModel {
+    // 注意:**不再因为要联网而切 Responses 口** —— 见上面那段说明(网关路由 + 有状态
+    // item id 不兼容)。OpenAI 族现在一律走 chat/completions,联网只剩 Gemini 那条路。
     const thinking = options?.thinking
-    // 联网 + OpenAI 族 → 换 Responses 口。其余族的搜索是「加个工具」,模型构造不变
-    if (options?.webSearch && spec.family !== "anthropic" && spec.family !== "google") {
-      return openaiResponsesModel(spec.providerModelId)
-    }
     switch (spec.family) {
       case "anthropic":
         return anthropicModel(spec.providerModelId, thinking)

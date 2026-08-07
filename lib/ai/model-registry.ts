@@ -50,9 +50,13 @@ export type ModelEntry = {
   /// 只有走原生端点的 Gemini(family=google)行:视频要经 Gemini 的 inlineData,
   /// OpenAI 兼容口没有这个通道——所以 gemini-3.5-flash(family=openai)是 false。
   videoInput?: boolean
-  /// 聊天模型是否支持**原生联网搜索**。2026-08-07 实测(见 lib/ai/websearch-probe.integration.test.ts):
-  /// 走 Evolink 的 /v1/responses(它文档里叫 Codex integration)带 tools:[{type:"web_search"}];
-  /// Gemini 原生族走 Google Search grounding。Anthropic 的 web_search 被网关 400,所以 Claude 是 false。
+  /// 聊天模型是否支持**原生联网搜索**。2026-08-07 实测,结论比一开始想的窄:
+  /// **只有 Gemini 原生族(family=google)可用** —— 它的 Google Search grounding 是
+  /// 无状态的,搜索只是普通 generateContent 上的一个工具。
+  /// GPT / DeepSeek 的 web_search 只在 /v1/responses 上有,而那条口跑不了多轮历史:
+  /// Evolink 会把请求路由到多个上游 Azure 实例,服务端 item id 只在创建它的实例上有效
+  /// (踩了三次 400,详见 lib/ai/providers/evolink.ts 里那段说明)。
+  /// Anthropic 的 web_search 被网关直接 400。
   /// **别凭印象填这个字段** —— 网关支持哪些是它的行为,只能实测。
   webSearch?: boolean
   /// 视频模型能选哪些分辨率(**各家取值不同,不能共用一份常量**)。
@@ -88,8 +92,8 @@ export const MODEL_REGISTRY: ModelEntry[] = [
   // OpenAI 族(OpenAI 兼容口):GPT 无可见思考;DeepSeek 思考内容走 reasoning_content 可见可关
   // 下过的型号别再加回来:gpt-5.1(被 5.6 取代)、deepseek-v4-pro(Evolink 明确回
   // 「Codex integration 要到 2026 年 8 月初才有」,即不支持 Responses,也就没法联网)。
-  { id: "gpt-5.6", label: "GPT-5.6", capability: "chat", family: "openai", reasoning: "none", vision: true, webSearch: true, providers: { evolink: "gpt-5.6-sol" } },
-  { id: "deepseek-v4-flash", label: "DeepSeek V4 Flash", capability: "chat", family: "openai", reasoning: "optional", vision: false, webSearch: true, providers: { evolink: "deepseek-v4-flash" } },
+  { id: "gpt-5.6", label: "GPT-5.6", capability: "chat", family: "openai", reasoning: "none", vision: true, providers: { evolink: "gpt-5.6-sol" } },
+  { id: "deepseek-v4-flash", label: "DeepSeek V4 Flash", capability: "chat", family: "openai", reasoning: "optional", vision: false, providers: { evolink: "deepseek-v4-flash" } },
   { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", capability: "chat", family: "openai", reasoning: "none", vision: true, providers: { evolink: "gemini-3.5-flash" } },
   // Anthropic 族(Claude 原生 /v1/messages):extended thinking。
   // webSearch 一律 false —— Anthropic 的 web_search 被 Evolink 直接 400(实测)
