@@ -79,6 +79,18 @@ const MAX_ATTACHED_IMAGES = 8
 /// 单个节点最多附几张输入参考图(超过的只在文字快照里提一句)
 const MAX_REFS_PER_NODE = 3
 
+/// 一条待附的素材。**UI 缩略图条和实际发送用的是同一份清单**
+type AttachItem = {
+  nodeId: string
+  /// ref=输入参考图 / output=产出图 / frames=视频关键帧(发送时才抽,这里只占位)
+  kind: "ref" | "output" | "frames"
+  url: string
+  /// 附件名,也是 UI 上显示的标签 —— 用户按它跟 Agent 指认
+  label: string
+  /// frames 专用:打算抽几张
+  count?: number
+}
+
 export function CanvasAgentPanel({
   projectId,
   selectedNodeIds,
@@ -145,6 +157,77 @@ export function CanvasAgentPanel({
   const mediaOn = (id: string) => eyesOn.includes(id)
   const toggleEye = (id: string) =>
     setEyesOn((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+
+  // 附件清单:**UI 展示和实际发送共用这一份**。
+  // 分开算的话迟早会不一致 —— 而用户正是靠这排缩略图上的编号去跟 Agent 指认
+  //(「第 2 张参考图那里改一下」),对不上就等于在骗他。
+  const [attachPlan, setAttachPlan] = useState<AttachItem[]>([])
+  const [planTruncated, setPlanTruncated] = useState(false)
+  const planKey = `${nodeRefs.join(",")}|${eyesOn.join(",")}|${chatModelVision(model)}`
+  const [prevPlanKey, setPrevPlanKey] = useState("")
+
+  /// 算出「这次发送会附哪些图、按什么顺序、叫什么名字」。
+  /// 视频关键帧贵(跑 ffmpeg),清单里只占位,真抽在发送时
+  async function buildAttachPlan(): Promise<{ items: AttachItem[]; truncated: boolean }> {
+    if (!chatModelVision(model)) return { items: [], truncated: false }
+    const items: AttachItem[] = []
+    let budget = MAX_ATTACHED_IMAGES
+    let truncated = false
+
+    for (const [i, id] of nodeRefs.entries()) {
+      if (!mediaOn(id)) continue
+      const node = rf.getNode(id)
+      const contract = node ? contractFor(node) : null
+      if (!node || !contract) continue
+      const tag = nodeRefs.length > 1 ? `引用${i + 1}·` : ""
+
+      if (budget <= 0) {
+        truncated = true
+        break
+      }
+
+      // 参考图在前、产出在后 —— 和提示词里 @图片N 的顺序一致
+      const refs = contract.getInputs ? await contract.getInputs({ node, rf, projectId }).catch(() => []) : []
+      const usable = refs.slice(0, Math.min(budget, MAX_REFS_PER_NODE))
+      if (refs.length > usable.length) truncated = true
+      for (const [k, ref] of usable.entries()) {
+        items.push({ nodeId: id, kind: "ref", url: ref.url, label: `${tag}参考图${k + 1}·${ref.label}` })
+      }
+      budget -= usable.length
+
+      if (budget <= 0) {
+        truncated = true
+        break
+      }
+      const out = contract.getOutput ? await contract.getOutput({ node, rf, projectId }).catch(() => null) : null
+      if (out?.kind === "image") {
+        items.push({ nodeId: id, kind: "output", url: out.url, label: `${tag}输出图` })
+        budget -= 1
+      } else if (out?.kind === "video") {
+        const count = Math.min(4, budget)
+        items.push({ nodeId: id, kind: "frames", url: out.url, label: `${tag}关键帧`, count })
+        budget -= count
+      }
+    }
+    return { items, truncated }
+  }
+
+  useEffect(() => {
+    if (planKey === prevPlanKey) return
+    let alive = true
+    void (async () => {
+      const { items, truncated } = await buildAttachPlan()
+      if (!alive) return
+      setPrevPlanKey(planKey)
+      setAttachPlan(items)
+      setPlanTruncated(truncated)
+    })()
+    return () => {
+      alive = false
+    }
+    // buildAttachPlan 读的就是 planKey 里那几样,不进依赖免得每次渲染都重算
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planKey, prevPlanKey])
 
   // 视频关键帧缓存(videoUrl → 帧列表):同一视频再次开眼时不重复抽帧
   const keyframeCache = useRef<Map<string, { url: string; timestampSec: number }[]>>(new Map())
@@ -372,87 +455,60 @@ export function CanvasAgentPanel({
     // 节点引用:发送时序列化快照(提示词/输入/输出),Agent 据此答疑/优化/update_node 写回
     let nodeContext = await buildNodeContext().catch(() => undefined)
 
-    // 视觉附加:眼睛开 + 模型支持视觉时,把引用节点的产出真喂给模型——
-    // 图片直接附;视频抽关键帧(lib/media/keyframes:感知哈希最大差异采样)附
-    // 视觉附加:眼睛开 + 模型支持视觉时,把引用节点的产出真喂给模型——
-    // 图片直接附;视频抽关键帧(lib/media/keyframes:感知哈希最大差异采样)附。
-    // 多个节点各附各的,文件名带上编号,否则模型分不清哪张图是哪个节点的
-    if (nodeRefs.length > 0 && chatModelVision(model)) {
-      const attached: string[] = []
-      // 总量上限:6 个节点 ×(参考图 + 输出图)能轻松堆到二十几张,
-      // 视觉 token 和响应时间都撑不住。超了就停,并在快照里如实说明截断
-      let budget = MAX_ATTACHED_IMAGES
-      for (const [i, id] of nodeRefs.entries()) {
-        if (!mediaOn(id)) continue
-        if (budget <= 0) {
-          nodeContext = `${nodeContext ?? ""}\n(附件已达上限 ${MAX_ATTACHED_IMAGES} 张,其余节点只传了文字快照)`
-          break
-        }
+    // 附件按**清单**发,清单就是 UI 上那一排缩略图(attachPlan)——
+    // 一个来源、两个消费者,UI 和实际发出去的东西不可能对不上。
+    // 用户看到「参考图2」是第几张,模型收到的就是第几张
+    if (attachPlan.length > 0 && chatModelVision(model)) {
+      const attached = new Set<string>()
+      for (const item of attachPlan) {
         try {
-          const node = rf.getNode(id)
-          const contract = node ? contractFor(node) : null
-          const tag = nodeRefs.length > 1 ? `引用${i + 1}·` : ""
-
-          // 先附**输入参考图** —— 「为什么产出和参考图不像」这类问题,
-          // 光看产出判不了,得两边都在
-          const inputs = node && contract?.getInputs ? await contract.getInputs({ node, rf, projectId }) : []
-          const usedInputs = inputs.slice(0, Math.min(budget, MAX_REFS_PER_NODE))
-          for (const [k, ref] of usedInputs.entries()) {
-            files.push({
-              type: "file",
-              url: ref.url,
-              mediaType: "image/png",
-              filename: `${tag}参考图${k + 1}·${ref.label}`,
-            })
-          }
-          if (usedInputs.length > 0) {
-            budget -= usedInputs.length
-            nodeContext = `${nodeContext ?? ""}\n(${tag || "该节点"}的 ${usedInputs.length} 张输入参考图已附上,顺序与提示词里的 @图片N 一致:${usedInputs.map((r, k) => `图片${k + 1}=${r.label}`).join("、")})`
-            attached.push(id)
-          }
-
-          const out = node ? await contract?.getOutput?.({ node, rf, projectId }) : null
-          if (budget <= 0) continue
-          if (out?.kind === "image") {
-            files.push({ type: "file", url: out.url, mediaType: "image/png", filename: `${tag}节点输出图` })
-            nodeContext = `${nodeContext ?? ""}\n(${tag || "该节点"}输出图已作为图片附件附上)`
-            budget -= 1
-            attached.push(id)
-          } else if (out?.kind === "video") {
-            let frames = keyframeCache.current.get(out.url)
+          if (item.kind === "frames") {
+            // 关键帧是发送时才抽的(跑 ffmpeg,贵),清单里只是占位
+            let frames = keyframeCache.current.get(item.url)
             if (!frames) {
               setAgentNotice("正在抽取视频关键帧…")
               const res = await fetch(`/api/projects/${projectId}/keyframes`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ videoUrl: out.url, count: 4 }),
+                body: JSON.stringify({ videoUrl: item.url, count: item.count ?? 4 }),
               })
               const j = (await res.json().catch(() => null)) as
                 | { frames?: { url: string; timestampSec: number }[] }
                 | null
               frames = j?.frames ?? []
-              if (frames.length > 0) keyframeCache.current.set(out.url, frames)
+              if (frames.length > 0) keyframeCache.current.set(item.url, frames)
             }
             for (const f of frames) {
               files.push({
                 type: "file",
                 url: f.url,
                 mediaType: "image/jpeg",
-                filename: `${tag}关键帧@${f.timestampSec}s`,
+                filename: `${item.label}@${f.timestampSec}s`,
               })
             }
             if (frames.length > 0) {
-              budget -= frames.length
-              nodeContext = `${nodeContext ?? ""}\n(${tag || "该视频"}已附上 ${frames.length} 张关键帧,按时间顺序:${frames.map((f) => `${f.timestampSec}s`).join(" / ")})`
-              attached.push(id)
+              nodeContext = `${nodeContext ?? ""}\n(${item.label}:${frames.length} 张,按时间顺序 ${frames.map((f) => `${f.timestampSec}s`).join(" / ")})`
+              attached.add(item.nodeId)
             }
+          } else {
+            files.push({
+              type: "file",
+              url: item.url,
+              mediaType: item.kind === "output" ? "image/png" : "image/png",
+              filename: item.label,
+            })
+            nodeContext = `${nodeContext ?? ""}\n(已附上「${item.label}」)`
+            attached.add(item.nodeId)
           }
         } catch {
-          /* 单个节点的视觉附加失败:退回它的纯文本快照,不阻塞整条发送 */
+          /* 单张失败不阻塞整条发送,其余照发 */
         }
       }
+      if (planTruncated) {
+        nodeContext = `${nodeContext ?? ""}\n(附件已达上限 ${MAX_ATTACHED_IMAGES} 张,更靠后的节点只传了文字快照)`
+      }
       // 画面已进对话历史 → 自动合上这些节点的眼睛,后续消息不再重复附带
-      if (attached.length > 0) setEyesOn((prev) => prev.filter((x) => !attached.includes(x)))
+      if (attached.size > 0) setEyesOn((prev) => prev.filter((x) => !attached.has(x)))
     }
 
     setInput("")
@@ -671,6 +727,44 @@ export function CanvasAgentPanel({
                 >
                   全部取消
                 </button>
+              )}
+            </div>
+          )}
+
+          {/* 附件清单:**按实际发送顺序**展示。用户靠这排编号跟 Agent 指认
+              (「第 2 张参考图那里改一下」),所以它必须和真正发出去的一致 ——
+              两边读的是同一个 attachPlan */}
+          {attachPlan.length > 0 && (
+            <div className="mb-2 rounded-lg border border-border/70 bg-muted/30 px-2 py-1.5">
+              <p className="mb-1.5 text-[10px] text-muted-foreground">
+                本次会按这个顺序把 {attachPlan.length} 项画面交给模型
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {attachPlan.map((item, i) => (
+                  <span
+                    key={`${item.nodeId}-${item.kind}-${i}`}
+                    className="inline-flex items-center gap-1 rounded-md border border-border bg-background py-0.5 pl-0.5 pr-1.5"
+                    title={item.label}
+                  >
+                    <span className="grid h-4 w-4 shrink-0 place-items-center rounded bg-ink text-[9px] font-medium text-paper">
+                      {i + 1}
+                    </span>
+                    {item.kind === "frames" ? (
+                      <Video className="h-3.5 w-3.5 text-muted-foreground" />
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={item.url} alt="" className="h-5 w-5 rounded object-cover" />
+                    )}
+                    <span className="max-w-28 truncate text-[10px] text-muted-foreground">
+                      {item.kind === "frames" ? `${item.label}×${item.count ?? 4}` : item.label}
+                    </span>
+                  </span>
+                ))}
+              </div>
+              {planTruncated && (
+                <p className="mt-1 text-[10px] text-muted-foreground">
+                  超出上限的画面这次不会附上（单次最多 {MAX_ATTACHED_IMAGES} 项），只传文字快照
+                </p>
               )}
             </div>
           )}
