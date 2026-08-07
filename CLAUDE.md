@@ -229,6 +229,11 @@ docs/specs/  设计演进(2026-07-29 生产管线 spec 已按部署事实修订�
   `tools:[{type:"web_search"}]` 时输出里有 `web_search_call` + `url_citation`,工具真执行。
   但现有适配器的 OpenAI 族走的是 `createDeepSeek`(chat/completions 兼容口),
   要用得改成 `createOpenAI(...).responses(id)`。
+  ⚠️ 走 Responses 时**必须把历史里的推理块剥掉**:那条协议要求 input 里 item id 唯一,
+  而落库回放的推理 part 带着供应商侧的 `rs_…` id,重复就 400
+  (`Duplicate item found with id rs_…`)。只对这条路剥,别动 Claude 的签名思考块。
+  ⚠️ 供应商 **4xx 不要重试**(429 除外):同一份 payload 必然再失败,白等三轮,
+  还会把「请求不合法」误报成「连不上模型服务」。
   ② **Gemini grounding**:也透传(引用是 vertexaisearch 的 grounding-api-redirect,伪造不出来)。
   ✗ Anthropic 的 web_search 被网关直接 400。DeepSeek 系无原生搜索,只能自己封工具。
   ⚠️ 真要做联网,先想清楚 prompt injection:搜来的网页是**不可信输入**,而画布 Agent

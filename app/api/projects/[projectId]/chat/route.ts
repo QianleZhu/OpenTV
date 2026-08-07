@@ -145,17 +145,26 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
   // 温度仅在「非思考」时下发:思考型(尤其 Claude extended thinking)要求 temperature=1,下发自定义会 400
   const useTemperature = config.temperature !== 1 && thinking !== "enabled"
 
-  // ignoreIncompleteToolCalls:客户端工具(update_node)的结果在流结束后才由画布补上,
-  // 落库的 assistant 消息会带「无结果的工具调用」;刷新后历史回放若不剔除会抛
-  // AI_MissingToolResultsError(与网络无关的确定性失败)。
-  const modelMessages = await convertToModelMessages(messages, { ignoreIncompleteToolCalls: true })
-
   // 联网:两道门都要过 —— 用户在配置里开了「联网搜索」,且这个模型真支持
   //(注册表的 webSearch 是实测填的)。搜索工具由供应商服务端执行,不是我们实现的 tool,
   // 所以不在 buildAgentTools 里,而是在这里 merge 进去;OpenAI 族还要换到 Responses 口。
   const wantSearch = config.tools.includes("web_search")
   const searchTools = getAgentWebSearchTools(body?.model, wantSearch)
   const searchOn = Object.keys(searchTools).length > 0
+
+  // ignoreIncompleteToolCalls:客户端工具(update_node)的结果在流结束后才由画布补上,
+  // 落库的 assistant 消息会带「无结果的工具调用」;刷新后历史回放若不剔除会抛
+  // AI_MissingToolResultsError(与网络无关的确定性失败)。
+  //
+  // 走 Responses 口时**把历史里的推理块剥掉**:那条协议要求 input 里每个 item 的 id 唯一,
+  // 而落库回放的推理 part 带着供应商侧的 rs_… id,同一个 id 出现两次就 400
+  //(Duplicate item found with id rs_…)。历史推理对回答没有必要 —— 本轮的推理由
+  // SDK 在请求内部自己管,不受这里影响。只对 Responses 这条路做,免得动到 Claude 的
+  // 签名思考块(那个在工具循环里是必须原样带回的)。
+  const historyForModel = searchOn ? messages.map(stripReasoningParts) : messages
+  const modelMessages = await convertToModelMessages(historyForModel, {
+    ignoreIncompleteToolCalls: true,
+  })
 
   const runStreamText = () =>
     streamText({
@@ -199,10 +208,17 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
       try {
         for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
           const result = runStreamText()
+          // 抓住原始错误对象:光有 message 判断不了「该不该重试」。
+          // 供应商的 4xx 是**确定性**失败(请求本身不合法),同一份 payload 重试必然再失败 ——
+          // 白等三轮,还会把「请求不合法」误报成「连不上模型服务」
+          let rawError: unknown = null
           const reader = toUIMessageStream({
             stream: result.stream,
             sendReasoning: true,
-            onError: (e) => (e instanceof Error ? e.message : String(e)),
+            onError: (e) => {
+              rawError = e
+              return e instanceof Error ? e.message : String(e)
+            },
           }).getReader()
           let produced = false
           let errorText: string | null = null
@@ -229,6 +245,14 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
           if (!errorText) return // 成功
 
           console.error(`聊天流第 ${attempt} 次失败:`, errorText)
+
+          // 确定性失败(4xx / SDK 明说不可重试)→ 立刻停,把真实原因给用户。
+          // 重试只对连接级抖动有意义
+          if (isDeterministicFailure(rawError)) {
+            writeErrorText(`⚠️ 请求被模型服务拒绝(不会自动重试):${errorText}`)
+            return
+          }
+
           if (!produced && attempt < MAX_ATTEMPTS) {
             // 连接级失败、尚无输出 → 可安全重试;给前端一个可见的 transient 状态(不入库)
             writer.write({
@@ -256,3 +280,22 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
   })
   return createUIMessageStreamResponse({ stream })
 })
+
+/// 去掉一条消息里的推理 part。走 Responses 口时用 —— 那条协议要求 input 里
+/// item id 唯一,而落库回放的推理 part 带着供应商侧的 rs_… id,重复就 400。
+function stripReasoningParts(m: UIMessage): UIMessage {
+  if (!m.parts.some((p) => p.type === "reasoning")) return m
+  return { ...m, parts: m.parts.filter((p) => p.type !== "reasoning") }
+}
+
+/// 这个错误是不是「重试也没用」。供应商 4xx = 请求本身不合法(参数错、item 重复、
+/// 内容被拒…),同一份 payload 再发一百次也是同样结果。
+/// 注意 429 例外:那是限流,等一下确实可能过
+function isDeterministicFailure(e: unknown): boolean {
+  if (!e || typeof e !== "object") return false
+  const err = e as { statusCode?: number; isRetryable?: boolean }
+  if (err.isRetryable === false && typeof err.statusCode === "number") {
+    return err.statusCode >= 400 && err.statusCode < 500 && err.statusCode !== 429
+  }
+  return false
+}
