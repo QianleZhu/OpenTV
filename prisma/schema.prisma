@@ -831,8 +831,13 @@ model PromptSkill {
   /// 技巧正文(Markdown);Agent 经 read_skill 按 id 取全文,用户在 Skills 页编辑
   body String
 
-  /// 来源:github(从仓库拉取的技巧)| user(用户手写)
+  /// 来源:builtin/preset(随产品出厂)| github(从仓库拉的)| user(用户手写)
   source String @default("user")
+
+  /// 内置技巧的幂等键(用户手写的为 null)。
+  /// 有了它,种入才是数据库层面的 upsert —— 「先查再插」在并发下会种出两套,
+  /// 本地那 4 条预置技巧就是这么变成 8 条的。
+  builtinKey String?
 
   /// 创建人用户 ID
   createdById String
@@ -847,6 +852,9 @@ model PromptSkill {
   deletedAt DateTime?
 
   @@index([organizationId, deletedAt])
+  /// 同一工作区内一个 builtinKey 只有一条。Postgres 允许多个 NULL,
+  /// 所以用户手写的技巧(builtinKey=null)不受这条约束影响
+  @@unique([organizationId, builtinKey])
   @@map("prompt_skill")
 }
 

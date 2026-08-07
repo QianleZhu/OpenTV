@@ -7,6 +7,7 @@ import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { resolveActiveOrganization } from "@/lib/active-org"
 import { listPromptSkills, createPromptSkill } from "@/lib/skills/store"
+import { ensureBuiltinSkills } from "@/lib/skills/seed-builtin"
 import { skillCreateBody } from "@/lib/skills/validation"
 
 async function activeOrg(request: NextRequest) {
@@ -23,6 +24,8 @@ async function activeOrg(request: NextRequest) {
 export async function GET(request: NextRequest) {
   const g = await activeOrg(request)
   if (g.error) return g.error
+  // 内置技巧随出厂种入(幂等,靠唯一键;进程内还有一层缓存,不会每次请求都打库)
+  await ensureBuiltinSkills(g.organizationId, g.userId)
   const skills = await listPromptSkills(g.organizationId, prisma)
   return NextResponse.json({ skills }, { headers: { "Cache-Control": "private, no-store" } })
 }

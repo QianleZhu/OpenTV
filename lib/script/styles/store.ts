@@ -35,12 +35,23 @@ export function presetSkillDefs() {
 
 /// 幂等:组织若还没有预置风格,就种入 4 条预置技巧 + 一个「电影感写实」预置风格。
 export async function ensureOrgPresets(organizationId: string, createdById: string): Promise<void> {
-  const existing = await prisma.style.findFirst({ where: { organizationId, source: "preset", deletedAt: null } })
+  const existing = await prisma.style.findFirst({
+    where: { organizationId, source: "preset", deletedAt: null },
+    orderBy: { createdAt: "asc" },
+  })
   if (existing) {
-    // 升级兜底:老预置风格没捆 compose 技巧时补上(composeSkillIds 是后加的列)
-    if (existing.composeSkillIds.length === 0) {
+    // 升级兜底:补上没捆 compose 技巧的老预置风格(composeSkillIds 是后加的列)。
+    // **「空」和「指向已删的技巧」都要补** —— 只判空的话,悬空引用会一直悬着:
+    // 2026-08-07 清理并发种出的重复技巧时,第二个预置风格的引用就这么断了。
+    const live = existing.composeSkillIds.length
+      ? await prisma.promptSkill.count({
+          where: { id: { in: existing.composeSkillIds }, deletedAt: null },
+        })
+      : 0
+    if (live === 0) {
       const compose = await prisma.promptSkill.findFirst({
         where: { organizationId, source: "preset", category: "compose", deletedAt: null },
+        orderBy: { createdAt: "asc" },
       })
       if (compose) {
         await prisma.style.update({ where: { id: existing.id }, data: { composeSkillIds: [compose.id] } })

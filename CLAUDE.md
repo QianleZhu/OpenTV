@@ -99,10 +99,11 @@ Use **npm**, not pnpm. 只有 `package-lock.json`。
 
 **`*.integration.test.ts` 默认自动跳过**,所以 `npm test` 永远安全。要跑得显式给开关:
 `RUN_EVOLINK_IT=1`(Evolink 传输)· `RUN_AGENT_IT=1`(Agent 循环)· `RUN_PRODUCE=1`(真出图/出片)·
-`RUN_GEN_VERIFY=1`(生成校验)· `RUN_SEED_SKILLS=1`(技巧库灌库)——这几个**会真花钱**。
+`RUN_GEN_VERIFY=1`(生成校验)——这几个**会真花钱**。
 `RUN_CREDITS_IT=1` 只读账户额度(不计费,但要真密钥)。
 `RUN_ORG_IT=1` 打本地 Postgres 验邀请链接全链路(建/peek/兑换/三道闸/并发抢次数),
 自建自清的临时组织与用户,不花钱也不动真实数据。
+`RUN_KNOWLEDGE_IT=1` 验资料库种入的幂等(含并发)与跨工作区隔离,同样只碰本地库。
 `RUN_FRAMES_GRID=1` 与 `RUN_AUDIO_IT=1` 是例外:只驱动本机 **ffmpeg**(自己造测试视频,不依赖
 素材),验证抽帧/拼格/抽音轨,一分钱不花;抽帧那个可加 `OUT_DIR=…` 把宫格图落盘看时间戳。
 新写集成测试照这个模式挂开关,别让 `npm test` 变成会计费的命令。

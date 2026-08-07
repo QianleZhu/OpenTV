@@ -1,41 +1,37 @@
-// 技巧库种子:把正经的电影制作手艺(web 研究 + 权威来源蒸馏)写成 PromptSkill,存进项目技巧库,
-// 供用户查看/编辑、Agent 勾选后 read_skill 取用。免费(仅 DB 写),默认跳过。
-//   RUN_SEED_SKILLS=go npx vitest run lib/skills/seed-skills.integration.test.ts
-// 策略:先软删工作区内 source=github 的旧种子(支持改名/重写),再全量重建。工作区/用户用现有 IDs。
-// (技巧库是工作区级共享,按 organizationId 划分 —— 没有项目维度。)
+// 内置技巧:随产品出厂的电影制作手艺,种进每个工作区的技巧库。
+//
+// **这些是喂给 LLM 的**(Agent 经 read_skill 取全文进上下文),和 lib/knowledge/
+// 那套「给人读的资料」分工不同 —— 这边要可执行、带 few-shot;那边要能看懂来龙去脉。
+//
+// 之前这批内容躺在 lib/skills/seed-skills.integration.test.ts 里,靠
+// RUN_SEED_SKILLS=go 手动跑才进库 —— 结果一次都没跑过,而且其中三条写了
+// category:"video",这个值**根本不在合法分类里**(见 ./categories.ts),
+// 种进去也只会落到「通用」,在按步骤过滤的选择器里一条都看不见。
+// 搬到这里 + 修正分类 + 开机自动种入,才算真的能用上。
+//
+// builtinKey 是幂等种入的键,**定了别改** —— 改了等于新开一条,旧的会留在库里。
 
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
-import { describe, expect, it } from "vitest"
+import type { SkillCategory } from "./categories"
 
-try {
-  const raw = readFileSync(resolve(process.cwd(), ".env"), "utf8")
-  for (const line of raw.split("\n")) {
-    const m = line.match(/^([A-Z0-9_]+)=["']?([^"'\n]*)["']?$/)
-    if (m && !process.env[m[1]]) process.env[m[1]] = m[2]
-  }
-} catch {
-  /* ignore */
-}
-
-const ORG_ID = process.env.SEED_ORG_ID || ""
-const USER_ID = process.env.SEED_USER_ID || "n4rorOLtx0oi4SK57tk3FHOrh3BZvHjs"
-const run = process.env.RUN_SEED_SKILLS === "go"
-
-/// 正经电影手艺(name/description=展示;whenToUse=Agent 渐进披露判据;body=read_skill 全文)
-const SEED_SKILLS: {
+export type BuiltinSkill = {
+  /// 幂等键,同一工作区内唯一
+  builtinKey: string
   name: string
   description: string
+  /// 何时使用:Agent 靠这句判断该不该 read_skill 取全文,写成触发式(「当…时用」)
   whenToUse: string
-  category: string
+  category: SkillCategory
   body: string
-}[] = [
+}
+
+export const BUILTIN_SKILLS: BuiltinSkill[] = [
   {
+    builtinKey: "craft-shot-design",
     name: "镜头设计与分镜(电影摄影语法)",
     description: "为情绪选镜的电影摄影语法:景别对应叙事功能、机位心理、运镜动机、构图、景深。",
     whenToUse:
       "当要为某个情绪/叙事节点选景别、机位角度、运镜、构图,或把一段戏拆成分镜、落成视频提示词时用。",
-    category: "video",
+    category: "shots",
     body: `# 镜头设计与分镜(电影摄影语法)
 
 好的分镜 = 用「景别 + 机位角度 + 运镜 + 构图 + 景深」为每个情绪节点选对镜头,而不是为好看堆镜。
@@ -74,11 +70,12 @@ const SEED_SKILLS: {
 来源:StudioBinder《镜头终极指南》(景别叙事功能 / 机位心理 / 运镜应用 / 景深)。`,
   },
   {
+    builtinKey: "craft-editing-rhythm",
     name: "剪辑连贯性与节奏(含组间承接)",
     description: "让多镜像一条连续的戏:180°轴线/30°/动作剪/视线匹配/正反打/画面方向/建立镜/J-L 声桥/节奏与蒙太奇。",
     whenToUse:
       "当多镜或多分镜组要剪得连贯不跳、保持画面方向与空间一致、控制节奏与情绪,或做组与组之间的承接时用。",
-    category: "video",
+    category: "shots",
     body: `# 剪辑连贯性与节奏
 
 目标:让一组镜头看起来是「一条连续的戏」,而非拼贴。
@@ -109,6 +106,7 @@ const SEED_SKILLS: {
 来源:Wikipedia《连贯剪辑》(180°/30°/动作剪/视线匹配/建立镜/J-L cut)、Fiveable 剪辑连贯性与节奏 / 蒙太奇。`,
   },
   {
+    builtinKey: "craft-lighting-grading",
     name: "电影布光与调色",
     description: "用光影与色调表达情绪:三点布光、光比 2:1~8:1、软硬光、动机光、色温、高低调、青橙/漂白等调色。",
     whenToUse:
@@ -141,6 +139,7 @@ const SEED_SKILLS: {
 来源:Fiveable 三点布光 / 动机光 / 光比 2:1~8:1;电影布光通识 + aesthetic-grade 配方。`,
   },
   {
+    builtinKey: "craft-anti-plastic",
     name: "生图 / 画面质感(反 AI 塑料感)",
     description: "生图的摄影级手艺:构图 + DP 级布光配方 + 材质渲染 + 反塑料(单向光/映环境/次表面散射/大气霾/胶片颗粒),禁垃圾词。",
     whenToUse:
@@ -174,11 +173,12 @@ const SEED_SKILLS: {
 来源:Wandering DP 光比、AI 反塑料实践、StudioBinder 构图(经 aesthetic-grade 蒸馏)。`,
   },
   {
+    builtinKey: "craft-seedance-refs",
     name: "Seedance 2.0 · @图片N 参考图机制",
     description: "即梦 Seedance 2.0 参考图生视频的语法与约束:@图片N 映射、时间分段写法、运镜术语、同期声、版权规避。",
     whenToUse:
       "当用参考图生视频(即梦 Seedance 2.0)、要写 @图片N 映射 / 时间分段 / 运镜 / 同期声,或成片被版权或输入约束卡住时用。",
-    category: "video",
+    category: "compose",
     body: `# Seedance 2.0 · 参考图生视频机制
 
 ## @ 引用系统(最关键)
@@ -202,36 +202,47 @@ Seedance 按「视觉像不像」判版权,**原创名不够**——造型本身
 ## 常见错误
 参考含糊(没说参考什么)/ 自相矛盾(静态 + 环绕同段)/ 一段塞太多 / 漏 @ 分配 / 忽略声音。`,
   },
+
+  {
+    builtinKey: "craft-15s-structure",
+    name: "15 秒短片结构(三拍法)",
+    description: "15 秒装不下三幕。能装下的是「一个悬念 → 一次兑现 → 一口余味」。",
+    whenToUse:
+      "当要把一个想法写成 15 秒以内的短片剧本、决定几个镜头、每镜多少秒、开场怎么抓人时用。",
+    category: "script",
+    body: `# 15 秒短片结构(三拍法)
+
+三幕结构是给 90 分钟设计的,压进 15 秒只会得到每一幕都没说完的残片。
+15 秒能容纳的完整单位是**一个瞬间的完整弧线**。
+
+## 三拍
+
+- **第 1 拍 · 悬念(0–3 秒)** 给出一个「不对劲」,让观众产生一个具体疑问。
+  不是介绍角色、不是交代地点。
+- **第 2 拍 · 推进与兑现(3–11 秒)** 回答那个疑问,并且**比观众预期的多给一点**。
+- **第 3 拍 · 余味(11–15 秒)** 不要总结,要留空缺。收尾用「动作未完 / 反应缺席 /
+  空间回落」三种形态之一。
+
+## 硬约束
+
+- 镜头数 3–6。第一个镜头给到 3–4 秒让人看清,之后逐渐加快。
+- **一幕最多 2 句台词**。一张画面扛不住三句话,台词与画面必然脱节。
+- 每一句解释性台词,先问能不能换成一个可拍的动作。能换就换。
+- 全片只服务**一种**情绪。15 秒不够换第二种。
+
+## 开场钩子(挑一种,别混用)
+
+中途闯入 / 反常细节特写 / 破坏平衡 / 视线引导 / 状态错位 / 倒计时压力 / 直视镜头。
+其中「反常细节特写」最省钱:一个孤立的近景就能起效,再拉开解释。
+
+【参考示例(照此具象度,不要照抄内容)】
+输入:想做一个关于「搬家」的 15 秒短片,情绪是告别。
+输出:
+{"beats":[
+  {"sec":"0-3","shot":"特写:一只手撕下墙上的挂钩,墙纸跟着掀起一角,露出底下没褪色的方形印子。","why":"反常细节钩子——先给谜面(那个方形是什么)"},
+  {"sec":"3-8","shot":"中景:女人站在空房间中央,四面墙上全是这样的浅色方块,阳光斜切过地板。","why":"兑现且多给一点——不止一个印子,是一整面的生活痕迹"},
+  {"sec":"8-12","shot":"近景:她抬手贴在其中一个方块上,手掌比它小一圈。","why":"情绪落点,不说'不舍'"},
+  {"sec":"12-15","shot":"全景:她拎起箱子走出画面,空房间留在原地,阳光继续移动。","why":"空间回落——留空缺,不总结"}
+]}`,
+  },
 ]
-
-describe.skipIf(!run)("技巧库种子(免费·DB 写:删旧建新)", () => {
-  it("软删项目内 source=github 旧种子 → 全量重建正经手艺", async () => {
-    const { prisma } = await import("@/lib/db")
-    const { listPromptSkills, createPromptSkill, deletePromptSkill } = await import("./store")
-
-    const before = await listPromptSkills(ORG_ID, prisma)
-    let removed = 0
-    for (const s of before) {
-      if (s.source === "github") {
-        await deletePromptSkill({ organizationId: ORG_ID, id: s.id }, prisma, new Date())
-        removed++
-      }
-    }
-    let created = 0
-    for (const s of SEED_SKILLS) {
-      await createPromptSkill(
-        { organizationId: ORG_ID, createdById: USER_ID, source: "github", ...s },
-        prisma,
-      )
-      created++
-    }
-    const after = await listPromptSkills(ORG_ID, prisma)
-    for (const s of SEED_SKILLS) {
-      const row = after.find((r) => r.name === s.name)
-      expect(row, `种子 ${s.name} 应存在`).toBeTruthy()
-      expect(row?.whenToUse).toBe(s.whenToUse)
-    }
-
-    console.log(`技巧库种子:软删旧 ${removed}、新建 ${created},现共 ${after.length} 条`)
-  }, 60_000)
-})
