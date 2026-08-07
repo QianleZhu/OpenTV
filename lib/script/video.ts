@@ -1,4 +1,4 @@
-// 分镜视频生成:videoPrompt(@资产名→@图片N 锚定)+ 资产图作参考 → Seedance 参考图生视频 → 转存 OSS。
+// 分镜视频生成:videoPrompt(@资产名→@imageN 锚定)+ 资产图作参考 → Seedance 参考图生视频 → 转存 OSS。
 // duration 直接下发 shot.duration(4–15,schema 已锁);服务端专用。
 
 import { getConfiguredProvider } from "@/lib/ai/providers/registry"
@@ -14,7 +14,7 @@ export type VideoGenParams = {
   imageUrls?: string[]
   /// 参考视频(参考图生视频模型专属):运镜 / 动作 / 剪辑节奏的来源
   videoUrls?: string[]
-  /// 参考音频(同上):背景音乐 / 节奏参考。提示词里用 @音频N 点名用途(见 refs.ts)
+  /// 参考音频(同上):背景音乐 / 节奏参考。提示词里用 @audioN 点名用途(见 refs.ts)
   audioUrls?: string[]
   durationSec?: number
   aspectRatio?: string // 16:9 / 9:16 / 1:1
@@ -61,7 +61,7 @@ export async function generateShotVideo(
   const prompt = input.shot.videoPrompt?.trim()
   if (!prompt) throw new Error("该分镜还没有视频运动提示词,请先在阶段3 合成")
 
-  // @资产名 → 按模型语法的引用 token(Seedance @图片N / Kling <<<image_N>>>),按出现顺序锚定参考图
+  // @资产名 → 按模型语法的引用 token(Seedance @imageN / Kling <<<image_N>>>),按出现顺序锚定参考图
   const refs = collectAssetRefs(prompt, input.assets)
   return generateVideo(projectId, {
     prompt: anchorPrompt(prompt, refs, input.model ?? "seedance-ref"),

@@ -22,8 +22,20 @@ describe("提示词高亮", () => {
     expect(highlighted("@模特 站在 @场景 里", ["模特", "场景"])).toEqual(["@模特", "@场景"])
   })
 
-  it("解析后的位置引用也高亮:@图片N / @视频N / @音频N", () => {
-    expect(highlighted("@图片1 与 @视频2,BGM 用 @音频1", [])).toEqual(["@图片1", "@视频2", "@音频1"])
+  it("解析后的位置引用也高亮:@imageN / @videoN / @audioN", () => {
+    expect(highlighted("@image1 与 @video2,BGM 用 @audio1", [])).toEqual([
+      "@image1",
+      "@video2",
+      "@audio1",
+    ])
+  })
+
+  it("历史的中文形式仍然高亮 —— 老提示词里还留着", () => {
+    expect(highlighted("@图片1 与 @视频2,BGM 用 @音频1", [])).toEqual([
+      "@图片1",
+      "@视频2",
+      "@音频1",
+    ])
   })
 
   it("名字互为前缀时长名优先,不会把 @模特二 拆成 @模特 + 二", () => {

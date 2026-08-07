@@ -84,7 +84,7 @@ function readHeroSrc(): string {
 }
 
 describe.skipIf(stage !== "video" || !apiKey)("生产:Seedance 参考图视频", () => {
-  it("英雄图为参考 → 生成 5s 视频(验 @图片N + 参考图链路)", async () => {
+  it("英雄图为参考 → 生成 5s 视频(验 @imageN + 参考图链路)", async () => {
     const { createEvolinkClient } = await import("./evolink")
     const { resolveModelId } = await import("./model-registry")
     const { uploadBuffer, storageKeys } = await import("../storage")
@@ -101,8 +101,8 @@ describe.skipIf(stage !== "video" || !apiKey)("生产:Seedance 参考图视频",
     // 参考图映射直接写进提示词(所见即所发,与 generate-video-reference 现在的行为一致:原样下发)。
     // 音频:generateAudio 是总开关(开),细粒度靠提示词——只要同期特效音、明确禁 BGM。
     const prompt =
-      "参考素材映射:可乐=@图片1。\n" +
-      "电影级产品广告镜头:@图片1 冰镇红色可乐罐,镜头极缓慢推近并轻微环绕," +
+      "参考素材映射:可乐=@image1。\n" +
+      "电影级产品广告镜头:@image1 冰镇红色可乐罐,镜头极缓慢推近并轻微环绕," +
       "水珠沿罐身缓缓滑落,金色轮廓光流动,冰块微微反光,深黑背景,premium 高级质感,电影调色。\n" +
       "音效:保留真实同期特效音(冰块轻碰、水珠滑落、罐身金属细响);" +
       "不要任何背景音乐、BGM、配乐、旋律。"

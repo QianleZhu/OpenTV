@@ -362,7 +362,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   const qualityOptions = videoQualities(videoModel).map((v) => ({ value: v, label: v }))
   const quality = resolveVideoQuality(videoModel, d.quality)
   const audioSupported = videoSupportsAudio(videoModel)
-  // 手写了 @图片N 之类的模型侧 token → 引用会静默失效。**必须说出来**:
+  // 手写了 @imageN 之类的模型侧 token → 引用会静默失效。**必须说出来**:
   // 那些 token 是系统从 @资产名 转出来的产物,不是输入;手写的话解析器一个引用都找不到
   const badTokens = handwrittenRefTokens(promptVal)
   const aspectOptions = videoAspectRatios(videoModel).map((v) => ({ value: v, label: v }))
@@ -491,7 +491,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         return
       }
       // 独立节点:通用生成。提示词里的 @节点名 按出现顺序锚定参考图,
-      // 生成时按所选模型解析成对应引用语法(Seedance @图片N / Kling <<<image_N>>>)。
+      // 生成时按所选模型解析成对应引用语法(Seedance @imageN / Kling <<<image_N>>>)。
       // 有预设时:预设提示词在前,输入框里的内容作为额外补充追加在后。
       const rawPrompt = [presetPrompt, (promptVal || inputText).trim()].filter(Boolean).join("\n\n")
       if (!rawPrompt) return
@@ -502,7 +502,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
       const refs = useRefs ? collectAssetRefs(rawPrompt, pseudo) : []
       const model = kind === "image" ? imageModel : videoModel
       const anchored = useRefs ? anchorPrompt(rawPrompt, refs, kind === "video" ? model : undefined) : rawPrompt
-      // 接了音频 → 提示词最前面点明「背景BGM参考 @音频N」,否则模型不知道这段音频是干什么的
+      // 接了音频 → 提示词最前面点明「背景BGM参考 @audioN」,否则模型不知道这段音频是干什么的
       const prompt =
         kind === "video" ? withAudioAnchor(anchored, audioRefs.length, model) : anchored
       // 被引用的按出现顺序排前(与 token 序号一致),未被点名的参考图追加在后
@@ -699,7 +699,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         title: preset.label,
         presetKey: preset.key,
         presetParams: defaultPresetParams(preset),
-        // 源图走参考图通道(生图型要它当 @图片1);源视频是抽帧的输入,另立字段
+        // 源图走参考图通道(生图型要它当 @image1);源视频是抽帧的输入,另立字段
         ...(preset.source === "video" ? { sourceVideoUrl: url } : { seedUrl: url, seedName: title }),
         // 出图参数只对生图型有意义:抽帧的尺寸由源视频比例算出,写了反而误导。
         // 画幅优先级:预设指定 > 源图尺寸推断(重绘类必须跟着源图,宫格常是竖图) > 源节点设置

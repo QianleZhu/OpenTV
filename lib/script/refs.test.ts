@@ -33,17 +33,17 @@ describe("参考图锚定", () => {
     ])
   })
 
-  it("资产名互为前缀时不许把长名截断(@模特二 不能变成 @图片1二)", () => {
+  it("资产名互为前缀时不许把长名截断(@模特二 不能变成 @image1二)", () => {
     const assets = [asset("模特", "https://x/1.jpg"), asset("模特二", "https://x/2.jpg")]
     const prompt = "左边是 @模特,右边是 @模特二"
     const refs = collectAssetRefs(prompt, assets)
     const out = anchorPrompt(prompt, refs, "seedance-ref")
-    expect(out).toContain("左边是 @图片1,右边是 @图片2")
-    expect(out).not.toContain("@图片1二")
+    expect(out).toContain("左边是 @image1,右边是 @image2")
+    expect(out).not.toContain("@image1二")
   })
 
-  it("引用语法按模型解析:Seedance @图片N / Kling <<<image_N>>>", () => {
-    expect(refToken(2, "seedance-ref")).toBe("@图片2")
+  it("引用语法按模型解析:Seedance @imageN / Kling <<<image_N>>>", () => {
+    expect(refToken(2, "seedance-ref")).toBe("@image2")
     expect(refToken(2, "kling-o3-ref")).toBe("<<<image_2>>>")
   })
 
@@ -53,17 +53,17 @@ describe("参考图锚定", () => {
 })
 
 describe("音频锚定", () => {
-  it("Seedance:点明「背景BGM参考 @音频N」——只传 URL 模型不知道拿它干什么", () => {
+  it("Seedance:点明「背景BGM参考 @audioN」——只传 URL 模型不知道拿它干什么", () => {
     const anchor = audioAnchor(1, "seedance-ref")
-    expect(anchor).toContain("背景BGM参考 @音频1")
+    expect(anchor).toContain("背景BGM参考 @audio1")
     expect(anchor).toContain("不要另配音乐")
   })
 
   it("多段音频按序编号", () => {
-    expect(audioAnchor(2, "seedance-ref")).toContain("@音频1、@音频2")
+    expect(audioAnchor(2, "seedance-ref")).toContain("@audio1、@audio2")
   })
 
-  it("Kling 不加这一句:@音频N 是 Seedance 的语法,硬写会污染提示词", () => {
+  it("Kling 不加这一句:@audioN 是 Seedance 的语法,硬写会污染提示词", () => {
     expect(audioAnchor(1, "kling-o3-ref")).toBe("")
   })
 
@@ -74,15 +74,20 @@ describe("音频锚定", () => {
 
   it("锚定句放在提示词最前面,原文不动", () => {
     const merged = withAudioAnchor("女孩转身走向窗边", 1, "seedance-ref")
-    expect(merged.startsWith("背景BGM参考 @音频1")).toBe(true)
+    expect(merged.startsWith("背景BGM参考 @audio1")).toBe(true)
     expect(merged).toContain("女孩转身走向窗边")
   })
 })
 
 describe("手写的模型侧 token 检测", () => {
-  it("认出手写的 @图片N —— 那是转换产物,写了引用就失效", () => {
+  it("认出手写的 @imageN —— 那是转换产物,写了引用就失效", () => {
+    expect(handwrittenRefTokens("@image1 是女剑士")).toEqual(["@image1"])
+    expect(handwrittenRefTokens("@image 2 也算")).toEqual(["@image 2"])
+  })
+
+  it("历史的中文形式也要抓 —— 2026-08-07 之前教的是 @图片N,老提示词里还有", () => {
     expect(handwrittenRefTokens("@图片1 是女剑士")).toEqual(["@图片1"])
-    expect(handwrittenRefTokens("@图片 2 也算")).toEqual(["@图片 2"])
+    expect(handwrittenRefTokens("BGM 用 @音频1")).toEqual(["@音频1"])
   })
 
   it("认出 Kling / 其它族的 token", () => {
@@ -92,11 +97,11 @@ describe("手写的模型侧 token 检测", () => {
   })
 
   it("同一个 token 出现多次只报一次", () => {
-    expect(handwrittenRefTokens("@图片1 和 @图片1 又是 @图片1")).toEqual(["@图片1"])
+    expect(handwrittenRefTokens("@image1 和 @image1 又是 @image1")).toEqual(["@image1"])
   })
 
   it("多个不同 token 全部列出", () => {
-    expect(handwrittenRefTokens("@图片1 对上 @图片2")).toEqual(["@图片1", "@图片2"])
+    expect(handwrittenRefTokens("@image1 对上 @image2")).toEqual(["@image1", "@image2"])
   })
 
   it("正常的 @资产名 不误报 —— 这才是该写的形式", () => {
@@ -111,9 +116,8 @@ describe("手写的模型侧 token 检测", () => {
 })
 
 describe("各模型的锚定语法(写错就等于没引用)", () => {
-  it("Seedance 2.0 用 @图片N,2.5 用 @imageN —— 两个变体不一样", () => {
-    // 2.0 沿用实测能出片的中文形式;2.5 是新接的,按官方文档
-    expect(refToken(1, "seedance-ref")).toBe("@图片1")
+  it("Seedance 两个版本统一用 @imageN(2026-08-07 按官方文档从 @图片N 改过来)", () => {
+    expect(refToken(1, "seedance-ref")).toBe("@image1")
     expect(refToken(2, "seedance-2.5-ref")).toBe("@image2")
   })
 
@@ -123,13 +127,12 @@ describe("各模型的锚定语法(写错就等于没引用)", () => {
   })
 
   it("不传模型时回落到 Seedance 2.0 的形式", () => {
-    expect(refToken(1, undefined)).toBe("@图片1")
+    expect(refToken(1, undefined)).toBe("@image1")
   })
 
-  it("音频锚定同理:2.5 用 @audioN,2.0 用 @音频N", () => {
+  it("音频锚定同理,两个版本都用 @audioN", () => {
     expect(audioAnchor(2, "seedance-2.5-ref")).toContain("@audio1")
-    expect(audioAnchor(2, "seedance-2.5-ref")).toContain("@audio2")
-    expect(audioAnchor(2, "seedance-ref")).toContain("@音频1")
+    expect(audioAnchor(2, "seedance-ref")).toContain("@audio2")
   })
 
   it("非 Seedance 不加音频锚定 —— 它们没有这个写法,硬写只是污染提示词", () => {
@@ -137,9 +140,8 @@ describe("各模型的锚定语法(写错就等于没引用)", () => {
     expect(audioAnchor(2, "minimax-h3-ref")).toBe("")
   })
 
-  it("2.5 生成的 token 不会被「手写 token」检测误报(它是系统转出来的)", () => {
-    // handwrittenRefTokens 只该抓人手写的中文 @图片N 和 <<<…>>>;
-    // @imageN 是 2.5 的正常产物,不该报
-    expect(handwrittenRefTokens("@image1 走过街道")).toEqual([])
+  it("素材名里带 image/图片 但不是 token 形式的不误报", () => {
+    expect(handwrittenRefTokens("@image_ref 是场景参考")).toEqual([])
+    expect(handwrittenRefTokens("@参考图片集 走过街道")).toEqual([])
   })
 })

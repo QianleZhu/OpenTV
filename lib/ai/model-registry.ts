@@ -111,7 +111,7 @@ export const MODEL_REGISTRY: ModelEntry[] = [
 
   // ── 生视频 ── 同一 /v1/videos/generations 端点靠 model 区分。i2v:image_urls 按位置定义帧
   //   (1 张=首帧,2 张=首帧+尾帧);ref:image_urls 是参考图(指导主体/风格)。不同 ref 模型的提示词
-  //   时长约束不同(见 durationRange)。提示词里的参考图引用(Seedance @图片N / Kling <<<image_N>>>)
+  //   时长约束不同(见 durationRange)。提示词里的参考图引用(Seedance @image片N / Kling <<<image_N>>>)
   //   写在内容 refTag 里、编译进提示词原样下发,节点不做拼接,故无需模型级语法元数据。
   //   注:Kling O3 用 image-to-video 端点,其 image_urls 是「参考图(非首/尾帧,风格/场景/元素参考)」,
   //   语义上就是参考图生视频,故归为 videoKind=ref。

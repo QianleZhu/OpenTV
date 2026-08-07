@@ -29,11 +29,9 @@ export function collectAssetRefs(prompt: string, assets: ScriptAsset[]): AssetRe
 }
 
 /// 参考图引用 token,按模型解析语法。**各家不一样,写错就等于没引用**:
-///   Seedance 2.0 = @图片N —— 沿用至今、实测能出片的形式(来源:仓库自带的
-///                 seedance2-skill 实践资料)。⚠️ 但 Evolink 官方文档写的是 @imageN,
-///                 两者大概都认(中文形式是国内实践惯例)。**没有实测前不要动它** ——
-///                 改了要真出一次片才知道,而那是花钱的。
-///   Seedance 2.5 = @imageN —— 新接的模型,按官方文档写(没有历史包袱要背)
+///   Seedance(2.0 / 2.5)= @imageN —— 按官方文档。曾经用的是中文 @图片N(来自仓库自带的
+///                 seedance2-skill 实践资料),2026-08-07 按文档统一改成英文形式。
+///                 手写的 @图片N 现在会被 handwrittenRefTokens 检出来提示。
 ///   Kling(kling-o3-image-to-video)= <<<image_N>>>
 ///             注意别照搬 reference-to-video 变体的 <<<element_N>>> —— 那是另一个端点
 ///   MiniMax H3 = Image N —— 它**没有**锚定语法,官方文档明确说不支持 @image1 这类写法,
@@ -41,8 +39,7 @@ export function collectAssetRefs(prompt: string, assets: ScriptAsset[]): AssetRe
 export function refToken(slot: number, model?: string): string {
   if (model?.startsWith("kling")) return `<<<image_${slot}>>>`
   if (model?.startsWith("minimax")) return `Image ${slot}`
-  if (model?.startsWith("seedance-2.5")) return `@image${slot}`
-  return `@图片${slot}`
+  return `@image${slot}`
 }
 
 /// 「资产图锚定」块 + 重写后的提示词(@资产名 → 按模型语法的引用 token)
@@ -66,15 +63,13 @@ export function refUrls(refs: AssetRef[]): string[] {
 
 /// 音频锚定:接了音频节点时,在提示词前面点明这几段音频是干什么用的。
 /// 光把 audio_urls 传过去,模型不一定知道该拿它当 BGM 还是当音效参考——Seedance 的
-/// 官方用法是提示词里显式写「背景BGM参考 @音频1」(中文语法,与 @图片N 同族)。
+/// 官方用法是提示词里显式写「背景BGM参考 @audio1」(与 @imageN 同族)。
 ///
-/// 只对 Seedance 加这一句:@音频N 是它的语法,Kling 没有对应写法,硬写反而污染提示词
+/// 只对 Seedance 加这一句:@audioN 是它的语法,Kling 没有对应写法,硬写反而污染提示词
 /// (URL 照旧下发,模型自己怎么用是它的事)。
 export function audioAnchor(count: number, model?: string): string {
   if (count <= 0 || (model && !model.startsWith("seedance"))) return ""
-  // 2.5 按官方文档用 @audioN;2.0 沿用实测可用的 @音频N(同 refToken 的取舍)
-  const audioToken = (i: number) => (model?.startsWith("seedance-2.5") ? `@audio${i}` : `@音频${i}`)
-  const tokens = Array.from({ length: count }, (_, i) => audioToken(i + 1)).join("、")
+  const tokens = Array.from({ length: count }, (_, i) => `@audio${i + 1}`).join("、")
   return `背景BGM参考 ${tokens}(保持其节奏与情绪,不要另配音乐)`
 }
 
@@ -84,15 +79,17 @@ export function withAudioAnchor(prompt: string, count: number, model?: string): 
   return anchor ? `${anchor}\n\n${prompt}` : prompt
 }
 
-/// 提示词里有没有**手写的模型侧 token**(@图片N / <<<image_N>>> / Image N)。
+/// 提示词里有没有**手写的模型侧 token**(@imageN / @图片N / <<<image_N>>> …)。
 ///
 /// 这是个静默故障:那些 token 是 anchorPrompt 从 @资产名 转出来的**产物**,
-/// 不是输入。人(或 Agent)自己写 @图片1 的话,collectAssetRefs 找的是 @资产名 ——
+/// 不是输入。人(或 Agent)自己写 @image1 的话,collectAssetRefs 找的是 @资产名 ——
 /// 一个引用都匹配不到 → 参考图不会下发 → 模型看不到任何参考图,
 /// 而手写的编号也和实际下发顺序毫无关系。报错才能让人发现,不然只会觉得「模型不听话」。
 export function handwrittenRefTokens(prompt: string): string[] {
   const found = new Set<string>()
-  for (const m of prompt.matchAll(/@图片\s*\d+/g)) found.add(m[0])
+  // 英文形式(现在的正式语法)和历史的中文形式都要抓 —— 两种手写都会让引用失效
+  for (const m of prompt.matchAll(/@(?:image|video|audio)\s*\d+/gi)) found.add(m[0])
+  for (const m of prompt.matchAll(/@(?:图片|视频|音频)\s*\d+/g)) found.add(m[0])
   for (const m of prompt.matchAll(/<<<\s*(?:image|element|video)_\d+\s*>>>/gi)) found.add(m[0])
   return [...found]
 }

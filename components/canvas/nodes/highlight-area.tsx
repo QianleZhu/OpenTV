@@ -15,11 +15,12 @@ function esc(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-/// 把文本中的 @资产名 / @图片N / @视频N / @音频N 渲染成高亮 span(按名长优先,避免子串抢占)
+/// 把文本中的 @资产名 / @imageN / @videoN / @audioN(及历史的中文形式)渲染成高亮 span(按名长优先,避免子串抢占)
 export function renderHighlighted(text: string, names: string[]) {
   if (!text) return null
   const valid = [...new Set(names.filter(Boolean))].sort((a, b) => b.length - a.length)
   const parts = [
+    "@(?:image|video|audio)\\d+",
     "@图片\\d+",
     "@视频\\d+",
     "@音频\\d+",
@@ -27,8 +28,13 @@ export function renderHighlighted(text: string, names: string[]) {
   ]
   const re = new RegExp(`(${parts.join("|")})`, "g")
   const set = new Set(valid)
+  // 位置引用的两种形式:现在的英文(@image1)和历史的中文(@图片1)。
+  // **这里和上面 split 用的 parts 必须同步** —— 只加一处的话正则切出来了、
+  // 判断又不认,结果一个都不高亮(踩过)
   const isRef = (p: string) =>
-    /^@(图片|视频|音频)\d+$/.test(p) || (p.startsWith("@") && set.has(p.slice(1)))
+    /^@(?:image|video|audio)\d+$/i.test(p) ||
+    /^@(?:图片|视频|音频)\d+$/.test(p) ||
+    (p.startsWith("@") && set.has(p.slice(1)))
   return (
     <>
       {text.split(re).map((p, i) =>

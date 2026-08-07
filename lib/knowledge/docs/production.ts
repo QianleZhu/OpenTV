@@ -9,7 +9,7 @@ export const productionDocs: BuiltinDoc[] = [
     category: "workflow",
     tags: ["15s", "Seedance", "实战"],
     attribution:
-      "@图片N 参考机制部分蒸馏自仓库内 .claude/skills/seedance2-skill(MIT,jnMetaCode);具体提示词成品未收录。",
+      "@imageN 参考机制部分蒸馏自仓库内 .claude/skills/seedance2-skill(MIT,jnMetaCode);具体提示词成品未收录。",
     sortOrder: 10,
     body: `## 硬边界
 
@@ -35,7 +35,7 @@ export const productionDocs: BuiltinDoc[] = [
 
 ---
 
-## @图片N 参考机制
+## @imageN 参考机制
 
 参考图在提示词里用锚定行引用。要点:
 

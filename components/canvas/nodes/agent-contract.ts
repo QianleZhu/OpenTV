@@ -191,14 +191,14 @@ async function mediaContext(kind: "image" | "video", { node, rf, projectId }: No
   const inputs = inputsOf(node, rf)
   if (inputs.length) {
     // 规则写在名字**旁边**,不是塞在别处:Agent 每轮都读这段快照,
-    // 而「写 @真名、别自己写 @图片N」这条一旦漏掉,引用会静默失效(见下)
+    // 而「写 @真名、别自己写 @imageN」这条一旦漏掉,引用会静默失效(见下)
     lines.push(
       `接收的输入(连线,下面这些名字就是可用的引用名):\n${inputs.join("\n")}`,
       `引用规则:写成「好读的称呼 + 紧跟 @真名」,如「绛线 @${firstRefName(node, rf) ?? "资产名"} 后脚压低」——` +
         `只写长名满篇读不下去,只写称呼又不算引用。` +
-        `**绝对不要自己写 @图片1 / @图片N** —— 系统会按所选模型把 @名字 自动转成对应语法` +
-        `(Seedance=@图片N、Kling=<<<image_N>>>、MiniMax=正文里的 Image N);` +
-        `你手写 @图片N 会让系统找不到任何引用,参考图根本不会被下发。` +
+        `**绝对不要自己写 @image1 / @imageN** —— 系统会按所选模型把 @名字 自动转成对应语法` +
+        `(Seedance=@imageN、Kling=<<<image_N>>>、MiniMax=正文里的 Image N);` +
+        `你手写 @imageN 会让系统找不到任何引用,参考图根本不会被下发。` +
         `而且**每次提到这个素材都要带 @名字**,不能只在开头声明一次 —— 后面段落里裸写名字不算引用。`,
     )
   }
@@ -226,7 +226,7 @@ async function mediaOutput(
 
 /// 节点的输入参考图 = 固化的源图(seedUrl,画面推演/图生图用)+ 连线进来的图片节点。
 /// 和 media-node.tsx 里生成时组装 imageUrls 的口径一致(顺序也一致),
-/// 否则 Agent 数的「@图片2」和实际下发的第 2 张不是同一张
+/// 否则 Agent 数的「@image2」和实际下发的第 2 张不是同一张
 function mediaInputs({ node, rf }: NodeAgentArgs): { url: string; label: string }[] {
   const d = (node.data ?? {}) as MediaData & { seedUrl?: string; seedName?: string }
   const seed = d.seedUrl ? [{ url: d.seedUrl, label: d.seedName ?? "源图" }] : []

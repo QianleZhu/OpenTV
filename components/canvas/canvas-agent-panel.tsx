@@ -186,7 +186,7 @@ export function CanvasAgentPanel({
         break
       }
 
-      // 参考图在前、产出在后 —— 和提示词里 @图片N 的顺序一致
+      // 参考图在前、产出在后 —— 和提示词里 @imageN 的顺序一致
       const refs = contract.getInputs ? await contract.getInputs({ node, rf, projectId }).catch(() => []) : []
       const usable = refs.slice(0, Math.min(budget, MAX_REFS_PER_NODE))
       if (refs.length > usable.length) truncated = true
