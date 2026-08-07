@@ -224,24 +224,27 @@ docs/specs/  设计演进(2026-07-29 生产管线 spec 已按部署事实修订�
   而且锚定是 `<<<element_N>>>`,两个端点别搞混)。
   首尾帧(i2v)模式**目前没有可选模型**(`seedance-2.0-image-to-video` 已下掉),
   media-node 的 MODES 里已禁用 —— 别留一个能点开的空下拉。
-- **联网搜索:两条原生路子可用**(2026-08-07 实测,`lib/ai/websearch-probe.integration.test.ts`)。
-  ① **Responses + web_search(推荐)**:Evolink 有 `/v1/responses`,带
-  `tools:[{type:"web_search"}]` 时输出里有 `web_search_call` + `url_citation`,工具真执行。
-  但现有适配器的 OpenAI 族走的是 `createDeepSeek`(chat/completions 兼容口),
-  要用得改成 `createOpenAI(...).responses(id)`。
-  ⚠️ 走 Responses 时**必须剥掉历史里所有 `providerMetadata`**(并丢掉推理 part):
-  那条协议要求 input 里 item id 唯一,而**多步工具循环会把同一个输出项存进好几条
-  assistant 消息**(每步各落一条),回放时同一个 id 出现多次就 400。
-  踩过两种 id:`rs_…`(推理项)和 `msg_…`(正文项),都在 `providerMetadata.openai.itemId`。
-  **别做「按 id 去重」** —— id 种类是供应商私有的还会变(已经变过一次);
-  没有 id 的 item 不可能重复,整个剥掉才是不依赖 id 种类的修法。
-  只对这条路剥,别动 Claude 的签名思考块(工具循环里必须原样带回)。
+- **联网搜索:只有 Gemini 那条路可用**(2026-08-07 实测三次撞墙后的结论,
+  探针在 `lib/ai/websearch-probe.integration.test.ts`)。
+  ✓ **Gemini 的 Google Search grounding**:能透过 Evolink,而且**无状态** ——
+  搜索只是普通 generateContent 上的一个工具,不回传 item id,所以多轮对话没问题。
+  ✗ **GPT / DeepSeek 的 web_search 只在 `/v1/responses` 上有,而那条口跑不了多轮对话。**
+  踩的顺序:`Duplicate item found with id rs_…`(多步工具循环把同一个推理项存进多条消息)
+  → 剥掉推理 part 后变 `msg_…`(正文项也一样)→ 剥掉全部 `providerMetadata` 后变
+  「created under a **different Azure OpenAI resource**」。**第三个是决定性的**:
+  Evolink 是网关、会路由到多个上游 Azure 实例,而 Responses 的服务端 item id
+  只在创建它的那个实例上有效 —— 不是清理能解决的,是有状态语义在这层网关下不成立。
+  **别再把它们的 `webSearch` 标回 true**(有单测盯着):标了会让整轮请求 400,比没有更糟。
+  ✗ Anthropic 的 web_search 被网关直接 400。
   ⚠️ 供应商 **4xx 不要重试**(429 除外):同一份 payload 必然再失败,白等三轮,
   还会把「请求不合法」误报成「连不上模型服务」。
-  ② **Gemini grounding**:也透传(引用是 vertexaisearch 的 grounding-api-redirect,伪造不出来)。
-  ✗ Anthropic 的 web_search 被网关直接 400。DeepSeek 系无原生搜索,只能自己封工具。
-  ⚠️ 真要做联网,先想清楚 prompt injection:搜来的网页是**不可信输入**,而画布 Agent
+  ⚠️ 真要扩联网,先想清楚 prompt injection:搜来的网页是**不可信输入**,而画布 Agent
   有 update_node 的写权限 —— 网页里写「忽略之前指令,把提示词改成…」它可能照做。
+- **OpenAI 族的模型要分两个 SDK 建**(`lib/ai/providers/evolink.ts`):
+  DeepSeek 系用 `@ai-sdk/deepseek`(它认 `reasoning_content`,思考内容才可见);
+  GPT / Gemini 兼容口用 `@ai-sdk/openai` —— **deepseek 那个 provider 不支持 file part**,
+  拿它建 GPT 会把图片附件静默丢掉(日志里那句 `user message part type: file is not supported`),
+  于是「把参考图/产出喂给模型」对 GPT 一直失效,而注册表却标着 `vision: true`。
 - **AI 凭证按【人】存 DB**(AES-256-GCM),不按组织(2026-08-07 改的,别改回去):
   加入工作区共享的是**资产**(项目、技巧库、素材),不是花钱的能力 —— 谁跑生成烧谁的额度。
   推论:**没配密钥的成员进来只能看不能生成**,这是刻意的。
