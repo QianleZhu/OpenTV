@@ -15,7 +15,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
 import type { UIMessage } from "ai"
-import { ArrowUp, Check, Loader2, Sparkles } from "lucide-react"
+import { ArrowUp, Check, Loader2 } from "lucide-react"
+import { BrandMark } from "@/components/brand-mark"
 import { cn } from "@/lib/utils"
 import { sceneSchema, type Character, type Scene } from "@/lib/video-dsl/schema"
 import { useNdjsonRun } from "./use-ndjson-run"
@@ -297,7 +298,8 @@ export function WorkflowAgentPanel({
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
-        <Sparkles className="h-3.5 w-3.5 text-vermilion" />
+        {/* 真品牌标,不是 lucide 的装饰图标 */}
+        <BrandMark className="h-3.5 w-3.5 text-ink" />
         <span className="text-sm font-semibold tracking-tight text-ink">Agent</span>
         <span className="ml-auto text-[11px] text-muted-foreground">聊成熟了它才开工</span>
       </div>

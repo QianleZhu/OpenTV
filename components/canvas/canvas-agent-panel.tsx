@@ -20,7 +20,6 @@ import {
   Plus,
   ScrollText,
   SlidersHorizontal,
-  Sparkles,
   Square,
   SquarePen,
   Video,
@@ -44,6 +43,7 @@ import {
   ModelMenu,
   AgentConfigModal,
   ChatSkeleton,
+  ThinkingDots,
 } from "./agent-chat-ui"
 
 /// 服务端错误体是 {error:"…"};AI SDK 把响应原文塞进 Error.message,这里剥出来给人看
@@ -547,7 +547,12 @@ export function CanvasAgentPanel({
   const lastMsg = messages[messages.length - 1]
   const lastAssistantHasText =
     lastMsg?.role === "assistant" && lastMsg.parts.some((p) => p.type === "text" && p.text.trim().length > 0)
-  const showAgentNotice = !!agentNotice && busy && !lastAssistantHasText
+  // 「在想」= 已经发出去但还没有任何正文回来。**不能只在有 agentNotice 时才显示** ——
+  // 那个 notice 只有抽帧之类的特定环节才会设,平时是 null,于是发完消息界面一片空白,
+  // 用户不知道到底发出去没有(模型开始吐字前可能要好几秒)
+  // 名字别叫 thinking —— 那个已经是「模型深度思考开关」了,撞名会很难读
+  const awaitingReply = busy && !lastAssistantHasText
+  const showAgentNotice = !!agentNotice && awaitingReply
   const isEmpty = !loading && messages.length === 0
 
   return (
@@ -555,8 +560,9 @@ export function CanvasAgentPanel({
       {/* header */}
       <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-background ring-1 ring-foreground/[0.03]">
-            <Sparkles className="h-4 w-4 text-vermilion" />
+          {/* 顶栏头像:真品牌标,不是 lucide 的装饰图标 */}
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-background text-ink ring-1 ring-foreground/[0.03]">
+            <BrandMark className="h-3.5 w-3.5" />
           </span>
           <div className="leading-tight">
             <div className="text-sm font-medium text-ink">画布助手</div>
@@ -633,10 +639,23 @@ export function CanvasAgentPanel({
             ))
           )}
 
-          {showAgentNotice && (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              {agentNotice}
+          {/* 发出去了但还没回字:占一行「在想」。有具体环节说明(如抽帧)就说那个,
+              否则就是通用的思考态 —— 关键是**必须有东西动**,让人知道消息进去了 */}
+          {awaitingReply && (
+            <div className="flex gap-2.5">
+              <span className="mt-0.5 flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-full border border-border bg-accent text-ink">
+                <BrandMark className="h-3 w-3" />
+              </span>
+              <div className="flex min-w-0 flex-1 items-center gap-2 pt-1 text-xs text-muted-foreground">
+                {showAgentNotice ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    {agentNotice}
+                  </>
+                ) : (
+                  <ThinkingDots />
+                )}
+              </div>
             </div>
           )}
 

@@ -22,7 +22,6 @@ import {
   Loader2,
   Play,
   SlidersHorizontal,
-  Sparkles,
   RotateCcw,
   Workflow,
   Wrench,
@@ -37,6 +36,7 @@ import {
   type AgentConfigData,
   type AgentToolName,
 } from "@/lib/agent/config"
+import { BrandMark } from "@/components/brand-mark"
 import { cn } from "@/lib/utils"
 import { UserAvatar } from "@/components/auth/user-avatar"
 
@@ -260,8 +260,9 @@ export function MessageRow({
 
   return (
     <div className="group flex gap-2.5">
+      {/* 助手头像用真品牌标(V 字标),不是 lucide 的 Sparkles —— 那是装饰图标 */}
       <span className="mt-0.5 flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-full border border-border bg-accent text-ink">
-        <Sparkles className="h-3.5 w-3.5" />
+        <BrandMark className="h-3 w-3" />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         {message.parts.map((part, i) => {
@@ -780,5 +781,23 @@ export function ChatSkeleton() {
         <div className="h-9 w-1/2 animate-pulse rounded-2xl rounded-br-md bg-muted" />
       </div>
     </div>
+  )
+}
+
+/// 「在想」动效:三个点依次呼吸。比转圈更像「在思考」,也更安静 ——
+/// 转圈容易被读成「卡住了」
+export function ThinkingDots() {
+  return (
+    <span className="flex items-center gap-1" role="status" aria-label="正在思考">
+      {[0, 1, 2].map((i) => (
+        <motion.span
+          key={i}
+          className="h-1.5 w-1.5 rounded-full bg-muted-foreground/60"
+          animate={{ opacity: [0.25, 1, 0.25] }}
+          transition={{ duration: 1.1, repeat: Infinity, delay: i * 0.18, ease: "easeInOut" }}
+        />
+      ))}
+      <span className="ml-1 text-xs text-muted-foreground">在想…</span>
+    </span>
   )
 }
