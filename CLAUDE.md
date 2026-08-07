@@ -193,11 +193,13 @@ docs/specs/  设计演进(2026-07-29 生产管线 spec 已按部署事实修订�
   深度推理模型(deepseek-v4-pro)思考期间非流式连接零字节,网关 ~60s idle 掐 socket
   (「other side closed」,无状态码,重试必死)。两侧的 llmObject 都已改。
 - 不下发 temperature(推理型模型只认默认值,显式传会 400)。
-- **联网搜索:只有 Gemini 那条路通**(2026-08-07 实测,`lib/ai/websearch-probe.integration.test.ts`)。
-  Gemini 的 Google Search grounding 能透过 Evolink(引用回来的是 vertexaisearch 的
-  grounding-api-redirect,伪造不出来);Anthropic 的 web_search 被网关直接 400。
-  OpenAI 的 web_search 走 Responses API,和现有 chat/completions 适配器不是一条路,没测。
-  想让 DeepSeek 之类也能搜,得自己封 web_search 工具。
+- **联网搜索:两条原生路子可用**(2026-08-07 实测,`lib/ai/websearch-probe.integration.test.ts`)。
+  ① **Responses + web_search(推荐)**:Evolink 有 `/v1/responses`,带
+  `tools:[{type:"web_search"}]` 时输出里有 `web_search_call` + `url_citation`,工具真执行。
+  但现有适配器的 OpenAI 族走的是 `createDeepSeek`(chat/completions 兼容口),
+  要用得改成 `createOpenAI(...).responses(id)`。
+  ② **Gemini grounding**:也透传(引用是 vertexaisearch 的 grounding-api-redirect,伪造不出来)。
+  ✗ Anthropic 的 web_search 被网关直接 400。DeepSeek 系无原生搜索,只能自己封工具。
   ⚠️ 真要做联网,先想清楚 prompt injection:搜来的网页是**不可信输入**,而画布 Agent
   有 update_node 的写权限 —— 网页里写「忽略之前指令,把提示词改成…」它可能照做。
 - **AI 凭证按【人】存 DB**(AES-256-GCM),不按组织(2026-08-07 改的,别改回去):

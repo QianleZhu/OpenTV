@@ -9,16 +9,19 @@
 //   RUN_WEBSEARCH_PROBE=1 npm test -- websearch-probe
 //
 // ── 2026-08-07 实测结论 ──────────────────────────────────────────────
+//   · **OpenAI / Responses + web_search:透传成功,而且是最好的一条路。**
+//     Evolink 有 /v1/responses(HTTP 200,回真的 response 对象),带
+//     tools:[{type:"web_search"}] 时输出里同时出现 web_search_call(工具真执行了)
+//     和 url_citation(真引用回来了)。
 //   · **Gemini(Google Search grounding):透传成功。** 引用里回来的是
 //     vertexaisearch.cloud.google.com/grounding-api-redirect/… —— 这个 URL
 //     只可能来自真实 grounding,伪造不出来。
 //   · **Anthropic(web_search):不透传。** Evolink 直接回 HTTP 400
 //     (AI_APICallError: Bad Request),请求就没被接受。
-//   · OpenAI 系没测:它的 web_search 走 Responses API,而这里的适配器建在
-//     chat/completions 上,是另一条路,要测得先改适配器。
 //
-// 所以要做联网,当下唯一可用的原生路子是 **Gemini**;想让 DeepSeek 之类也能搜,
-// 得自己封一个 web_search 工具(接搜索 API)。
+// 注意:现有适配器的 OpenAI 族走的是 createDeepSeek(chat/completions 兼容口),
+// 要用 Responses 得改成 createOpenAI(...).responses(id) —— SDK 有这个方法。
+// DeepSeek 系没有原生搜索,想让它也能搜只能自己封 web_search 工具。
 // ─────────────────────────────────────────────────────────────────────
 //
 // 判读方式:**看有没有真的发生工具调用 + 有没有引用回来**,不看回答内容。
@@ -138,6 +141,77 @@ d("原生联网搜索透传探测(需 RUN_WEBSEARCH_PROBE=1,会花钱)", () => {
         report("Gemini grounding", result.text, result.sources, result.toolCalls)
       } catch (e) {
         console.log("\n── Gemini grounding ── 请求被拒 = 网关不透传:", (e as Error).message.slice(0, 200))
+      } finally {
+        await prisma.$disconnect()
+      }
+    },
+    120_000,
+  )
+
+  // Evolink 到底有没有 /v1/responses 这个端点?这是「能不能用 Responses 格式」的前提。
+  // 直接打裸 HTTP:不经过 SDK,状态码就是答案(404=没这个端点,400=有但参数不对,200=通)
+  it(
+    "Evolink 有没有 /v1/responses 端点",
+    async () => {
+      const { credentials, prisma } = await loadDeps()
+      const base = (credentials.chatBaseUrl || "https://direct.evolink.ai").replace(/\/$/, "")
+      try {
+        const res = await fetch(`${base}/v1/responses`, {
+          method: "POST",
+          headers: { "content-type": "application/json", Authorization: `Bearer ${credentials.apiKey}` },
+          body: JSON.stringify({ model: "gpt-5.1", input: "ping" }),
+        })
+        const body = await res.text()
+        console.log(`\n── /v1/responses ──`)
+        console.log("HTTP", res.status)
+        console.log("响应:", body.slice(0, 500))
+        console.log(
+          "→ 判读:",
+          res.ok
+            ? "**端点可用,Responses 格式能走**"
+            : res.status === 404
+              ? "端点不存在 —— Evolink 没开 Responses"
+              : `端点存在但这次被拒(${res.status}),看上面响应里的原因`,
+        )
+      } finally {
+        await prisma.$disconnect()
+      }
+    },
+    60_000,
+  )
+
+  // 关键一问:Responses 这条路上 web_search 能不能用?
+  // /v1/responses 通不代表工具也通 —— 服务端工具要网关真的去执行搜索
+  it(
+    "Responses + web_search",
+    async () => {
+      const { credentials, prisma } = await loadDeps()
+      const base = (credentials.chatBaseUrl || "https://direct.evolink.ai").replace(/\/$/, "")
+      try {
+        const res = await fetch(`${base}/v1/responses`, {
+          method: "POST",
+          headers: { "content-type": "application/json", Authorization: `Bearer ${credentials.apiKey}` },
+          body: JSON.stringify({
+            model: "gpt-5.1",
+            input: QUERY,
+            tools: [{ type: "web_search" }],
+          }),
+        })
+        const body = await res.text()
+        console.log(`\n── Responses + web_search ──`)
+        console.log("HTTP", res.status)
+        // 判读依据:输出里有没有 web_search 调用项 / 有没有 url_citation 注解
+        const searched = body.includes("web_search_call") || body.includes("url_citation")
+        console.log("出现 web_search_call / url_citation:", searched)
+        console.log("响应片段:", body.slice(0, 700))
+        console.log(
+          "→ 判读:",
+          res.ok && searched
+            ? "**透传成功,真的搜了**"
+            : res.ok
+              ? "请求通了但没发生搜索(工具被忽略)"
+              : `被拒(${res.status})`,
+        )
       } finally {
         await prisma.$disconnect()
       }
