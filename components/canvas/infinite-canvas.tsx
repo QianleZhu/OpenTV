@@ -34,6 +34,14 @@ export type CanvasGraph = {
   viewport?: { x: number; y: number; zoom: number }
 }
 
+/// Agent 侧栏宽度。下限保证输入框和 chips 还排得开,上限别把画布挤没了
+const AGENT_WIDTH_MIN = 320
+const AGENT_WIDTH_MAX = 720
+const AGENT_WIDTH_DEFAULT = 384
+const AGENT_WIDTH_KEY = "opentv.canvas.agentWidth"
+
+const clampAgentWidth = (w: number) => Math.min(AGENT_WIDTH_MAX, Math.max(AGENT_WIDTH_MIN, Math.round(w)))
+
 export function InfiniteCanvas(props: {
   projectId: string
   projectName: string
@@ -61,6 +69,24 @@ function CanvasInner({
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>((initialGraph.nodes as Node[]) ?? [])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>((initialGraph.edges as Edge[]) ?? [])
   const [agentOpen, setAgentOpen] = useState(true)
+  // 侧栏宽度:先用默认值渲染,挂载后再读 localStorage —— 服务端没有 window,
+  // 直接在 useState 里读会让首屏和客户端不一致(hydration 报错)
+  const [agentWidth, setAgentWidth] = useState(AGENT_WIDTH_DEFAULT)
+  const [resizing, setResizing] = useState(false)
+  useEffect(() => {
+    // 异步一跳再 setState:effect 体内同步 setState 有 lint 规则拦(会引发级联渲染)。
+    // 不在 useState 初值里读 localStorage —— 那会让服务端渲染出的宽度和客户端不一致
+    const t = setTimeout(() => {
+      const saved = Number(window.localStorage.getItem(AGENT_WIDTH_KEY))
+      if (Number.isFinite(saved) && saved > 0) setAgentWidth(clampAgentWidth(saved))
+    }, 0)
+    return () => clearTimeout(t)
+  }, [])
+  useEffect(() => {
+    // 拖动过程中不写,松手才存:mousemove 很密,每帧写一次 localStorage 是同步 IO
+    if (resizing) return
+    window.localStorage.setItem(AGENT_WIDTH_KEY, String(agentWidth))
+  }, [resizing, agentWidth])
   const [assetLibOpen, setAssetLibOpen] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null)
@@ -508,18 +534,40 @@ function CanvasInner({
         </div>
       )}
 
-      {/* 右侧可收起 Agent 侧栏 */}
+      {/* 右侧可收起、**可拖宽**的 Agent 侧栏。
+          宽度记在 localStorage:聊长文和只问一句话需要的宽度完全不同,
+          每次进画布都要重新拖一遍太烦 */}
       <AnimatePresence initial={false}>
         {agentOpen && (
           <motion.aside
             key="agent"
             initial={{ width: 0 }}
-            animate={{ width: 384 }}
+            // 拖动中不给动画:spring 会追着指针慢半拍,手感发黏
+            animate={{ width: agentWidth }}
             exit={{ width: 0 }}
-            transition={{ type: "spring", stiffness: 320, damping: 34 }}
+            transition={resizing ? { duration: 0 } : { type: "spring", stiffness: 320, damping: 34 }}
             className="relative h-full shrink-0 overflow-hidden border-l border-border bg-card"
           >
-            <div className="absolute inset-y-0 right-0 w-[384px]">
+            {/* 拖宽把手:压在左边框上。做宽一点(可点区 8px)但视觉只有 1px 边框 */}
+            <div
+              onPointerDown={(e) => {
+                e.preventDefault()
+                e.currentTarget.setPointerCapture(e.pointerId)
+                setResizing(true)
+              }}
+              onPointerMove={(e) => {
+                if (!resizing) return
+                // 面板贴右边缘:宽度 = 视口右边到指针的距离
+                setAgentWidth(clampAgentWidth(window.innerWidth - e.clientX))
+              }}
+              onPointerUp={(e) => {
+                e.currentTarget.releasePointerCapture(e.pointerId)
+                setResizing(false)
+              }}
+              className="absolute inset-y-0 left-0 z-20 w-2 -translate-x-1/2 cursor-col-resize"
+              title="拖动调整宽度"
+            />
+            <div className="absolute inset-y-0 right-0" style={{ width: agentWidth }}>
               <CanvasAgentPanel
                 projectId={projectId}
                 selectedNodeIds={selectedNodeIds}

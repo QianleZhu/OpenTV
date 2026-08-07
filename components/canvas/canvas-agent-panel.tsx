@@ -26,8 +26,6 @@ import {
   Video,
   X,
   FileText,
-  Clapperboard,
-  UserRound,
   Wand2,
 } from "lucide-react"
 
@@ -61,12 +59,6 @@ function serverErrorText(error: unknown): string {
 
 type Attachment = FileUIPart & { uploading?: boolean }
 type SkillRef = { id: string; name: string; category?: string }
-
-const SUGGESTIONS = [
-  { icon: FileText, label: "帮我写一版剧本" },
-  { icon: Clapperboard, label: "拆成分镜脚本" },
-  { icon: UserRound, label: "设计一个角色" },
-]
 
 /// 一次最多引用几个节点。上限不是怕模型读不下,是怕**序列化太贵**:
 /// 每个媒体节点都要拉图、视频还要跑 ffmpeg 抽关键帧。6 个够覆盖一条 15 秒片子的全部镜头。
@@ -567,7 +559,7 @@ export function CanvasAgentPanel({
           </span>
           <div className="leading-tight">
             <div className="text-sm font-medium text-ink">画布助手</div>
-            <div className="text-[11px] text-muted-foreground">Agent · Beta</div>
+            <div className="text-[11px] text-muted-foreground">创作助手</div>
           </div>
         </div>
         <div className="flex items-center gap-0.5">
@@ -604,29 +596,31 @@ export function CanvasAgentPanel({
           {loading ? (
             <ChatSkeleton />
           ) : isEmpty ? (
-            <div className="flex flex-col items-center justify-center px-2 pt-10 text-center">
+            <div className="flex flex-col items-center justify-center px-4 pt-16 text-center">
+              {/* 品牌标 + 字标。不摆示例按钮:那三条谁都点不了第二次,
+                  而且它们暗示「只能做这三件事」,反而把想象力框住了 */}
               <div className="relative">
                 <div aria-hidden className="absolute inset-0 -z-10 rounded-full bg-vermilion/10 blur-2xl" />
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-background shadow-sm ring-1 ring-foreground/[0.03]">
-                  <Sparkles className="h-5 w-5 text-vermilion" strokeWidth={1.75} />
-                </div>
+                <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-ink text-paper shadow-sm">
+                  <Sparkles className="h-5 w-5" strokeWidth={1.75} />
+                </span>
               </div>
-              <p className="mt-4 text-sm font-medium text-ink">从一句话开始</p>
-              <p className="mt-1.5 max-w-[15rem] text-xs leading-relaxed text-muted-foreground">
-                说出想法,我会帮你在画布上创作。输入 <span className="font-mono text-ink">/</span> 可引用技巧库。试试:
+              <p className="mt-5 font-heading text-lg font-semibold tracking-tight text-ink">OpenTV</p>
+
+              <div className="mt-6 max-w-[17rem] space-y-3 text-[13px] leading-[1.9] text-muted-foreground">
+                <p className="text-ink">好片子始于一个具体的画面，不是一个漂亮的想法。</p>
+                <p>
+                  说出你看见的东西 —— 光从哪来、谁在画面里、
+                  <br />
+                  哪一秒不对劲。
+                </p>
+                <p className="text-muted-foreground/80">剩下的，我们一起把它拍出来。</p>
+              </div>
+
+              <div className="mt-8 h-px w-10 bg-border" />
+              <p className="mt-4 text-[11px] leading-relaxed text-muted-foreground/70">
+                输入 <span className="font-mono text-ink">/</span> 引用技巧库 · 点中节点让我读它
               </p>
-              <div className="mt-5 flex w-full flex-col gap-2">
-                {SUGGESTIONS.map(({ icon: Icon, label }) => (
-                  <button
-                    key={label}
-                    onClick={() => setInput(label)}
-                    className="flex w-full items-center gap-2.5 rounded-xl border border-border bg-background/60 px-3 py-2.5 text-left text-xs text-foreground/80 transition-colors hover:border-foreground/20 hover:text-ink"
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                    {label}
-                  </button>
-                ))}
-              </div>
             </div>
           ) : (
             messages.map((m, i) => (

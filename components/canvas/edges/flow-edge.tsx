@@ -7,11 +7,13 @@
 // 但也不能让它一直跟着鼠标——那样越靠近它越躲开,永远点不到。所以「出现时取一次指针位置」。
 
 import { memo, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react"
-import { EdgeLabelRenderer, getBezierPath, useReactFlow, type EdgeProps } from "@xyflow/react"
+import { EdgeLabelRenderer, getBezierPath, useReactFlow, useStore, type EdgeProps } from "@xyflow/react"
 import { Scissors } from "lucide-react"
 
 export const FlowEdge = memo(function FlowEdge({
   id,
+  source,
+  target,
   sourceX,
   sourceY,
   targetX,
@@ -35,6 +37,15 @@ export const FlowEdge = memo(function FlowEdge({
   // 之后沿线移动(还在线上、不触发 leave)指针就飘离了按钮,于是线被规则挡住不收、
   // 按钮又从没收到过 leave,连线永远卡在高亮态、剪刀也不消失。
   // 两个区域对称地各管自己的进出,就不可能卡住。
+  // 选中节点时,它的进线和出线一起高亮 —— 一眼看清「这个节点吃什么、喂给谁」。
+  // 用 useStore 取布尔值而不是 useNodes():后者任何节点变化(包括拖动时每一帧)
+  // 都会让每根线重渲;选择器返回原始布尔值时只在真的变了才重渲。
+  const linked = useStore((s) => {
+    const a = s.nodeLookup.get(source)
+    const b = s.nodeLookup.get(target)
+    return !!(a?.selected || b?.selected)
+  })
+
   const [overLine, setOverLine] = useState(false)
   const [overCut, setOverCut] = useState(false)
   const [hovered, setHovered] = useState(false)
@@ -76,13 +87,17 @@ export const FlowEdge = memo(function FlowEdge({
 
   return (
     <>
-      {/* 可见线:用墨色(与浅底相反),看得清;hover 变粗 */}
+      {/* 可见线:用墨色(与浅底相反),看得清。hover 或「端点被选中」都变粗 */}
       <path
         d={edgePath}
         fill="none"
-        style={{ stroke: "var(--foreground)", strokeWidth: hovered ? 3 : 1.5, transition: "stroke-width 0.15s" }}
+        style={{
+          stroke: hovered || linked ? "var(--vermilion)" : "var(--foreground)",
+          strokeWidth: hovered ? 3 : linked ? 2.5 : 1.5,
+          transition: "stroke-width 0.15s, stroke 0.15s",
+        }}
       />
-      {/* hover 流光 */}
+      {/* 流光只给 hover:选中态的线可能有好几根,全都跑流光会很吵 */}
       {hovered && (
         <path d={edgePath} fill="none" strokeLinecap="round" className="edge-glow" style={{ stroke: "var(--vermilion)", strokeWidth: 3 }} />
       )}
