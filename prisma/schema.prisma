@@ -221,6 +221,7 @@ model Organization {
   promptSkills PromptSkill[]
   styles      Style[]
   inviteLinks OrgInviteLink[]
+  knowledgeDocs KnowledgeDoc[]
 
   @@map("organization")
 }
@@ -944,4 +945,63 @@ model OrgInviteLink {
 
   @@index([organizationId, revokedAt])
   @@map("org_invite_link")
+}
+
+/// 资料库:视听语言、布光、剪辑、生图质感这类**可查阅的手艺资料**。
+///
+/// 和 PromptSkill 的分工别搞混:
+///   · PromptSkill 是**喂给 LLM** 的方法论(Agent read_skill 取全文,进提示词)
+///   · KnowledgeDoc 是**给人读**的资料(创作者自己翻,不进模型上下文)
+/// 同一块知识两边都可以有,但写法不同 —— 给模型的要可执行,给人的要能看懂来龙去脉。
+///
+/// organizationId 为 null = 平台内置(随产品出厂、所有工作区可读、用户不可改);
+/// 非 null = 该工作区自己加的。内置文档按 slug 幂等 upsert 种入,不会重复。
+model KnowledgeDoc {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  /// 稳定标识。内置文档靠它做幂等 upsert —— 改标题不会变成新的一篇
+  slug String @unique
+
+  /// null = 平台内置,所有人可读;非 null = 某个工作区私有
+  organizationId String?
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  /// 标题
+  title String
+
+  /// 一句话说明(列表卡片上显示)
+  summary String @default("")
+
+  /// 分类:见 lib/knowledge/categories.ts
+  category String @default("general")
+
+  /// 标签,用于筛选(如 15s、布光、景别)
+  tags String[] @default([])
+
+  /// 正文(Markdown)
+  body String
+
+  /// 来源署名。转述第三方材料时必须填(MIT 材料要求保留署名)
+  attribution String @default("")
+
+  /// builtin(随产品出厂)| user(工作区自己写的)
+  source String @default("user")
+
+  /// 列表里的排序权重,小的在前
+  sortOrder Int @default(100)
+
+  /// 谁加的(内置文档为 null)
+  createdById String?
+
+  createdAt DateTime @default(now())
+
+  updatedAt DateTime @updatedAt
+
+  /// 软删除。内置文档被工作区「隐藏」时也走这里
+  deletedAt DateTime?
+
+  @@index([organizationId, category])
+  @@map("knowledge_doc")
 }
