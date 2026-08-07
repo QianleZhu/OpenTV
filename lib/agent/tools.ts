@@ -6,6 +6,7 @@
 
 import { tool, type ToolSet } from "ai"
 import { z } from "zod"
+import { CHECK_STAGES, STAGE_LABEL, checklistFor } from "./checklists"
 
 export type AgentToolDeps = {
   /// 启用的工具名;缺省(undefined)= 全部启用。由 Agent 配置(可用工具开关)决定
@@ -65,6 +66,23 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
           .max(12),
       }),
       execute: async ({ todos }) => ({ ok: true, todos }),
+    }),
+    // 自检:把清单在**交付那一刻**重新拉到眼前。写进 system 的规则会被长对话稀释,
+    // 模型在第 8 轮时对第 1 轮的约束记得很淡;做成工具则是每次交付前重新过一遍。
+    self_check: tool({
+      description:
+        "交付前自检。传入你正要交付的内容所处的阶段,拿回该阶段的检查清单,然后**逐条**对照你刚写的东西给出结论(过 / 不过 + 具体在哪),不过的条目当场改掉再交付。别把清单原样复述给用户——用户要的是结论和改动。",
+      inputSchema: z.object({
+        stage: z
+          .enum(CHECK_STAGES)
+          .describe("script=剧本结构 / shots=分镜镜头语言 / prompt=生成提示词 / final=交付前总检"),
+      }),
+      execute: async ({ stage }) => ({
+        ok: true as const,
+        stage,
+        label: STAGE_LABEL[stage],
+        items: checklistFor(stage),
+      }),
     }),
   }
 

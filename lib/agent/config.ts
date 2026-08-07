@@ -4,11 +4,12 @@
 /// 可配置的工具名(与 buildAgentTools 的键一一对应)。
 /// 画布形态下 Agent = 创作对话顾问,不搭工作流 / 不建节点 / 不写内容库——那批旧工具已删。
 /// read_skill / read_skill_resource 是「恒开」的基础设施(不进配置开关),故不在此列。
-export type AgentToolName = "plan_todos"
+export type AgentToolName = "plan_todos" | "self_check"
 
 /// 工具目录:配置弹窗勾选用(名 + 展示名 + 一句说明)
 export const AGENT_TOOL_CATALOG: { name: AgentToolName; label: string; desc: string }[] = [
   { name: "plan_todos", label: "任务清单", desc: "列计划、逐项推进" },
+  { name: "self_check", label: "交付前自检", desc: "按阶段拉检查清单,逐条核对再交付" },
 ]
 
 export const ALL_AGENT_TOOL_NAMES: AgentToolName[] = AGENT_TOOL_CATALOG.map((t) => t.name)

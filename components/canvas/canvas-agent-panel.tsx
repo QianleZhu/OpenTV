@@ -68,14 +68,18 @@ const SUGGESTIONS = [
   { icon: UserRound, label: "设计一个角色" },
 ]
 
+/// 一次最多引用几个节点。上限不是怕模型读不下,是怕**序列化太贵**:
+/// 每个媒体节点都要拉图、视频还要跑 ffmpeg 抽关键帧。6 个够覆盖一条 15 秒片子的全部镜头。
+const MAX_NODE_REFS = 6
+
 export function CanvasAgentPanel({
   projectId,
-  selectedNodeId,
+  selectedNodeIds,
   onClose,
 }: {
   projectId: string
   /// 画布上唯一选中的节点(节点引用:Agent 感知/可更新它)
-  selectedNodeId?: string | null
+  selectedNodeIds?: string[]
   onClose: () => void
 }) {
   const toast = useToast()
@@ -104,46 +108,57 @@ export function CanvasAgentPanel({
   const userName = session?.user?.name ?? "你"
   const userImage = session?.user?.image
 
-  // ── 节点引用:画布选中节点 → chip;发送带节点快照;Agent 可 update_node 写回 ──
+  // ── 节点引用:画布选中节点(**可多选**)→ chips;发送带各自的快照;Agent 可 update_node 写回 ──
+  //
+  // 为什么是「人选、Agent 读」而不是让 Agent 自己挑节点:
+  //   ① 序列化要花钱(拉图、视频抽关键帧跑 ffmpeg),Agent 自选可能一次拉一堆;
+  //   ② update_node 是**写**操作,认错节点就是静默改错东西 —— 这是爆炸半径问题,
+  //      模型变强只降低概率、不降低代价;
+  //   ③ 人选的节点无歧义,「把这个改一下」不需要它猜。
   const rf = useReactFlow()
-  const [nodeRef, setNodeRef] = useState<string | null>(null)
-  const [prevSel, setPrevSel] = useState<string | null>(null)
-  if ((selectedNodeId ?? null) !== prevSel) {
-    // 渲染期同步(React 官方模式):有新选中就跟随;取消选中保留 chip(✕ 手动移除)
-    setPrevSel(selectedNodeId ?? null)
-    if (selectedNodeId) setNodeRef(selectedNodeId)
+  const [nodeRefs, setNodeRefs] = useState<string[]>([])
+  const [prevSel, setPrevSel] = useState("")
+  const selKey = (selectedNodeIds ?? []).join(",")
+  if (selKey !== prevSel) {
+    // 渲染期同步(React 官方模式):跟随画布选择;全部取消选中时保留上一批 chip(✕ 手动移除)
+    setPrevSel(selKey)
+    if (selectedNodeIds && selectedNodeIds.length > 0) {
+      setNodeRefs(selectedNodeIds.slice(0, MAX_NODE_REFS))
+    }
   }
-  const refNode = nodeRef ? rf.getNode(nodeRef) : undefined
-  const refNodeData = (refNode?.data ?? {}) as { title?: string; url?: string; filename?: string }
-  const refContract = contractFor(refNode)
-  const refNodeLabel = refNodeData.title || refNodeData.filename || refContract?.label || "节点"
 
-  // 画面附带开关(眼睛):只对带资源产出的节点(图片/视频,即契约有 getOutput)显示。
+  // 画面附带开关(眼睛),**按节点各记一份**:只对带资源产出的节点(图片/视频)显示。
   // 开 = 发送时真喂画面(图片直附 / 视频抽关键帧);关 = 只传文字快照。
-  // 引用到新节点时默认开;成功附带过一次后自动合上——同一画面已进对话历史,
+  // 新引用的节点默认开;成功附带过一次后自动合上——同一画面已进对话历史,
   // 后续消息没必要重复传图/重复抽帧(点眼睛可随时再开)。
-  const [attachMedia, setAttachMedia] = useState(true)
-  const [prevNodeRef, setPrevNodeRef] = useState<string | null>(null)
-  if (nodeRef !== prevNodeRef) {
-    setPrevNodeRef(nodeRef)
-    if (nodeRef) setAttachMedia(true)
-  }
-  const refHasMedia = !!refContract?.getOutput
+  const [eyesOff, setEyesOff] = useState<string[]>([])
+  const mediaOn = (id: string) => !eyesOff.includes(id)
+  const toggleEye = (id: string) =>
+    setEyesOff((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
 
   // 视频关键帧缓存(videoUrl → 帧列表):同一视频再次开眼时不重复抽帧
   const keyframeCache = useRef<Map<string, { url: string; timestampSec: number }[]>>(new Map())
 
-  /// 节点快照(契约驱动:每类节点自己决定怎么序列化)+ 该类型的更新规范
+  /// 节点快照(契约驱动:每类节点自己决定怎么序列化)+ 各自的更新规范。
+  /// 多个节点时逐份拼接并编号 —— 编号是给人看的,Agent 定位靠快照里的 nodeId
   async function buildNodeContext(): Promise<string | undefined> {
-    if (!nodeRef) return undefined
-    const node = rf.getNode(nodeRef)
-    const contract = contractFor(node)
-    if (!node || !contract) return undefined
-    const snapshot = await contract.buildContext({ node, rf, projectId })
-    const spec = contract.updateSpec.trim()
-    return spec
-      ? `${snapshot}\n\n可更新字段(update_node 的 fields 规范,只传要改的字段):\n${spec}`
-      : `${snapshot}\n\n(此节点只读,不支持 update_node)`
+    if (nodeRefs.length === 0) return undefined
+    const blocks: string[] = []
+    for (const [i, id] of nodeRefs.entries()) {
+      const node = rf.getNode(id)
+      const contract = contractFor(node)
+      if (!node || !contract) continue
+      const snapshot = await contract.buildContext({ node, rf, projectId })
+      const spec = contract.updateSpec.trim()
+      const head = nodeRefs.length > 1 ? `【引用 ${i + 1}/${nodeRefs.length}】\n` : ""
+      blocks.push(
+        spec
+          ? `${head}${snapshot}\n\n可更新字段(update_node 的 fields 规范,只传要改的字段):\n${spec}`
+          : `${head}${snapshot}\n\n(此节点只读,不支持 update_node)`,
+      )
+    }
+    if (blocks.length === 0) return undefined
+    return blocks.join("\n\n---\n\n")
   }
 
   const { messages, sendMessage, status, setMessages, stop, regenerate, addToolOutput } = useChat({
@@ -349,43 +364,55 @@ export function CanvasAgentPanel({
 
     // 视觉附加:眼睛开 + 模型支持视觉时,把引用节点的产出真喂给模型——
     // 图片直接附;视频抽关键帧(lib/media/keyframes:感知哈希最大差异采样)附
-    if (nodeRef && attachMedia && chatModelVision(model)) {
-      try {
-        const node = rf.getNode(nodeRef)
-        const out = node ? await contractFor(node)?.getOutput?.({ node, rf, projectId }) : null
-        let attached = false
-        if (out?.kind === "image") {
-          files.push({ type: "file", url: out.url, mediaType: "image/png", filename: "节点输出图" })
-          nodeContext = `${nodeContext ?? ""}\n(该节点的输出图已作为图片附件附上)`
-          attached = true
-        } else if (out?.kind === "video") {
-          let frames = keyframeCache.current.get(out.url)
-          if (!frames) {
-            setAgentNotice("正在抽取视频关键帧…")
-            const res = await fetch(`/api/projects/${projectId}/keyframes`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ videoUrl: out.url, count: 4 }),
-            })
-            const j = (await res.json().catch(() => null)) as
-              | { frames?: { url: string; timestampSec: number }[] }
-              | null
-            frames = j?.frames ?? []
-            if (frames.length > 0) keyframeCache.current.set(out.url, frames)
+    // 视觉附加:眼睛开 + 模型支持视觉时,把引用节点的产出真喂给模型——
+    // 图片直接附;视频抽关键帧(lib/media/keyframes:感知哈希最大差异采样)附。
+    // 多个节点各附各的,文件名带上编号,否则模型分不清哪张图是哪个节点的
+    if (nodeRefs.length > 0 && chatModelVision(model)) {
+      const attached: string[] = []
+      for (const [i, id] of nodeRefs.entries()) {
+        if (!mediaOn(id)) continue
+        try {
+          const node = rf.getNode(id)
+          const out = node ? await contractFor(node)?.getOutput?.({ node, rf, projectId }) : null
+          const tag = nodeRefs.length > 1 ? `引用${i + 1}·` : ""
+          if (out?.kind === "image") {
+            files.push({ type: "file", url: out.url, mediaType: "image/png", filename: `${tag}节点输出图` })
+            nodeContext = `${nodeContext ?? ""}\n(${tag || "该节点"}输出图已作为图片附件附上)`
+            attached.push(id)
+          } else if (out?.kind === "video") {
+            let frames = keyframeCache.current.get(out.url)
+            if (!frames) {
+              setAgentNotice("正在抽取视频关键帧…")
+              const res = await fetch(`/api/projects/${projectId}/keyframes`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ videoUrl: out.url, count: 4 }),
+              })
+              const j = (await res.json().catch(() => null)) as
+                | { frames?: { url: string; timestampSec: number }[] }
+                | null
+              frames = j?.frames ?? []
+              if (frames.length > 0) keyframeCache.current.set(out.url, frames)
+            }
+            for (const f of frames) {
+              files.push({
+                type: "file",
+                url: f.url,
+                mediaType: "image/jpeg",
+                filename: `${tag}关键帧@${f.timestampSec}s`,
+              })
+            }
+            if (frames.length > 0) {
+              nodeContext = `${nodeContext ?? ""}\n(${tag || "该视频"}已附上 ${frames.length} 张关键帧,按时间顺序:${frames.map((f) => `${f.timestampSec}s`).join(" / ")})`
+              attached.push(id)
+            }
           }
-          for (const f of frames) {
-            files.push({ type: "file", url: f.url, mediaType: "image/jpeg", filename: `关键帧@${f.timestampSec}s` })
-          }
-          if (frames.length > 0) {
-            nodeContext = `${nodeContext ?? ""}\n(已附上该视频的 ${frames.length} 张关键帧作为图片附件,按时间顺序:${frames.map((f) => `${f.timestampSec}s`).join(" / ")})`
-            attached = true
-          }
+        } catch {
+          /* 单个节点的视觉附加失败:退回它的纯文本快照,不阻塞整条发送 */
         }
-        // 画面已进对话历史 → 自动合上眼睛,后续消息不再重复附带
-        if (attached) setAttachMedia(false)
-      } catch {
-        /* 视觉附加失败:退回纯文本快照,不阻塞发送 */
       }
+      // 画面已进对话历史 → 自动合上这些节点的眼睛,后续消息不再重复附带
+      if (attached.length > 0) setEyesOff((prev) => [...new Set([...prev, ...attached])])
     }
 
     setInput("")
@@ -418,7 +445,7 @@ export function CanvasAgentPanel({
     setMessages([])
     setInput("")
     setReferencedSkills([])
-    setAttachMedia(true) // 新对话没有历史画面,引用的媒体节点重新附带一次
+    setEyesOff([]) // 新对话没有历史画面,引用的媒体节点全部重新附带一次
   }
 
   const lastMsg = messages[messages.length - 1]
@@ -584,50 +611,27 @@ export function CanvasAgentPanel({
         )}
 
         <div className="rounded-2xl border border-border bg-background px-3 py-2.5 shadow-sm transition-colors focus-within:border-foreground focus-within:ring-1 focus-within:ring-foreground/15">
-          {/* 节点引用 chip:画布选中节点后出现;Agent 将感知它的提示词/输入/输出,并可写回 */}
-          {refNode && (
+          {/* 节点引用 chips:画布选中的节点(可多选)。Agent 感知各自的提示词/输入/输出,并可写回 */}
+          {nodeRefs.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-1.5">
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-vermilion/30 bg-vermilion/5 py-0.5 pl-1 pr-1.5 text-xs text-ink">
-                {/* 媒体节点(图片/视频)的图标本身是开关:点击在「原图标(附画面)⇄ 灰色闭眼(只传文字)」间切换 */}
-                {refHasMedia ? (
-                  <button
-                    onClick={() => setAttachMedia((v) => !v)}
-                    className="flex items-center justify-center transition-opacity hover:opacity-70"
-                    title={
-                      attachMedia
-                        ? "画面附带:开(图片直附/视频抽关键帧交给模型;发送后自动关闭)"
-                        : "画面附带:关(只传文字快照,点击重新开启)"
-                    }
-                  >
-                    {!attachMedia ? (
-                      <EyeOff className="h-3.5 w-3.5 text-muted-foreground/60" />
-                    ) : refNodeData.url && refNode.type === "image" ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={refNodeData.url} alt="" className="h-5 w-5 rounded object-cover" />
-                    ) : refNode.type === "video" ? (
-                      <Video className="h-3.5 w-3.5 text-vermilion" />
-                    ) : (
-                      <ImageIcon className="h-3.5 w-3.5 text-vermilion" />
-                    )}
-                  </button>
-                ) : refNode.type === "script" ? (
-                  <ScrollText className="h-3.5 w-3.5 text-vermilion" />
-                ) : refNode.type === "text" ? (
-                  <FileText className="h-3.5 w-3.5 text-vermilion" />
-                ) : (
-                  <ImageIcon className="h-3.5 w-3.5 text-vermilion" />
-                )}
-                <span className={cn("max-w-40 truncate", refHasMedia && !attachMedia && "text-muted-foreground")}>
-                  {refNodeLabel}
-                </span>
+              {nodeRefs.map((id, i) => (
+                <NodeRefChip
+                  key={id}
+                  nodeId={id}
+                  index={nodeRefs.length > 1 ? i + 1 : null}
+                  mediaOn={mediaOn(id)}
+                  onToggleEye={() => toggleEye(id)}
+                  onRemove={() => setNodeRefs((prev) => prev.filter((x) => x !== id))}
+                />
+              ))}
+              {nodeRefs.length > 1 && (
                 <button
-                  onClick={() => setNodeRef(null)}
-                  className="text-muted-foreground transition-colors hover:text-ink"
-                  title="取消引用"
+                  onClick={() => setNodeRefs([])}
+                  className="rounded-lg px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:text-ink"
                 >
-                  <X className="h-3 w-3" />
+                  全部取消
                 </button>
-              </span>
+              )}
             </div>
           )}
           {referencedSkills.length > 0 && (
@@ -741,5 +745,74 @@ export function CanvasAgentPanel({
         />
       )}
     </div>
+  )
+}
+
+/// 一个节点引用 chip。媒体节点(图片/视频)的图标本身是「画面附带」开关:
+/// 点击在「原图标(附画面)⇄ 灰色闭眼(只传文字)」间切换。
+function NodeRefChip({
+  nodeId,
+  index,
+  mediaOn,
+  onToggleEye,
+  onRemove,
+}: {
+  nodeId: string
+  /// 多选时显示的序号(单选为 null)——和快照里的「引用 N/M」对得上,方便口头指认
+  index: number | null
+  mediaOn: boolean
+  onToggleEye: () => void
+  onRemove: () => void
+}) {
+  const rf = useReactFlow()
+  const node = rf.getNode(nodeId)
+  const data = (node?.data ?? {}) as { title?: string; url?: string; filename?: string }
+  const contract = contractFor(node)
+  const label = data.title || data.filename || contract?.label || "节点"
+  const hasMedia = !!contract?.getOutput
+  if (!node) return null
+
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-lg border border-vermilion/30 bg-vermilion/5 py-0.5 pl-1 pr-1.5 text-xs text-ink">
+      {index !== null && <span className="text-[10px] text-vermilion/70">{index}</span>}
+      {hasMedia ? (
+        <button
+          onClick={onToggleEye}
+          className="flex items-center justify-center transition-opacity hover:opacity-70"
+          title={
+            mediaOn
+              ? "画面附带:开(图片直附/视频抽关键帧交给模型;发送后自动关闭)"
+              : "画面附带:关(只传文字快照,点击重新开启)"
+          }
+        >
+          {!mediaOn ? (
+            <EyeOff className="h-3.5 w-3.5 text-muted-foreground/60" />
+          ) : data.url && node.type === "image" ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={data.url} alt="" className="h-5 w-5 rounded object-cover" />
+          ) : node.type === "video" ? (
+            <Video className="h-3.5 w-3.5 text-vermilion" />
+          ) : (
+            <ImageIcon className="h-3.5 w-3.5 text-vermilion" />
+          )}
+        </button>
+      ) : node.type === "script" ? (
+        <ScrollText className="h-3.5 w-3.5 text-vermilion" />
+      ) : node.type === "text" ? (
+        <FileText className="h-3.5 w-3.5 text-vermilion" />
+      ) : (
+        <ImageIcon className="h-3.5 w-3.5 text-vermilion" />
+      )}
+      <span className={cn("max-w-32 truncate", hasMedia && !mediaOn && "text-muted-foreground")}>
+        {label}
+      </span>
+      <button
+        onClick={onRemove}
+        className="text-muted-foreground transition-colors hover:text-ink"
+        title="取消引用"
+      >
+        <X className="h-3 w-3" />
+      </button>
+    </span>
   )
 }

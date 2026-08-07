@@ -7,8 +7,8 @@ const call = async (tools: Record<string, unknown>, name: string, input: unknown
 }
 
 describe("agent tools", () => {
-  it("默认暴露 update_node(节点引用写回,客户端执行)+ plan_todos;无 org 则无 read_skill", () => {
-    expect(Object.keys(buildAgentTools({}))).toEqual(["update_node", "plan_todos"])
+  it("默认暴露 update_node(节点引用写回,客户端执行)+ plan_todos + self_check;无 org 则无 read_skill", () => {
+    expect(Object.keys(buildAgentTools({}))).toEqual(["update_node", "plan_todos", "self_check"])
   })
 
   it("提供 organizationId 时暴露 read_skill(渐进披露)", () => {

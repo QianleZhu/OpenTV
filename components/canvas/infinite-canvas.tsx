@@ -72,11 +72,13 @@ function CanvasInner({
   const rf = useReactFlow()
   const isEmpty = nodes.length === 0
 
-  // 唯一选中的节点 → 传给侧边 Agent 作「节点引用」(多选/无选中则不引用)
-  const selectedNodeId = useMemo(() => {
-    const sel = nodes.filter((n) => n.selected)
-    return sel.length === 1 ? sel[0].id : null
-  }, [nodes])
+  // 选中的节点 → 传给侧边 Agent 作「节点引用」。**支持多选**(框选 / ⌘ 点选):
+  // 跨镜头的活(景别有没有重复、主色一致不一致)必须同时看见几个节点才判得了。
+  // 只给 id,快照与画面由 Agent 面板按需序列化 —— 这里不做任何取数。
+  const selectedNodeIds = useMemo(
+    () => nodes.filter((n) => n.selected).map((n) => n.id),
+    [nodes],
+  )
 
   // 空状态入场动效(anime.js v4)
   useEffect(() => {
@@ -520,7 +522,7 @@ function CanvasInner({
             <div className="absolute inset-y-0 right-0 w-[384px]">
               <CanvasAgentPanel
                 projectId={projectId}
-                selectedNodeId={selectedNodeId}
+                selectedNodeIds={selectedNodeIds}
                 onClose={() => setAgentOpen(false)}
               />
             </div>
