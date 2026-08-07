@@ -56,6 +56,7 @@ import {
   VolumeX,
   Wand2,
   X,
+  TriangleAlert,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { uid } from "@/lib/uid"
@@ -367,6 +368,9 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   // audio 不能单独提供。所以这里只看 edgeRefs(画布目前只接图片进来),不看 audioRefs。
   // 只给文字会被供应商拒,与其让用户点了才收到一句看不懂的报错,不如按钮就不让点
   const needsVideo = kind === "video" && mode !== "t2v" && videoNeedsVideoRef(videoModel)
+  // 提示里带上模型名:让用户知道这是**这个模型**的要求,换个模型可能就不需要,
+  // 而不是以为功能坏了
+  const videoLabel = videoModelOptions("ref").find((o) => o.value === videoModel)?.label ?? "这个模型"
   const refsMissing =
     kind === "video" &&
     mode !== "t2v" &&
@@ -1136,6 +1140,27 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
               </div>
             )}
 
+            {/* 缺参考素材:**常驻可见**。原来只写在灰按钮的 title 里 —— 而用户一打字占位符就消失,
+                唯一的线索就藏进了悬浮提示,等于没提示。沿用预设槽位「未连接」那套红字语言 */}
+            {refsMissing && (
+              <div className="mb-2 flex items-start gap-1.5 rounded-lg border border-destructive/25 bg-destructive/[0.06] px-2 py-1.5 text-[11px] leading-relaxed text-destructive">
+                <TriangleAlert className="mt-0.5 h-3 w-3 shrink-0" />
+                <span>
+                  {needsVideo ? (
+                    <>
+                      <strong className="font-medium">{videoLabel} 需要一段参考视频</strong>
+                      ——从左侧连一个视频节点进来;它拿视频锁运镜,纯文字不接。
+                    </>
+                  ) : (
+                    <>
+                      <strong className="font-medium">{videoLabel} 需要参考图</strong>
+                      ——从左侧连一张图片节点进来,或换成「文生视频」模式。
+                    </>
+                  )}
+                </span>
+              </div>
+            )}
+
             {/* 参考音频:接了音频节点就明说会当 BGM 参考下发,别让人猜连线有没有生效 */}
             {kind === "video" && audioRefs.length > 0 && (
               <div className="mb-2 flex flex-wrap items-center gap-1.5">
@@ -1164,18 +1189,15 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                 rows={kind === "video" ? 6 : 3}
                 maxHeight={224}
                 placeholder={
-                  // 缺参考素材时最该说的是这件事,不是「怎么写提示词」
-                  refsMissing
-                    ? needsVideo
-                      ? "先连一个视频节点进来 —— 这个模型拿参考视频锁运镜"
-                      : "先连一张参考图进来,这个模型不接纯文字"
-                    : bound
-                      ? "提示词(自动保存;来自阶段3 合成,可改)"
-                      : preset
-                        ? `点击生成 · ${preset.description};也可在此补充额外要求(可选)`
-                        : inputText
-                          ? "已接入文本作提示词,可在此补充/覆盖"
-                          : `描述要生成的${cfg.label},参考图可用 @名字 引用…`
+                  // 缺素材的提示已经常驻在上方红条里,占位符不用再抢这件事 ——
+                  // 它该继续教「怎么写提示词」
+                  bound
+                    ? "提示词(自动保存;来自阶段3 合成,可改)"
+                    : preset
+                      ? `点击生成 · ${preset.description};也可在此补充额外要求(可选)`
+                      : inputText
+                        ? "已接入文本作提示词,可在此补充/覆盖"
+                        : `描述要生成的${cfg.label},参考图可用 @名字 引用…`
                 }
                 className="rounded-lg border border-border bg-background focus-within:border-foreground"
               />
