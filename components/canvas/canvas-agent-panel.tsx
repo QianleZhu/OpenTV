@@ -34,7 +34,7 @@ import {
 import { contractFor } from "./nodes/agent-contract"
 import { useToast } from "@/components/ui/toast"
 import { DEFAULT_AGENT_CONFIG, type AgentConfigData } from "@/lib/agent/config"
-import { chatModelVision } from "@/lib/ai/model-registry"
+import { chatModelLabel, chatModelVision } from "@/lib/ai/model-registry"
 import { useSession } from "@/lib/auth-client"
 import { cn } from "@/lib/utils"
 import { skillCategoryLabel, skillCategoryOrder } from "@/lib/skills/categories"
@@ -164,6 +164,13 @@ export function CanvasAgentPanel({
   const [attachPlan, setAttachPlan] = useState<AttachItem[]>([])
   const [planTruncated, setPlanTruncated] = useState(false)
   const planKey = `${nodeRefs.join(",")}|${eyesOn.join(",")}|${chatModelVision(model)}`
+  // 引用了带画面的节点、但当前模型读不了图 —— 得在 UI 上说出来
+  const visionBlocked =
+    !chatModelVision(model) &&
+    nodeRefs.some((id) => {
+      const n = rf.getNode(id)
+      return !!contractFor(n)?.getOutput
+    })
   const [prevPlanKey, setPrevPlanKey] = useState("")
 
   /// 算出「这次发送会附哪些图、按什么顺序、叫什么名字」。
@@ -716,6 +723,7 @@ export function CanvasAgentPanel({
                   nodeId={id}
                   index={nodeRefs.length > 1 ? i + 1 : null}
                   mediaOn={mediaOn(id)}
+                  visionOk={chatModelVision(model)}
                   onToggleEye={() => toggleEye(id)}
                   onRemove={() => setNodeRefs((prev) => prev.filter((x) => x !== id))}
                 />
@@ -731,14 +739,21 @@ export function CanvasAgentPanel({
             </div>
           )}
 
+          {/* 模型看不到画面时必须明说。否则用户点眼睛 → 什么都没发生 → 以为功能坏了。
+              静默无反应比报错更糟:他会一直点 */}
+          {visionBlocked && (
+            <p className="mb-2 rounded-lg border border-border/70 bg-muted/30 px-2 py-1.5 text-[10px] leading-relaxed text-muted-foreground">
+              当前模型（{chatModelLabel(model)}）看不到图片，引用的画面这次只会以文字快照传过去。
+              想让它真看到参考图和产出，换成 <strong className="font-medium text-ink">Gemini / GPT / Claude</strong> 系。
+            </p>
+          )}
+
           {/* 附件清单:**按实际发送顺序**展示。用户靠这排编号跟 Agent 指认
               (「第 2 张参考图那里改一下」),所以它必须和真正发出去的一致 ——
               两边读的是同一个 attachPlan */}
           {attachPlan.length > 0 && (
             <div className="mb-2 rounded-lg border border-border/70 bg-muted/30 px-2 py-1.5">
-              <p className="mb-1.5 text-[10px] text-muted-foreground">
-                本次会按这个顺序把 {attachPlan.length} 项画面交给模型
-              </p>
+              {/* 不写说明文字:编号 + 缩略图 + 标签已经说清了顺序,再解释一遍是啰嗦 */}
               <div className="flex flex-wrap gap-1.5">
                 {attachPlan.map((item, i) => (
                   <span
@@ -763,7 +778,7 @@ export function CanvasAgentPanel({
               </div>
               {planTruncated && (
                 <p className="mt-1 text-[10px] text-muted-foreground">
-                  超出上限的画面这次不会附上（单次最多 {MAX_ATTACHED_IMAGES} 项），只传文字快照
+                  超出 {MAX_ATTACHED_IMAGES} 项的部分只传文字
                 </p>
               )}
             </div>
@@ -889,6 +904,7 @@ function NodeRefChip({
   nodeId,
   index,
   mediaOn,
+  visionOk,
   onToggleEye,
   onRemove,
 }: {
@@ -896,6 +912,8 @@ function NodeRefChip({
   /// 多选时显示的序号(单选为 null)——和快照里的「引用 N/M」对得上,方便口头指认
   index: number | null
   mediaOn: boolean
+  /// 当前文字模型能不能读图。不能读时眼睛置灰禁用 —— 让它「能点但没反应」是最糟的
+  visionOk: boolean
   onToggleEye: () => void
   onRemove: () => void
 }) {
@@ -913,11 +931,14 @@ function NodeRefChip({
       {hasMedia ? (
         <button
           onClick={onToggleEye}
-          className="flex items-center justify-center transition-opacity hover:opacity-70"
+          disabled={!visionOk}
+          className="flex items-center justify-center transition-opacity hover:opacity-70 disabled:cursor-not-allowed disabled:opacity-40"
           title={
-            mediaOn
-              ? "画面附带:开——参考图 + 产出一起交给模型(视频抽关键帧)。发送后自动关闭"
-              : "画面附带:关(默认)——只传文字快照。点击开启:让模型真看到参考图和产出,会多花视觉 token"
+            !visionOk
+              ? "当前文字模型读不了图片,附画面这条路走不通 —— 换成 Gemini / GPT / Claude 系再试"
+              : mediaOn
+                ? "画面附带:开——参考图 + 产出一起交给模型(视频抽关键帧)。发送后自动关闭"
+                : "画面附带:关(默认)——只传文字快照。点击开启:让模型真看到参考图和产出,会多花视觉 token"
           }
         >
           {!mediaOn ? (

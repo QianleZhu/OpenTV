@@ -140,6 +140,16 @@ export function chatModelVision(canonicalId: unknown): boolean {
   return entry?.vision ?? false
 }
 
+/// 某聊天模型的展示名(规范 ID → label);未知则回落到 id 本身。
+/// 用户可见文案里别直接印规范 ID —— 那是内部标识
+export function chatModelLabel(canonicalId: unknown): string {
+  const entry =
+    typeof canonicalId === "string"
+      ? MODEL_REGISTRY.find((m) => m.capability === "chat" && m.id === canonicalId)
+      : undefined
+  return entry?.label ?? (typeof canonicalId === "string" ? canonicalId : "未知模型")
+}
+
 /// 某聊天模型的思考能力(规范 ID → optional/none);未知/非 chat 一律 none
 export function chatModelReasoning(canonicalId: unknown): ChatReasoning {
   const entry =
