@@ -56,7 +56,6 @@ import {
   VolumeX,
   Wand2,
   X,
-  TriangleAlert,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { uid } from "@/lib/uid"
@@ -1140,27 +1139,6 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
               </div>
             )}
 
-            {/* 缺参考素材:**常驻可见**。原来只写在灰按钮的 title 里 —— 而用户一打字占位符就消失,
-                唯一的线索就藏进了悬浮提示,等于没提示。沿用预设槽位「未连接」那套红字语言 */}
-            {refsMissing && (
-              <div className="mb-2 flex items-start gap-1.5 rounded-lg border border-destructive/25 bg-destructive/[0.06] px-2 py-1.5 text-[11px] leading-relaxed text-destructive">
-                <TriangleAlert className="mt-0.5 h-3 w-3 shrink-0" />
-                <span>
-                  {needsVideo ? (
-                    <>
-                      <strong className="font-medium">{videoLabel} 需要一段参考视频</strong>
-                      ——从左侧连一个视频节点进来;它拿视频锁运镜,纯文字不接。
-                    </>
-                  ) : (
-                    <>
-                      <strong className="font-medium">{videoLabel} 需要参考图</strong>
-                      ——从左侧连一张图片节点进来,或换成「文生视频」模式。
-                    </>
-                  )}
-                </span>
-              </div>
-            )}
-
             {/* 参考音频:接了音频节点就明说会当 BGM 参考下发,别让人猜连线有没有生效 */}
             {kind === "video" && audioRefs.length > 0 && (
               <div className="mb-2 flex flex-wrap items-center gap-1.5">
@@ -1280,10 +1258,13 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                 <button
                   onClick={() => void generate()}
                   disabled={genBusy || !canSend}
-                  // 灰按钮必须说清为什么灰 —— 一个点不动又不解释的按钮比报错更让人困惑
+                  // 灰按钮的原因只放这条悬浮提示(产品决定:节点里不摆常驻警告条,太重)。
+                  // 那这句就得自己说全:要什么、怎么办、是哪个模型的要求
                   title={
                     refsMissing
-                      ? "这个模型要参考素材:连一张图片 / 一段视频 / 一段音频进来再生成(纯文字它不接)"
+                      ? needsVideo
+                        ? `${videoLabel} 需要一段参考视频 — 连一个视频节点进来,或换个模型`
+                        : `${videoLabel} 需要参考图 — 连一张图片节点进来,或换成「文生视频」模式`
                       : url
                         ? `重新生成${cfg.label}`
                         : `生成${cfg.label}`
