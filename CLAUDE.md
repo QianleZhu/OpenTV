@@ -229,9 +229,13 @@ docs/specs/  设计演进(2026-07-29 生产管线 spec 已按部署事实修订�
   `tools:[{type:"web_search"}]` 时输出里有 `web_search_call` + `url_citation`,工具真执行。
   但现有适配器的 OpenAI 族走的是 `createDeepSeek`(chat/completions 兼容口),
   要用得改成 `createOpenAI(...).responses(id)`。
-  ⚠️ 走 Responses 时**必须把历史里的推理块剥掉**:那条协议要求 input 里 item id 唯一,
-  而落库回放的推理 part 带着供应商侧的 `rs_…` id,重复就 400
-  (`Duplicate item found with id rs_…`)。只对这条路剥,别动 Claude 的签名思考块。
+  ⚠️ 走 Responses 时**必须剥掉历史里所有 `providerMetadata`**(并丢掉推理 part):
+  那条协议要求 input 里 item id 唯一,而**多步工具循环会把同一个输出项存进好几条
+  assistant 消息**(每步各落一条),回放时同一个 id 出现多次就 400。
+  踩过两种 id:`rs_…`(推理项)和 `msg_…`(正文项),都在 `providerMetadata.openai.itemId`。
+  **别做「按 id 去重」** —— id 种类是供应商私有的还会变(已经变过一次);
+  没有 id 的 item 不可能重复,整个剥掉才是不依赖 id 种类的修法。
+  只对这条路剥,别动 Claude 的签名思考块(工具循环里必须原样带回)。
   ⚠️ 供应商 **4xx 不要重试**(429 除外):同一份 payload 必然再失败,白等三轮,
   还会把「请求不合法」误报成「连不上模型服务」。
   ② **Gemini grounding**:也透传(引用是 vertexaisearch 的 grounding-api-redirect,伪造不出来)。

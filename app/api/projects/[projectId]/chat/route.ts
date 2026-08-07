@@ -156,12 +156,14 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
   // 落库的 assistant 消息会带「无结果的工具调用」;刷新后历史回放若不剔除会抛
   // AI_MissingToolResultsError(与网络无关的确定性失败)。
   //
-  // 走 Responses 口时**把历史里的推理块剥掉**:那条协议要求 input 里每个 item 的 id 唯一,
-  // 而落库回放的推理 part 带着供应商侧的 rs_… id,同一个 id 出现两次就 400
-  //(Duplicate item found with id rs_…)。历史推理对回答没有必要 —— 本轮的推理由
-  // SDK 在请求内部自己管,不受这里影响。只对 Responses 这条路做,免得动到 Claude 的
-  // 签名思考块(那个在工具循环里是必须原样带回的)。
-  const historyForModel = searchOn ? messages.map(stripReasoningParts) : messages
+  // 走 Responses 口时**把历史里携带供应商 item id 的东西全剥掉**。
+  // 那条协议要求 input 里每个 item 的 id 唯一,而多步工具循环会把同一个输出项
+  // 存进好几条 assistant 消息(每一步各落一条),回放时同一个 id 就出现多次 → 400
+  //(Duplicate item found with id …)。踩过两种:推理项 rs_…、正文项 msg_…,
+  // 都挂在 part 的 providerMetadata.openai.itemId 上。
+  // 没有 id 的 item 不可能「重复」,所以剥掉是彻底的修法,而不是逐个 id 去重。
+  // 只对 Responses 这条路做 —— 别动 Claude 的签名思考块(工具循环里必须原样带回)。
+  const historyForModel = searchOn ? messages.map(stripProviderItemIds) : messages
   const modelMessages = await convertToModelMessages(historyForModel, {
     ignoreIncompleteToolCalls: true,
   })
@@ -281,11 +283,28 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
   return createUIMessageStreamResponse({ stream })
 })
 
-/// 去掉一条消息里的推理 part。走 Responses 口时用 —— 那条协议要求 input 里
-/// item id 唯一,而落库回放的推理 part 带着供应商侧的 rs_… id,重复就 400。
-function stripReasoningParts(m: UIMessage): UIMessage {
-  if (!m.parts.some((p) => p.type === "reasoning")) return m
-  return { ...m, parts: m.parts.filter((p) => p.type !== "reasoning") }
+/// 剥掉一条消息里所有「带供应商 item id」的痕迹,供 Responses 口用。
+///
+/// 做两件事:
+///   ① 丢掉推理 part —— 它带 rs_… id,而历史推理对回答本来也没必要
+///      (本轮的推理由 SDK 在请求内部自己管)
+///   ② 其余 part 去掉 providerMetadata —— 正文 part 的 msg_… id 就在
+///      providerMetadata.openai.itemId 里
+///
+/// 为什么整个剥而不是按 id 去重:去重要求我们准确知道「哪些 id 算重复」,
+/// 而这套 id 是供应商私有的、种类还会变(已经踩过 rs_ 和 msg_ 两种)。
+/// 没有 id 的 item 不可能重复 —— 这是不依赖 id 种类的修法。
+function stripProviderItemIds(m: UIMessage): UIMessage {
+  return {
+    ...m,
+    parts: m.parts
+      .filter((p) => p.type !== "reasoning")
+      .map((p) => {
+        if (!("providerMetadata" in p) || !p.providerMetadata) return p
+        const { providerMetadata: _drop, ...rest } = p as typeof p & { providerMetadata?: unknown }
+        return rest as typeof p
+      }),
+  }
 }
 
 /// 这个错误是不是「重试也没用」。供应商 4xx = 请求本身不合法(参数错、item 重复、

@@ -1,7 +1,8 @@
 // Responses 口(/v1/responses)的两条硬约束,都是实战里踩出来的:
 //
-//  ① input 里每个 item 的 **id 必须唯一**。落库回放的推理 part 带着供应商侧的 rs_… id,
-//     同一个 id 出现两次就 400:「Duplicate item found with id rs_…」。
+//  ① input 里每个 item 的 **id 必须唯一**。多步工具循环会把同一个输出项存进好几条
+//     assistant 消息(每步各落一条),回放时同一个 id 出现多次就 400。
+//     踩过两种 id:推理项 rs_…、正文项 msg_… —— 都在 part 的 providerMetadata.openai.itemId 里。
 //  ② 供应商的 4xx 是**确定性**失败,重试同一份 payload 必然再失败 —— 白等三轮,
 //     还会把「请求不合法」误报成「连不上模型服务」。
 //
@@ -9,13 +10,25 @@
 
 import { describe, expect, it } from "vitest"
 
-type Part = { type: string; text?: string }
+type Part = { type: string; text?: string; providerMetadata?: unknown }
 type Msg = { role: string; parts: Part[] }
 
-function stripReasoningParts(m: Msg): Msg {
-  if (!m.parts.some((p) => p.type === "reasoning")) return m
-  return { ...m, parts: m.parts.filter((p) => p.type !== "reasoning") }
+function stripProviderItemIds(m: Msg): Msg {
+  return {
+    ...m,
+    parts: m.parts
+      .filter((p) => p.type !== "reasoning")
+      .map((p) => {
+        if (!p.providerMetadata) return p
+        const { providerMetadata: _drop, ...rest } = p
+        return rest
+      }),
+  }
 }
+
+/// 整段历史里还剩几个供应商 item id(> 0 就有 400 的风险)
+const remainingIds = (msgs: Msg[]) =>
+  JSON.stringify(msgs.map(stripProviderItemIds)).match(/rs_|msg_/g)?.length ?? 0
 
 function isDeterministicFailure(e: unknown): boolean {
   if (!e || typeof e !== "object") return false
@@ -26,9 +39,9 @@ function isDeterministicFailure(e: unknown): boolean {
   return false
 }
 
-describe("走 Responses 时剥掉历史推理块", () => {
+describe("走 Responses 时剥掉历史里的供应商 item id", () => {
   it("推理 part 被去掉,正文和工具轨迹留着", () => {
-    const out = stripReasoningParts({
+    const out = stripProviderItemIds({
       role: "assistant",
       parts: [
         { type: "reasoning", text: "让我想想" },
@@ -39,13 +52,23 @@ describe("走 Responses 时剥掉历史推理块", () => {
     expect(out.parts.map((p) => p.type)).toEqual(["text", "tool-update_node"])
   })
 
-  it("没有推理 part 时原样返回(不白复制一份对象)", () => {
-    const m = { role: "user", parts: [{ type: "text", text: "你好" }] }
-    expect(stripReasoningParts(m)).toBe(m)
+  it("正文 part 的 providerMetadata 被摘掉 —— msg_… id 就在里面", () => {
+    const out = stripProviderItemIds({
+      role: "assistant",
+      parts: [
+        {
+          type: "text",
+          text: "结论",
+          providerMetadata: { openai: { itemId: "msg_086d26abc", phase: "commentary" } },
+        },
+      ],
+    })
+    expect(out.parts[0]).toEqual({ type: "text", text: "结论" })
+    expect(JSON.stringify(out)).not.toContain("msg_")
   })
 
-  it("一条消息里多个推理 part 全部剥掉 —— 它们往往共用同一个 rs_ id,正是 400 的来源", () => {
-    const out = stripReasoningParts({
+  it("一条消息里多个推理 part 全部剥掉", () => {
+    const out = stripProviderItemIds({
       role: "assistant",
       parts: [
         { type: "reasoning", text: "第一段" },
@@ -63,10 +86,27 @@ describe("走 Responses 时剥掉历史推理块", () => {
       { role: "user", parts: [{ type: "text", text: "再问" }] },
       { role: "assistant", parts: [{ type: "reasoning", text: "又想" }] },
     ]
-    const stripped = history.map(stripReasoningParts)
+    const stripped = history.map(stripProviderItemIds)
     expect(stripped.flatMap((m) => m.parts).some((p) => p.type === "reasoning")).toBe(false)
     // 用户消息一条不少
     expect(stripped.filter((m) => m.role === "user")).toHaveLength(2)
+  })
+
+  it("**真实场景**:同一个 id 被多步循环存进 3 条消息,剥完一个 id 都不剩", () => {
+    // 这就是线上那两次 400 的形状:每步各落一条 assistant 消息,带同一个 itemId
+    const dup = (itemId: string, type = "text"): Part => ({
+      type,
+      text: "同一步的输出",
+      providerMetadata: { openai: { itemId } },
+    })
+    const history: Msg[] = [
+      { role: "user", parts: [{ type: "text", text: "问" }] },
+      { role: "assistant", parts: [dup("msg_086d26aaa")] },
+      { role: "assistant", parts: [dup("msg_086d26aaa"), dup("rs_086d26bbb", "reasoning")] },
+      { role: "assistant", parts: [dup("msg_086d26aaa"), { type: "text", text: "答" }] },
+    ]
+    expect(JSON.stringify(history).match(/msg_086d26aaa/g)).toHaveLength(3) // 确认前提
+    expect(remainingIds(history)).toBe(0)
   })
 })
 
