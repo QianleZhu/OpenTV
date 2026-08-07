@@ -28,11 +28,19 @@ export const FlowEdge = memo(function FlowEdge({
     targetY,
     targetPosition,
   })
+  // 悬停状态按**区域各记一份**(线 / 剪刀按钮),hovered = 两者之一。
+  //
+  // 曾经是一个 hovered + 「剪刀浮出后就不让线负责收起」,理由是「剪刀压在指针上,
+  // 线必然收到 leave」—— 这个假设不成立:剪刀钉在它出现那一刻的指针位置,
+  // 之后沿线移动(还在线上、不触发 leave)指针就飘离了按钮,于是线被规则挡住不收、
+  // 按钮又从没收到过 leave,连线永远卡在高亮态、剪刀也不消失。
+  // 两个区域对称地各管自己的进出,就不可能卡住。
+  const [overLine, setOverLine] = useState(false)
+  const [overCut, setOverCut] = useState(false)
   const [hovered, setHovered] = useState(false)
   const [showCut, setShowCut] = useState(false)
   // 剪刀落点(画布坐标)。null = 还没定,用线中点兜底
   const [cutAt, setCutAt] = useState<{ x: number; y: number } | null>(null)
-  const leaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   // 指针位置记在 ref 里而不是 state:mousemove 很密,存 state 会让这根线每像素重渲一次
   const pointer = useRef<{ x: number; y: number } | null>(null)
   // 线中点兜底值也走 ref,免得把 labelX/labelY 写进 effect 依赖——拖动节点时会不停重置计时器
@@ -43,15 +51,15 @@ export const FlowEdge = memo(function FlowEdge({
     pointer.current = screenToFlowPosition({ x: e.clientX, y: e.clientY })
   }
 
-  // 进/出用延迟关闭:让鼠标从线移到剪刀按钮时不闪断
-  const enter = (e?: ReactMouseEvent) => {
-    if (e) track(e)
-    clearTimeout(leaveTimer.current)
-    setHovered(true)
-  }
-  const leave = () => {
-    leaveTimer.current = setTimeout(() => setHovered(false), 150)
-  }
+  // 离开给 150ms 宽限:从线移到剪刀按钮的那一瞬两边都不在,不宽限会闪断
+  useEffect(() => {
+    if (overLine || overCut) {
+      setHovered(true)
+      return
+    }
+    const t = setTimeout(() => setHovered(false), 150)
+    return () => clearTimeout(t)
+  }, [overLine, overCut])
 
   // hover 停留 0.5s 后才出剪刀,落点取「此刻」的指针位置
   useEffect(() => {
@@ -85,21 +93,20 @@ export const FlowEdge = memo(function FlowEdge({
         stroke="transparent"
         strokeWidth={22}
         style={{ cursor: "pointer" }}
-        onMouseEnter={enter}
-        onMouseMove={track}
-        // 剪刀已经浮出后,线的 mouseleave 不再负责收起:剪刀就压在指针上,线必然会收到
-        // leave,若还照常启动关闭计时器,剪刀会刚出现就被自己关掉。交给按钮自己的 mouseleave
-        onMouseLeave={() => {
-          if (!showCut) leave()
+        onMouseEnter={(e) => {
+          track(e)
+          setOverLine(true)
         }}
+        onMouseMove={track}
+        onMouseLeave={() => setOverLine(false)}
       />
       {/* 剪刀:hover 0.5s 后在指针处浮出,点击删线 */}
       {showCut && (
         <EdgeLabelRenderer>
           <button
             type="button"
-            onMouseEnter={() => enter()}
-            onMouseLeave={leave}
+            onMouseEnter={() => setOverCut(true)}
+            onMouseLeave={() => setOverCut(false)}
             onClick={() => setEdges((es) => es.filter((e) => e.id !== id))}
             title="删除连线"
             aria-label="删除连线"
