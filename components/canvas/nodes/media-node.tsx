@@ -73,7 +73,7 @@ import {
   videoQualities,
   videoSupportsAudio,
 } from "@/lib/ai/model-registry"
-import { anchorPrompt, collectAssetRefs, refUrls, withAudioAnchor } from "@/lib/script/refs"
+import { anchorPrompt, collectAssetRefs, handwrittenRefTokens, refUrls, withAudioAnchor } from "@/lib/script/refs"
 import {
   buildPresetPrompt,
   defaultPresetParams,
@@ -362,6 +362,9 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   const qualityOptions = videoQualities(videoModel).map((v) => ({ value: v, label: v }))
   const quality = resolveVideoQuality(videoModel, d.quality)
   const audioSupported = videoSupportsAudio(videoModel)
+  // 手写了 @图片N 之类的模型侧 token → 引用会静默失效。**必须说出来**:
+  // 那些 token 是系统从 @资产名 转出来的产物,不是输入;手写的话解析器一个引用都找不到
+  const badTokens = handwrittenRefTokens(promptVal)
   const aspectOptions = videoAspectRatios(videoModel).map((v) => ({ value: v, label: v }))
   const aspectRatio = resolveVideoAspectRatio(videoModel, d.aspectRatio)
   // 参考图生视频**必须有图或视频**。注意:光给音频**不算** —— Seedance 文档明确写着
@@ -1138,6 +1141,19 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                   </div>
                 ))}
               </div>
+            )}
+
+            {/* 手写模型侧 token 的静默故障:引用匹配不上 → 参考图根本不下发。
+                这条必须常驻(不像「缺素材」那样只放悬浮)—— 提示词看着完全正常,
+                不说的话只会觉得「模型不听话」,查不到原因 */}
+            {badTokens.length > 0 && (
+              <p className="mb-2 rounded-lg border border-border bg-muted/40 px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
+                提示词里写了 <span className="font-mono text-ink">{badTokens.slice(0, 3).join(" ")}</span>
+                {badTokens.length > 3 ? " 等" : ""}
+                ——这些是系统自动转换的产物,手写反而让引用失效。请改成
+                <span className="text-ink"> @素材名</span>
+                {edgeRefs[0] && <span className="text-ink">(如 @{edgeRefs[0].name})</span>}。
+              </p>
             )}
 
             {/* 参考音频:接了音频节点就明说会当 BGM 参考下发,别让人猜连线有没有生效 */}

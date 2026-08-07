@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { anchorPrompt, audioAnchor, collectAssetRefs, refToken, refUrls, withAudioAnchor } from "./refs"
+import { anchorPrompt, audioAnchor, collectAssetRefs, handwrittenRefTokens, refToken, refUrls, withAudioAnchor } from "./refs"
 import type { ScriptAsset } from "./types"
 
 const asset = (name: string, imageUrl?: string): ScriptAsset =>
@@ -76,5 +76,36 @@ describe("音频锚定", () => {
     const merged = withAudioAnchor("女孩转身走向窗边", 1, "seedance-ref")
     expect(merged.startsWith("背景BGM参考 @音频1")).toBe(true)
     expect(merged).toContain("女孩转身走向窗边")
+  })
+})
+
+describe("手写的模型侧 token 检测", () => {
+  it("认出手写的 @图片N —— 那是转换产物,写了引用就失效", () => {
+    expect(handwrittenRefTokens("@图片1 是女剑士")).toEqual(["@图片1"])
+    expect(handwrittenRefTokens("@图片 2 也算")).toEqual(["@图片 2"])
+  })
+
+  it("认出 Kling / 其它族的 token", () => {
+    expect(handwrittenRefTokens("<<<image_1>>> 走过")).toEqual(["<<<image_1>>>"])
+    expect(handwrittenRefTokens("<<<element_2>>>")).toEqual(["<<<element_2>>>"])
+    expect(handwrittenRefTokens("<<<video_1>>>")).toEqual(["<<<video_1>>>"])
+  })
+
+  it("同一个 token 出现多次只报一次", () => {
+    expect(handwrittenRefTokens("@图片1 和 @图片1 又是 @图片1")).toEqual(["@图片1"])
+  })
+
+  it("多个不同 token 全部列出", () => {
+    expect(handwrittenRefTokens("@图片1 对上 @图片2")).toEqual(["@图片1", "@图片2"])
+  })
+
+  it("正常的 @资产名 不误报 —— 这才是该写的形式", () => {
+    expect(handwrittenRefTokens("@绛线 与 @玄枭 对峙")).toEqual([])
+    expect(handwrittenRefTokens("@动漫角色资产页｜绛线·绯红剑风 后脚压低")).toEqual([])
+  })
+
+  it("名字里带「图片」但不是 token 形式的不误报", () => {
+    expect(handwrittenRefTokens("@参考图片集 是场景参考")).toEqual([])
+    expect(handwrittenRefTokens("这张图片很好")).toEqual([])
   })
 })

@@ -116,6 +116,19 @@ function inputsOf(node: Node, rf: AgentRf): string[] {
     })
 }
 
+/// 第一个可引用的输入名,用来在规则里举个具体例子(比写「资产名」占位更管用)
+function firstRefName(node: Node, rf: AgentRf): string | null {
+  for (const e of rf.getEdges()) {
+    if (e.target !== node.id) continue
+    const n = rf.getNode(e.source)
+    if (!n || isTextSource(n.type)) continue
+    const dd = (n.data ?? {}) as MediaData
+    const name = dd.title || dd.filename
+    if (name) return name
+  }
+  return null
+}
+
 const pickEnum = (v: unknown, allowed: string[]) =>
   typeof v === "string" && allowed.includes(v) ? v : undefined
 
@@ -176,7 +189,18 @@ async function mediaContext(kind: "image" | "video", { node, rf, projectId }: No
   if (params.length) lines.push(`参数:${params.join(" · ")}`)
 
   const inputs = inputsOf(node, rf)
-  if (inputs.length) lines.push(`接收的输入(连线):\n${inputs.join("\n")}`)
+  if (inputs.length) {
+    // 规则写在名字**旁边**,不是塞在别处:Agent 每轮都读这段快照,
+    // 而「写 @真名、别自己写 @图片N」这条一旦漏掉,引用会静默失效(见下)
+    lines.push(
+      `接收的输入(连线,下面这些名字就是可用的引用名):\n${inputs.join("\n")}`,
+      `引用规则:提示词里写 **@这里的名字**(如 @${firstRefName(node, rf) ?? "资产名"})。` +
+        `**绝对不要自己写 @图片1 / @图片N** —— 系统会按所选模型把 @名字 自动转成对应语法` +
+        `(Seedance=@图片N、Kling=<<<image_N>>>、MiniMax=正文里的 Image N);` +
+        `你手写 @图片N 会让系统找不到任何引用,参考图根本不会被下发。` +
+        `而且**每次提到这个素材都要带 @名字**,不能只在开头声明一次 —— 后面段落里裸写名字不算引用。`,
+    )
+  }
   lines.push(output ? `已有输出:${output}` : "尚未生成输出")
   return lines.join("\n")
 }

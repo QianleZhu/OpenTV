@@ -76,3 +76,16 @@ export function withAudioAnchor(prompt: string, count: number, model?: string): 
   const anchor = audioAnchor(count, model)
   return anchor ? `${anchor}\n\n${prompt}` : prompt
 }
+
+/// 提示词里有没有**手写的模型侧 token**(@图片N / <<<image_N>>> / Image N)。
+///
+/// 这是个静默故障:那些 token 是 anchorPrompt 从 @资产名 转出来的**产物**,
+/// 不是输入。人(或 Agent)自己写 @图片1 的话,collectAssetRefs 找的是 @资产名 ——
+/// 一个引用都匹配不到 → 参考图不会下发 → 模型看不到任何参考图,
+/// 而手写的编号也和实际下发顺序毫无关系。报错才能让人发现,不然只会觉得「模型不听话」。
+export function handwrittenRefTokens(prompt: string): string[] {
+  const found = new Set<string>()
+  for (const m of prompt.matchAll(/@图片\s*\d+/g)) found.add(m[0])
+  for (const m of prompt.matchAll(/<<<\s*(?:image|element|video)_\d+\s*>>>/gi)) found.add(m[0])
+  return [...found]
+}
