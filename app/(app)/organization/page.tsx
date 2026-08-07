@@ -31,6 +31,7 @@ import { cn } from "@/lib/utils"
 import { useToast } from "@/components/ui/toast"
 import { useConfirm } from "@/components/ui/confirm-dialog"
 import { Select } from "@/components/ui/select"
+import { UserAvatar } from "@/components/auth/user-avatar"
 import { ORG_ROLES, ROLE_META, assignableByLink, type OrgRole } from "@/lib/organization/roles"
 
 /// 调整成员角色时能选哪些。管理员选不到「拥有者」——那个动作服务端必拒
@@ -238,10 +239,12 @@ export default function OrganizationPage() {
         ) : (
           members.map((m) => (
             <div key={m.id} className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-3.5 last:border-0">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={m.image || "/placeholder-user.jpg"}
-                alt=""
+              {/* UserAvatar 而不是裸 img:没配头像、或头像 URL 挂了都回落到默认头像 */}
+              <UserAvatar
+                src={m.image}
+                alt={m.name || m.email}
+                width={36}
+                height={36}
                 className="h-9 w-9 shrink-0 rounded-full border border-border object-cover"
               />
               <div className="min-w-0 flex-1">

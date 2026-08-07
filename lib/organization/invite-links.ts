@@ -136,18 +136,21 @@ export type InvitePeek = {
   role: OrgRole
   organization: { id: string; name: string }
   inviterName: string | null
+  /// 邀请人头像。没配就是 null,前端回落到默认头像 —— 公开页要有张脸才像回事
+  inviterImage: string | null
   active: boolean
   /// 不可用时的原因(公开页据此显示「已过期/已撤销/已用完」)
   reason?: string
 }
 
-/// 公开查看(**不需要登录**):只返回组织名与邀请人名,不泄露成员列表、项目等任何内容。
+/// 公开查看(**不需要登录**):只返回组织名 + 邀请人的名字与头像,
+/// 不泄露邮箱、成员列表、项目等任何其它内容 —— 链接可能被转发到任何地方。
 export async function peekInviteLink(code: string): Promise<InvitePeek | null> {
   const row = await prisma.orgInviteLink.findUnique({
     where: { code },
     include: {
       organization: { select: { id: true, name: true, deletedAt: true } },
-      createdBy: { select: { name: true } },
+      createdBy: { select: { name: true, image: true } },
     },
   })
   if (!row || row.organization.deletedAt) return null
@@ -157,6 +160,7 @@ export async function peekInviteLink(code: string): Promise<InvitePeek | null> {
     role: isOrgRole(row.role) ? row.role : "member",
     organization: { id: row.organization.id, name: row.organization.name },
     inviterName: row.createdBy?.name ?? null,
+    inviterImage: row.createdBy?.image ?? null,
     active: status.active,
     ...(status.active ? {} : { reason: status.reason }),
   }

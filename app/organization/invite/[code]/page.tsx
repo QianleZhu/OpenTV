@@ -7,6 +7,7 @@ import { notFound } from "next/navigation"
 import { headers } from "next/headers"
 import { Building2 } from "lucide-react"
 import { auth } from "@/lib/auth"
+import { UserAvatar } from "@/components/auth/user-avatar"
 import { peekInviteLink } from "@/lib/organization/invite-links"
 import { ROLE_META } from "@/lib/organization/roles"
 import { AcceptInviteButton } from "./accept-button"
@@ -31,16 +32,33 @@ export default async function InvitePage({ params }: { params: Promise<{ code: s
         </Link>
 
         <div className="rounded-2xl border border-border bg-card p-8 text-center shadow-sm">
-          <div className="mx-auto grid h-12 w-12 place-items-center rounded-xl bg-muted">
-            <Building2 className="h-6 w-6 text-muted-foreground" />
+          {/* 邀请人的脸 + 工作区徽标叠角:一眼看清「谁」邀我进「哪」。
+              UserAvatar 自带回落——没配头像、或图挂了都落到默认头像 */}
+          <div className="relative mx-auto h-16 w-16">
+            <UserAvatar
+              src={invite.inviterImage}
+              alt={invite.inviterName || "邀请人"}
+              width={64}
+              height={64}
+              className="h-16 w-16 rounded-full border border-border object-cover"
+            />
+            <span className="absolute -bottom-0.5 -right-0.5 grid h-6 w-6 place-items-center rounded-full border-2 border-card bg-muted">
+              <Building2 className="h-3 w-3 text-muted-foreground" />
+            </span>
           </div>
 
           <h1 className="mt-5 font-heading text-2xl font-semibold tracking-tight text-ink">
             加入「{invite.organization.name}」
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-            {invite.inviterName ? `${invite.inviterName} 邀请你` : "你被邀请"}以
-            <strong className="font-medium text-ink">{roleLabel}</strong>
+            {invite.inviterName ? (
+              <>
+                <strong className="font-medium text-ink">{invite.inviterName}</strong> 邀请你
+              </>
+            ) : (
+              "你被邀请"
+            )}
+            以<strong className="font-medium text-ink">{roleLabel}</strong>
             身份加入这个工作区。加入后你可以使用其中的全部项目、素材与技巧库。
           </p>
 
