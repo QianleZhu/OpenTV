@@ -105,6 +105,8 @@ Use **npm**, not pnpm. 只有 `package-lock.json`。
 `RUN_ORG_IT=1` 打本地 Postgres 验邀请链接全链路(建/peek/兑换/三道闸/并发抢次数),
 自建自清的临时组织与用户,不花钱也不动真实数据。
 `RUN_KNOWLEDGE_IT=1` 验资料库种入的幂等(含并发)与跨工作区隔离,同样只碰本地库。
+`RUN_SKILLS_IT=1` 验内置技巧在**全新工作区**上真能种进去(分类落对、改过的正文不被覆盖、
+删掉的不复活),自建自清。
 `RUN_FRAMES_GRID=1` 与 `RUN_AUDIO_IT=1` 是例外:只驱动本机 **ffmpeg**(自己造测试视频,不依赖
 素材),验证抽帧/拼格/抽音轨,一分钱不花;抽帧那个可加 `OUT_DIR=…` 把宫格图落盘看时间戳。
 新写集成测试照这个模式挂开关,别让 `npm test` 变成会计费的命令。
@@ -282,7 +284,9 @@ docs/specs/  设计演进(2026-07-29 生产管线 spec 已按部署事实修订�
 - 节点 = `components/canvas/nodes/` 组件 + `agent-contract.ts` 条目;输出引用 `@语义名`(稳定 id)。
 - 画布图是 `Canvas.graph` JSON(乐观锁 baseVersion=updatedAt→409);脚本节点中间态在
   `Storyboard` 表。技巧库(PromptSkill)+ 风格(Style=每步技巧捆绑)都是 DB 级、组织共享,
-  内置预置由 `ensureOrgPresets` 幂等种入 —— **风格/few-shots 全来自 DB 技巧正文,不在代码里**。
+  内置预置由 `ensureOrgPresets` 幂等种入。⚠️ **种入要挂在「数据真正被读的地方」**:
+  `/skills` 是服务端组件直接查库,不走 `GET /api/skills` —— 种入曾只挂在那个路由上,
+  于是线上新工作区的技巧库空了一轮。资料库那边是对的写法:种入在 `listKnowledgeDocs` 里 —— **风格/few-shots 全来自 DB 技巧正文,不在代码里**。
 - `lib/agent/skills/` 里的旧蓝图(promo_shots/comic_episode)是**早期测试品**,
   别当可复用地基;其中 SPEC 提示词常量可参考。
 - **节点工具栏那排灰按钮是「该有哪些能力」的清单,不是装饰。** 做好一个功能 = 给
