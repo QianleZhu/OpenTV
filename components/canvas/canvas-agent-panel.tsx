@@ -34,6 +34,7 @@ import { useToast } from "@/components/ui/toast"
 import { DEFAULT_AGENT_CONFIG, type AgentConfigData } from "@/lib/agent/config"
 import { chatModelLabel, chatModelVision } from "@/lib/ai/model-registry"
 import { useSession } from "@/lib/auth-client"
+import { BrandMark } from "@/components/brand-mark"
 import { cn } from "@/lib/utils"
 import { skillCategoryLabel, skillCategoryOrder } from "@/lib/skills/categories"
 import {
@@ -597,15 +598,11 @@ export function CanvasAgentPanel({
             <ChatSkeleton />
           ) : isEmpty ? (
             <div className="flex flex-col items-center justify-center px-4 pt-16 text-center">
-              {/* 品牌标 + 字标。不摆示例按钮:那三条谁都点不了第二次,
-                  而且它们暗示「只能做这三件事」,反而把想象力框住了 */}
-              <div className="relative">
-                <div aria-hidden className="absolute inset-0 -z-10 rounded-full bg-vermilion/10 blur-2xl" />
-                <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-ink text-paper shadow-sm">
-                  <Sparkles className="h-5 w-5" strokeWidth={1.75} />
-                </span>
-              </div>
-              <p className="mt-5 font-heading text-lg font-semibold tracking-tight text-ink">OpenTV</p>
+              {/* 真品牌标(V 字标,同源 public/icon.svg),不是 lucide 的装饰图标。
+                  不摆示例按钮:那三条谁都点不了第二次,而且它们暗示「只能做这三件事」,
+                  反而把想象力框住了 */}
+              <BrandMark className="h-10 w-10 text-ink" />
+              <p className="mt-4 font-heading text-lg font-semibold tracking-tight text-ink">OpenTV</p>
 
               <div className="mt-6 max-w-[17rem] space-y-3 text-[13px] leading-[1.9] text-muted-foreground">
                 <p className="text-ink">好片子始于一个具体的画面，不是一个漂亮的想法。</p>
