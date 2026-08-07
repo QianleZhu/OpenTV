@@ -26,7 +26,15 @@ import {
 import { cn } from "@/lib/utils"
 import { useToast } from "@/components/ui/toast"
 import { useConfirm } from "@/components/ui/confirm-dialog"
-import { ORG_ROLES, ROLE_META, type OrgRole } from "@/lib/organization/roles"
+import { Select } from "@/components/ui/select"
+import { ORG_ROLES, ROLE_META, assignableByLink, type OrgRole } from "@/lib/organization/roles"
+
+/// 调整成员角色时能选哪些。管理员选不到「拥有者」——那个动作服务端必拒
+/// (只有拥有者能任免拥有者),摆一个点了必然失败的选项就是在骗用户
+function roleOptions(myRole: OrgRole) {
+  const usable = myRole === "owner" ? ORG_ROLES : ORG_ROLES.filter((r) => r !== "owner")
+  return usable.map((r) => ({ value: r, label: ROLE_META[r].label }))
+}
 
 type Member = {
   id: string
@@ -190,8 +198,8 @@ export default function OrganizationPage() {
         </p>
       </div>
 
-      {/* 成员 */}
-      <section className="mb-6 overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+      {/* 成员。不能用 overflow-hidden:Select 的浮层是 absolute 的 DOM 节点,会被裁掉 */}
+      <section className="mb-6 rounded-xl border border-border bg-card shadow-sm">
         <header className="flex items-center gap-2 border-b border-border px-5 py-3.5">
           <Users className="h-4 w-4 text-muted-foreground" />
           <h3 className="font-heading text-base font-semibold tracking-tight text-ink">成员</h3>
@@ -224,18 +232,13 @@ export default function OrganizationPage() {
 
               {canManage && !m.isSelf && (
                 <div className="flex items-center gap-1">
-                  <select
-                    value={m.role}
-                    onChange={(e) => void changeRole(m, e.target.value as OrgRole)}
-                    className="rounded-lg border border-border bg-background px-2 py-1 text-xs text-ink outline-none focus:border-foreground"
-                    aria-label="调整角色"
-                  >
-                    {ORG_ROLES.map((r) => (
-                      <option key={r} value={r}>
-                        {ROLE_META[r].label}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="w-28">
+                    <Select
+                      value={m.role}
+                      options={roleOptions(myRole)}
+                      onChange={(v) => void changeRole(m, v as OrgRole)}
+                    />
+                  </div>
                   <button
                     onClick={() => void removeMember(m)}
                     title="移除成员"
@@ -252,42 +255,30 @@ export default function OrganizationPage() {
 
       {/* 邀请链接 */}
       {canManage && (
-        <section className="mb-6 overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+        <section className="mb-6 rounded-xl border border-border bg-card shadow-sm">
           <header className="flex items-center gap-2 border-b border-border px-5 py-3.5">
             <Link2 className="h-4 w-4 text-muted-foreground" />
             <h3 className="font-heading text-base font-semibold tracking-tight text-ink">邀请链接</h3>
           </header>
 
           <div className="flex flex-wrap items-end gap-3 border-b border-border px-5 py-4">
-            <label className="text-xs text-muted-foreground">
-              加入后的角色
-              <select
+            <div className="w-32">
+              <p className="mb-1 text-xs text-muted-foreground">加入后的角色</p>
+              {/* owner 不在列:一条链接可能被转发到任何地方,不该多出一个能解散工作区的人 */}
+              <Select
                 value={newRole}
-                onChange={(e) => setNewRole(e.target.value as OrgRole)}
-                className="mt-1 block rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm text-ink outline-none focus:border-foreground"
-              >
-                {/* owner 不在列:一条链接可能被转发到任何地方,不该多出一个能解散工作区的人 */}
-                {ORG_ROLES.filter((r) => r !== "owner").map((r) => (
-                  <option key={r} value={r}>
-                    {ROLE_META[r].label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-xs text-muted-foreground">
-              有效期
-              <select
-                value={newExpiry}
-                onChange={(e) => setNewExpiry(Number(e.target.value))}
-                className="mt-1 block rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm text-ink outline-none focus:border-foreground"
-              >
-                {EXPIRY_OPTIONS.map((o) => (
-                  <option key={o.days} value={o.days}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                options={assignableByLink().map((r) => ({ value: r, label: ROLE_META[r].label }))}
+                onChange={(v) => setNewRole(v as OrgRole)}
+              />
+            </div>
+            <div className="w-28">
+              <p className="mb-1 text-xs text-muted-foreground">有效期</p>
+              <Select
+                value={String(newExpiry)}
+                options={EXPIRY_OPTIONS.map((o) => ({ value: String(o.days), label: o.label }))}
+                onChange={(v) => setNewExpiry(Number(v))}
+              />
+            </div>
             <button
               onClick={() => void createLink()}
               disabled={busy}
