@@ -109,3 +109,37 @@ describe("手写的模型侧 token 检测", () => {
     expect(handwrittenRefTokens("这张图片很好")).toEqual([])
   })
 })
+
+describe("各模型的锚定语法(写错就等于没引用)", () => {
+  it("Seedance 2.0 用 @图片N,2.5 用 @imageN —— 两个变体不一样", () => {
+    // 2.0 沿用实测能出片的中文形式;2.5 是新接的,按官方文档
+    expect(refToken(1, "seedance-ref")).toBe("@图片1")
+    expect(refToken(2, "seedance-2.5-ref")).toBe("@image2")
+  })
+
+  it("Kling 用 <<<image_N>>>;MiniMax 没有锚定语法,用正文里的 Image N", () => {
+    expect(refToken(1, "kling-o3-ref")).toBe("<<<image_1>>>")
+    expect(refToken(3, "minimax-h3-ref")).toBe("Image 3")
+  })
+
+  it("不传模型时回落到 Seedance 2.0 的形式", () => {
+    expect(refToken(1, undefined)).toBe("@图片1")
+  })
+
+  it("音频锚定同理:2.5 用 @audioN,2.0 用 @音频N", () => {
+    expect(audioAnchor(2, "seedance-2.5-ref")).toContain("@audio1")
+    expect(audioAnchor(2, "seedance-2.5-ref")).toContain("@audio2")
+    expect(audioAnchor(2, "seedance-ref")).toContain("@音频1")
+  })
+
+  it("非 Seedance 不加音频锚定 —— 它们没有这个写法,硬写只是污染提示词", () => {
+    expect(audioAnchor(2, "kling-o3-ref")).toBe("")
+    expect(audioAnchor(2, "minimax-h3-ref")).toBe("")
+  })
+
+  it("2.5 生成的 token 不会被「手写 token」检测误报(它是系统转出来的)", () => {
+    // handwrittenRefTokens 只该抓人手写的中文 @图片N 和 <<<…>>>;
+    // @imageN 是 2.5 的正常产物,不该报
+    expect(handwrittenRefTokens("@image1 走过街道")).toEqual([])
+  })
+})

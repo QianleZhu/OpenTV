@@ -29,7 +29,11 @@ export function collectAssetRefs(prompt: string, assets: ScriptAsset[]): AssetRe
 }
 
 /// 参考图引用 token,按模型解析语法。**各家不一样,写错就等于没引用**:
-///   Seedance  = @图片N
+///   Seedance 2.0 = @图片N —— 沿用至今、实测能出片的形式(来源:仓库自带的
+///                 seedance2-skill 实践资料)。⚠️ 但 Evolink 官方文档写的是 @imageN,
+///                 两者大概都认(中文形式是国内实践惯例)。**没有实测前不要动它** ——
+///                 改了要真出一次片才知道,而那是花钱的。
+///   Seedance 2.5 = @imageN —— 新接的模型,按官方文档写(没有历史包袱要背)
 ///   Kling(kling-o3-image-to-video)= <<<image_N>>>
 ///             注意别照搬 reference-to-video 变体的 <<<element_N>>> —— 那是另一个端点
 ///   MiniMax H3 = Image N —— 它**没有**锚定语法,官方文档明确说不支持 @image1 这类写法,
@@ -37,6 +41,7 @@ export function collectAssetRefs(prompt: string, assets: ScriptAsset[]): AssetRe
 export function refToken(slot: number, model?: string): string {
   if (model?.startsWith("kling")) return `<<<image_${slot}>>>`
   if (model?.startsWith("minimax")) return `Image ${slot}`
+  if (model?.startsWith("seedance-2.5")) return `@image${slot}`
   return `@图片${slot}`
 }
 
@@ -67,7 +72,9 @@ export function refUrls(refs: AssetRef[]): string[] {
 /// (URL 照旧下发,模型自己怎么用是它的事)。
 export function audioAnchor(count: number, model?: string): string {
   if (count <= 0 || (model && !model.startsWith("seedance"))) return ""
-  const tokens = Array.from({ length: count }, (_, i) => `@音频${i + 1}`).join("、")
+  // 2.5 按官方文档用 @audioN;2.0 沿用实测可用的 @音频N(同 refToken 的取舍)
+  const audioToken = (i: number) => (model?.startsWith("seedance-2.5") ? `@audio${i}` : `@音频${i}`)
+  const tokens = Array.from({ length: count }, (_, i) => audioToken(i + 1)).join("、")
   return `背景BGM参考 ${tokens}(保持其节奏与情绪,不要另配音乐)`
 }
 

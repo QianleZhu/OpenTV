@@ -127,6 +127,10 @@ export const MODEL_REGISTRY: ModelEntry[] = [
   // sound:"on"/"off" 而不是 generate_audio,我们没接那个字段,所以 videoAudio=false ——
   // 不摆一个按了没用的开关。
   { id: "kling-o3-ref", label: "Kling O3", capability: "video", videoKind: "ref", durationRange: [3, 15], videoQualities: ["720p", "1080p", "4k"], defaultVideoQuality: "720p", videoAspectRatios: ["16:9", "9:16", "1:1"], videoAudio: false, maxRefImages: 7, description: "参考图生视频,风格化表现强", eta: "3min", providers: { evolink: "kling-o3-image-to-video" } },
+  // Seedance 2.5:**最长 30 秒**、参考图上限 30 张。注意分辨率反而比 2.0 **窄**
+  //(只有 480p/720p,没有 1080p 和 4k)—— 别以为版本高参数就一定更宽。
+  // 它的锚定语法按官方文档是 @imageN(见 lib/script/refs.ts 里那段说明)。
+  { id: "seedance-2.5-ref", label: "Seedance 2.5", capability: "video", videoKind: "ref", durationRange: [4, 30], videoQualities: ["480p", "720p"], defaultVideoQuality: "720p", videoAspectRatios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"], videoAudio: true, maxRefImages: 30, description: "最长 30 秒,参考素材可到 30 张", eta: "4min", providers: { evolink: "seedance-2.5-reference-to-video" } },
   // MiniMax H3:和 Seedance 同端点、同配额(图 ≤9 / 视频 ≤3 / 音频 ≤3 / 合计 ≤12),
   // 但**提示词里的参考写法不同** —— 它认正文里的「Image 1」,不认 @图片N(见 lib/script/refs.ts)。
   { id: "minimax-h3-ref", label: "MiniMax H3", capability: "video", videoKind: "ref", durationRange: [4, 15], videoQualities: ["768p", "2k"], defaultVideoQuality: "768p", videoAudio: false, videoAspectRatios: ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4", "adaptive"], maxRefImages: 9, description: "参考图生视频,人物与运动自然", eta: "3min", providers: { evolink: "minimax-h3-reference-to-video" } },
