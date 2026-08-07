@@ -301,8 +301,10 @@ function stripProviderItemIds(m: UIMessage): UIMessage {
       .filter((p) => p.type !== "reasoning")
       .map((p) => {
         if (!("providerMetadata" in p) || !p.providerMetadata) return p
-        const { providerMetadata: _drop, ...rest } = p as typeof p & { providerMetadata?: unknown }
-        return rest as typeof p
+        // 浅拷贝后 delete,而不是解构 —— 解构会留下一个用不到的变量(lint 会叫)
+        const copy = { ...p } as Record<string, unknown>
+        delete copy.providerMetadata
+        return copy as typeof p
       }),
   }
 }

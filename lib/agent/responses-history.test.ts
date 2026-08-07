@@ -20,8 +20,9 @@ function stripProviderItemIds(m: Msg): Msg {
       .filter((p) => p.type !== "reasoning")
       .map((p) => {
         if (!p.providerMetadata) return p
-        const { providerMetadata: _drop, ...rest } = p
-        return rest
+        const copy: Part = { ...p }
+        delete copy.providerMetadata
+        return copy
       }),
   }
 }
