@@ -194,7 +194,8 @@ async function mediaContext(kind: "image" | "video", { node, rf, projectId }: No
     // 而「写 @真名、别自己写 @图片N」这条一旦漏掉,引用会静默失效(见下)
     lines.push(
       `接收的输入(连线,下面这些名字就是可用的引用名):\n${inputs.join("\n")}`,
-      `引用规则:提示词里写 **@这里的名字**(如 @${firstRefName(node, rf) ?? "资产名"})。` +
+      `引用规则:写成「好读的称呼 + 紧跟 @真名」,如「绛线 @${firstRefName(node, rf) ?? "资产名"} 后脚压低」——` +
+        `只写长名满篇读不下去,只写称呼又不算引用。` +
         `**绝对不要自己写 @图片1 / @图片N** —— 系统会按所选模型把 @名字 自动转成对应语法` +
         `(Seedance=@图片N、Kling=<<<image_N>>>、MiniMax=正文里的 Image N);` +
         `你手写 @图片N 会让系统找不到任何引用,参考图根本不会被下发。` +
