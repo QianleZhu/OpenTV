@@ -57,6 +57,7 @@ import {
   Wand2,
   X,
 } from "lucide-react"
+import { Tooltip } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { uid } from "@/lib/uid"
 import {
@@ -1255,12 +1256,11 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                       <b.icon className="h-3.5 w-3.5" />
                     </button>
                   ))}
-                <button
-                  onClick={() => void generate()}
-                  disabled={genBusy || !canSend}
-                  // 灰按钮的原因只放这条悬浮提示(产品决定:节点里不摆常驻警告条,太重)。
-                  // 那这句就得自己说全:要什么、怎么办、是哪个模型的要求
-                  title={
+                {/* 用 Tooltip 而不是原生 title:原生要等一两秒才弹,而「按钮为什么是灰的」
+                    这件事等不了。悬停区在 Tooltip 的外层 span 上 —— disabled 的按钮
+                    在多数浏览器里不触发 mouse 事件,挂在按钮上收不到 */}
+                <Tooltip
+                  content={
                     refsMissing
                       ? needsVideo
                         ? `${videoLabel} 需要一段参考视频 — 连一个视频节点进来,或换个模型`
@@ -1269,10 +1269,16 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                         ? `重新生成${cfg.label}`
                         : `生成${cfg.label}`
                   }
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-ink text-paper transition-opacity hover:opacity-90 disabled:opacity-30"
                 >
-                  {genBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
-                </button>
+                  <button
+                    onClick={() => void generate()}
+                    disabled={genBusy || !canSend}
+                    aria-label={url ? `重新生成${cfg.label}` : `生成${cfg.label}`}
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-ink text-paper transition-opacity hover:opacity-90 disabled:opacity-30"
+                  >
+                    {genBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+                  </button>
+                </Tooltip>
               </span>
             </div>
           </div>
