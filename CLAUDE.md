@@ -173,6 +173,14 @@ docs/specs/  设计演进(2026-07-29 生产管线 spec 已按部署事实修订�
 - CJK 字体禁走 `next/font/google`(Turbopack 崩);系统字形栈在 `app/globals.css`。
 - 设计语言「v0 高级感」:中性色 + 单一蓝强调(历史 token 名 `--vermilion`);
   `--violet` 仅限画布 Agent 的「/」技巧引用芯片。用 token,别硬编码颜色。
+- **组织邀请是「一条链接」不是发邮件**(`lib/organization/`):
+  `/organization/invite/{code}` 公开页**必须待在 `(app)` 路由组外** —— `(app)/layout`
+  会 `requireSession()`,放进去未登录访客连「谁邀请我进哪」都看不到;点「接受邀请」
+  才跳 `/login?redirect=…`。**一个工作区同时只有一条有效链接**(新建即撤销旧的,同事务),
+  旧行留痕但不展示 —— 多条并存时没人说得清哪条发给了谁。失效三道闸(撤销/过期/用满)
+  判定只在 `link-status.ts` 一处,别在页面里另写一份措辞。
+  ⚠️ **这条链接只加人,不放开注册门禁**(`INVITE_CODES` 照旧),否则链接一外流就是对全网
+  敞开花钱的生成能力。
 - **客户端禁用 `crypto.randomUUID()`**(有 eslint 规则拦):它是 SecureContext-only,
   localhost 能跑、`http://IP` 上是 undefined。用 `lib/uid.ts` 的 `uid()`。
 - 类型错误会挂生产构建;远程图片域名要进 `next.config.mjs`。

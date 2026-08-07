@@ -9,6 +9,9 @@
 //
 // 邀请走**链接**不走邮件:建一条链接分享出去,谁拿到谁能加入。
 // 链接只能把人加进工作区,**不能让人注册账号**(注册照旧要邀请码)。
+//
+// **同时只有一条有效链接**:多条并存时没人说得清哪条发给了谁,想收回某个人的
+// 入口只能挨条试;历史链接列出来也只会把页面占满。旧行在库里留痕但不展示。
 
 import { useCallback, useEffect, useState } from "react"
 import {
@@ -18,6 +21,7 @@ import {
   Loader2,
   LogOut,
   Plus,
+  RefreshCw,
   Shield,
   Trash2,
   Users,
@@ -71,11 +75,14 @@ export default function OrganizationPage() {
   const { confirm, dialog } = useConfirm()
   const [members, setMembers] = useState<Member[] | null>(null)
   const [myRole, setMyRole] = useState<OrgRole>("member")
-  const [links, setLinks] = useState<InviteLink[] | null>(null)
+  // 一个工作区同时只有一条有效链接:undefined = 还没读到,null = 目前没有
+  const [link, setLink] = useState<InviteLink | null | undefined>(undefined)
   const [busy, setBusy] = useState(false)
-  const [copied, setCopied] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
   const [newRole, setNewRole] = useState<OrgRole>("member")
   const [newExpiry, setNewExpiry] = useState(7)
+  // 服务端渲染时没有 window,拿不到域名;先留空,挂载后补上
+  const [origin, setOrigin] = useState("")
 
   const canManage = myRole === "owner" || myRole === "admin"
 
@@ -91,22 +98,35 @@ export default function OrganizationPage() {
     setMembers(data.members)
     setMyRole(data.myRole ?? "member")
 
-    // 链接列表只有管理者能读,普通成员跳过(接口会 403,不必去撞)
+    // 邀请链接只有管理者能读,普通成员跳过(接口会 403,不必去撞)
     if (data.myRole === "owner" || data.myRole === "admin") {
       const lr = await fetch("/api/organization/invite-links", { cache: "no-store" })
-      const ld = (await lr.json().catch(() => null)) as { links?: InviteLink[] } | null
-      if (lr.ok && ld?.links) setLinks(ld.links)
+      const ld = (await lr.json().catch(() => null)) as { link?: InviteLink | null } | null
+      if (lr.ok) setLink(ld?.link ?? null)
     } else {
-      setLinks([])
+      setLink(null)
     }
   }, [toast])
 
   useEffect(() => {
-    const t = setTimeout(() => void load(), 0) // 异步首载,避免 effect 内同步 setState
+    const t = setTimeout(() => {
+      setOrigin(window.location.origin)
+      void load()
+    }, 0) // 异步首载,避免 effect 内同步 setState
     return () => clearTimeout(t)
   }, [load])
 
   async function createLink() {
+    // 换新链接 = 旧链接立刻作废。已经把旧链接发出去的人会突然进不来,得先说清楚
+    if (link) {
+      const ok = await confirm({
+        title: "重新生成邀请链接?",
+        message: "同时只能有一条有效链接。生成新的之后，旧链接立刻失效——已经拿到旧链接但还没加入的人会进不来。已加入的成员不受影响。",
+        confirmText: "重新生成",
+      })
+      if (!ok) return
+    }
+
     setBusy(true)
     const res = await fetch("/api/organization/invite-links", {
       method: "POST",
@@ -116,34 +136,34 @@ export default function OrganizationPage() {
     const data = (await res.json().catch(() => null)) as { link?: InviteLink; error?: string } | null
     setBusy(false)
     if (!res.ok || !data?.link) return toast(data?.error ?? "创建失败", "error")
-    setLinks((prev) => [data.link!, ...(prev ?? [])])
+    setLink(data.link)
     await copyLink(data.link.code)
-    toast("邀请链接已创建并复制", "success")
+    toast("邀请链接已生成并复制", "success")
   }
 
   async function copyLink(code: string) {
     const url = `${window.location.origin}/organization/invite/${code}`
     try {
       await navigator.clipboard.writeText(url)
-      setCopied(code)
-      setTimeout(() => setCopied(null), 1600)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1600)
     } catch {
       // 剪贴板在非 HTTPS 下不可用:把链接摊出来让用户手动选
       toast("复制失败,请手动复制", "error", { description: url })
     }
   }
 
-  async function revokeLink(link: InviteLink) {
+  async function revokeLink(target: InviteLink) {
     const ok = await confirm({
       title: "撤销这条邀请链接?",
-      message: "撤销后这条链接立刻失效,已经加入的成员不受影响。",
+      message: "撤销后链接立刻失效,工作区将没有可用的邀请链接。已加入的成员不受影响。",
       confirmText: "撤销",
       danger: true,
     })
     if (!ok) return
-    const res = await fetch(`/api/organization/invite-links?id=${link.id}`, { method: "DELETE" })
+    const res = await fetch(`/api/organization/invite-links?id=${target.id}`, { method: "DELETE" })
     if (!res.ok) return toast("撤销失败", "error")
-    setLinks((prev) => prev?.map((l) => (l.id === link.id ? { ...l, active: false, revokedAt: new Date().toISOString() } : l)) ?? null)
+    setLink(null)
     toast("已撤销")
   }
 
@@ -284,62 +304,55 @@ export default function OrganizationPage() {
               disabled={busy}
               className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2 text-sm font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-50"
             >
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-              新建链接
+              {busy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : link ? (
+                <RefreshCw className="h-4 w-4" />
+              ) : (
+                <Plus className="h-4 w-4" />
+              )}
+              {link ? "重新生成" : "生成链接"}
             </button>
             <p className="w-full text-[11px] leading-relaxed text-muted-foreground">
-              链接只能把人加进工作区，<strong className="font-medium text-ink">不能让人注册账号</strong>——
-              没有账号的人点开后需要先登录/注册。
+              同时只有一条有效链接，重新生成会让旧链接立刻失效。链接只能把人加进工作区，
+              <strong className="font-medium text-ink">不能让人注册账号</strong>——没有账号的人点开后需要先登录/注册。
             </p>
           </div>
 
-          {links === null ? (
+          {link === undefined ? (
             <div className="px-5 py-6 text-sm text-muted-foreground">读取中…</div>
-          ) : links.length === 0 ? (
+          ) : link === null ? (
             <div className="px-5 py-8 text-center text-sm text-muted-foreground">
-              还没有邀请链接。新建一条，分享给要加入的人。
+              目前没有可用的邀请链接。生成一条，分享给要加入的人。
             </div>
           ) : (
-            links.map((l) => (
-              <div key={l.id} className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-3 last:border-0">
-                <code
-                  className={cn(
-                    "min-w-0 flex-1 truncate rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs",
-                    l.active ? "text-ink" : "text-muted-foreground/60 line-through",
-                  )}
+            <div className="flex flex-wrap items-center gap-3 px-5 py-4">
+              <code className="min-w-0 flex-1 truncate rounded-lg border border-border bg-background px-2.5 py-2 font-mono text-xs text-ink">
+                {origin}/organization/invite/{link.code}
+              </code>
+              <RoleBadge role={link.role} />
+              <span className="text-[11px] text-muted-foreground">
+                已加入 {link.usedCount} 人
+                {link.maxUses != null && ` / 上限 ${link.maxUses}`}
+                {link.expiresAt && ` · ${new Date(link.expiresAt).toLocaleDateString("zh-CN")} 到期`}
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => void copyLink(link.code)}
+                  title="复制链接"
+                  className="grid h-7 w-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
                 >
-                  /organization/invite/{l.code}
-                </code>
-                <RoleBadge role={l.role} />
-                <span className="text-[11px] text-muted-foreground">
-                  已用 {l.usedCount}
-                  {l.maxUses != null && ` / ${l.maxUses}`}
-                  {l.expiresAt && ` · ${new Date(l.expiresAt).toLocaleDateString("zh-CN")} 到期`}
-                </span>
-                {l.active ? (
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => void copyLink(l.code)}
-                      title="复制链接"
-                      className="grid h-7 w-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
-                    >
-                      {copied === l.code ? <Check className="h-3.5 w-3.5 text-sage" /> : <Copy className="h-3.5 w-3.5" />}
-                    </button>
-                    <button
-                      onClick={() => void revokeLink(l)}
-                      title="撤销"
-                      className="grid h-7 w-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ) : (
-                  <span className="text-[11px] text-muted-foreground">
-                    {l.revokedAt ? "已撤销" : "已失效"}
-                  </span>
-                )}
+                  {copied ? <Check className="h-3.5 w-3.5 text-sage" /> : <Copy className="h-3.5 w-3.5" />}
+                </button>
+                <button
+                  onClick={() => void revokeLink(link)}
+                  title="撤销"
+                  className="grid h-7 w-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
-            ))
+            </div>
           )}
         </section>
       )}

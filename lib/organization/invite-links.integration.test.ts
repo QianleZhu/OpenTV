@@ -15,6 +15,7 @@ import { prisma } from "@/lib/db"
 import {
   createInviteLink,
   generateInviteCode,
+  getActiveInviteLink,
   peekInviteLink,
   redeemInviteLink,
   revokeInviteLink,
@@ -65,6 +66,42 @@ d("邀请链接(真实数据库)", () => {
 
   it("不存在的码返回 null(路由据此给 404,不是 500)", async () => {
     expect(await peekInviteLink("this-code-does-not-exist")).toBeNull()
+  })
+
+  it("同时只有一条有效链接:再建一条,旧的立刻作废", async () => {
+    const first = await createInviteLink({ organizationId: orgId, createdById: inviterId, role: "member" })
+    const second = await createInviteLink({ organizationId: orgId, createdById: inviterId, role: "admin" })
+
+    expect((await peekInviteLink(first.code))?.active).toBe(false)
+    expect((await peekInviteLink(second.code))?.active).toBe(true)
+
+    const active = await getActiveInviteLink(orgId)
+    expect(active?.code).toBe(second.code)
+    expect(active?.role).toBe("admin")
+  })
+
+  it("旧链接作废后真的兑换不了 —— 不只是显示成灰的", async () => {
+    const stale = await createInviteLink({ organizationId: orgId, createdById: inviterId, role: "member" })
+    await createInviteLink({ organizationId: orgId, createdById: inviterId, role: "member" })
+
+    const r = await redeemInviteLink(stale.code, await makeUser("stale-try"))
+    expect(r.ok).toBe(false)
+  })
+
+  it("getActiveInviteLink 也会跳过过期/用满的行(它们 revokedAt 仍是 null)", async () => {
+    const link = await createInviteLink({ organizationId: orgId, createdById: inviterId, role: "member" })
+    await prisma.orgInviteLink.update({
+      where: { id: link.id },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    })
+    expect(await getActiveInviteLink(orgId)).toBeNull()
+  })
+
+  it("撤销当前链接后,工作区就没有可用链接了", async () => {
+    const link = await createInviteLink({ organizationId: orgId, createdById: inviterId, role: "member" })
+    expect((await getActiveInviteLink(orgId))?.code).toBe(link.code)
+    await revokeInviteLink(link.id, orgId)
+    expect(await getActiveInviteLink(orgId)).toBeNull()
   })
 
   it("兑换后真的成为成员,角色按链接设定,usedCount 记一次", async () => {

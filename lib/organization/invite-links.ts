@@ -71,15 +71,24 @@ function toView(row: LinkRow, now = new Date()): InviteLinkView {
   }
 }
 
-export async function listInviteLinks(organizationId: string): Promise<InviteLinkView[]> {
+/// 当前生效的那一条(**一个组织同时只有一条**),没有就返回 null。
+///
+/// 撤销/过期的行留在库里备查,但不往外给 —— 一个只能有一条有效链接的功能,
+/// 列出全部历史只会把页面占满,还让人分不清哪条是现在该发出去的。
+export async function getActiveInviteLink(organizationId: string): Promise<InviteLinkView | null> {
   const rows = await prisma.orgInviteLink.findMany({
-    where: { organizationId },
+    where: { organizationId, revokedAt: null },
     orderBy: { createdAt: "desc" },
     include: { createdBy: { select: { name: true } } },
   })
-  return rows.map((r) => toView(r))
+  // 过期/用满的行 revokedAt 仍是 null,得过一遍 linkStatus 才知道还能不能用
+  const live = rows.find((r) => linkStatus(r).active)
+  return live ? toView(live) : null
 }
 
+/// 建一条新链接。**会先把这个组织已有的链接全部撤销** —— 同时只留一条有效链接:
+/// 多条并存时没人说得清哪条发给了谁,想收回某个人的入口只能挨条试。
+/// 旧行不删,只置 revokedAt,谁在什么时候发过什么还查得到。
 export async function createInviteLink(input: {
   organizationId: string
   createdById: string
@@ -92,16 +101,23 @@ export async function createInviteLink(input: {
     throw new Error("邀请链接不能授予该角色")
   }
   const days = input.expiryDays ?? DEFAULT_EXPIRY_DAYS
-  const row = await prisma.orgInviteLink.create({
-    data: {
-      organizationId: input.organizationId,
-      createdById: input.createdById,
-      code: generateInviteCode(),
-      role: input.role,
-      expiresAt: days > 0 ? new Date(Date.now() + days * 86_400_000) : null,
-      maxUses: input.maxUses && input.maxUses > 0 ? input.maxUses : null,
-    },
-    include: { createdBy: { select: { name: true } } },
+  // 同一个事务:不能出现「旧的撤了、新的没建出来」,那会让工作区一条链接都没有
+  const row = await prisma.$transaction(async (tx) => {
+    await tx.orgInviteLink.updateMany({
+      where: { organizationId: input.organizationId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    })
+    return tx.orgInviteLink.create({
+      data: {
+        organizationId: input.organizationId,
+        createdById: input.createdById,
+        code: generateInviteCode(),
+        role: input.role,
+        expiresAt: days > 0 ? new Date(Date.now() + days * 86_400_000) : null,
+        maxUses: input.maxUses && input.maxUses > 0 ? input.maxUses : null,
+      },
+      include: { createdBy: { select: { name: true } } },
+    })
   })
   return toView(row)
 }
