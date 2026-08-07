@@ -2,6 +2,7 @@ import type { BuiltinDoc } from "../types"
 
 export const cameraDocs: BuiltinDoc[] = [
   {
+    builtinKey: "shot-size-grammar",
     slug: "shot-size-grammar",
     title: "景别的语法:每一档在叙事上干什么活",
     summary: "景别不是「拍多大」,是「让观众站在哪」。选错景别,再好的画面也没有情绪。",
@@ -80,6 +81,7 @@ export const cameraDocs: BuiltinDoc[] = [
   },
 
   {
+    builtinKey: "camera-movement",
     slug: "camera-movement",
     title: "运镜的动机:什么时候该动,动多少",
     summary: "运镜不是装饰。每一次移动都在告诉观众「注意力该往哪走」。",
@@ -141,6 +143,7 @@ export const cameraDocs: BuiltinDoc[] = [
   },
 
   {
+    builtinKey: "composition",
     slug: "composition",
     title: "构图:让画面「稳」和让画面「不安」",
     summary: "构图是在无声地告诉观众该看哪、该不该放松。",

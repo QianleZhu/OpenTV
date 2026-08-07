@@ -2,6 +2,7 @@ import type { BuiltinDoc } from "../types"
 
 export const craftDocs: BuiltinDoc[] = [
   {
+    builtinKey: "editing-rhythm",
     slug: "editing-rhythm",
     title: "剪辑:接点在哪,比每个镜头好不好看更重要",
     summary: "四个平庸的镜头接对了是好片子,四个漂亮的镜头接错了是素材堆。",
@@ -87,6 +88,7 @@ export const craftDocs: BuiltinDoc[] = [
   },
 
   {
+    builtinKey: "anti-plastic",
     slug: "anti-plastic",
     title: "反塑料:AI 画面为什么假,以及怎么救",
     summary: "「塑料感」不是玄学,是七八个可以逐条排查的具体特征。",
@@ -158,6 +160,7 @@ AI 很爱生成「标准情绪脸」——夸张的笑、瞪大的眼。真人�
   },
 
   {
+    builtinKey: "reference-and-study",
     slug: "reference-and-study",
     title: "怎么攒审美:拉片的具体方法",
     summary: "看得多不等于审美好。带着问题看,一部片子能拆出十条可用的东西。",

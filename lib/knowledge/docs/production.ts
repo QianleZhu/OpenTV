@@ -2,6 +2,7 @@ import type { BuiltinDoc } from "../types"
 
 export const productionDocs: BuiltinDoc[] = [
   {
+    builtinKey: "seedance-15s-playbook",
     slug: "seedance-15s-playbook",
     title: "Seedance 做 15 秒:它的脾气与打法",
     summary: "单次 4–15 秒、参考图有配额、版权过滤看造型不看名字。先知道边界再设计。",
@@ -97,6 +98,7 @@ export const productionDocs: BuiltinDoc[] = [
   },
 
   {
+    builtinKey: "15s-checklist",
     slug: "15s-checklist",
     title: "开工前的自检清单",
     summary: "一张表。写完分镜、按下生成之前,逐条过一遍。",

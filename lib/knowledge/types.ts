@@ -4,7 +4,10 @@ import type { KnowledgeCategory } from "./categories"
 /// 反引号要转义,而转义过的 Markdown 极易在下次编辑时被改坏(踩过两次)。
 /// 要展示示例就用缩进块或「」引号,资料是手艺散文不是代码,读起来反而更顺。
 export type BuiltinDoc = {
-  /// 稳定标识,幂等 upsert 的键。**定了就别改** —— 改了等于新开一篇
+  /// 幂等种入的键,**定了就别改** —— 改了等于新开一篇。
+  /// 和 slug 分开:slug 是 URL 标识,用户改标题时可能想跟着换;builtinKey 永远不变
+  builtinKey: string
+  /// URL 里用的标识,工作区内唯一
   slug: string
   title: string
   summary: string

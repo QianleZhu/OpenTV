@@ -2,6 +2,7 @@ import type { BuiltinDoc } from "../types"
 
 export const structureDocs: BuiltinDoc[] = [
   {
+    builtinKey: "15s-structure",
     slug: "15s-structure",
     title: "15 秒短片的结构:三拍,不是三幕",
     summary: "15 秒装不下起承转合。能装下的是「一个悬念 → 一次兑现 → 一口余味」。",
@@ -81,6 +82,7 @@ export const structureDocs: BuiltinDoc[] = [
   },
 
   {
+    builtinKey: "hook-patterns",
     slug: "hook-patterns",
     title: "开场钩子的 7 种可复用形态",
     summary: "不是「要有钩子」这种废话,是 7 个能直接往画面上套的具体形状。",

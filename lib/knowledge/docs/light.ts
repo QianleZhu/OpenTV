@@ -2,6 +2,7 @@ import type { BuiltinDoc } from "../types"
 
 export const lightDocs: BuiltinDoc[] = [
   {
+    builtinKey: "lighting-grammar",
     slug: "lighting-grammar",
     title: "布光语法:一个主光源就够了",
     summary: "画面「不高级」十有八九是光的问题。光源越少、越有来源,越像真的。",
@@ -92,6 +93,7 @@ AI 画面另一个廉价感来源:暗部一片纯黑,没有任何层次。
   },
 
   {
+    builtinKey: "color-and-tone",
     slug: "color-and-tone",
     title: "色彩与影调:先定一个主色,再决定它的对手",
     summary: "颜色多不等于好看。一个主色 + 一个辅色,是最稳的配置。",

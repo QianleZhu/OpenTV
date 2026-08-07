@@ -962,19 +962,21 @@ model OrgInviteLink {
 ///   · KnowledgeDoc 是**给人读**的资料(创作者自己翻,不进模型上下文)
 /// 同一块知识两边都可以有,但写法不同 —— 给模型的要可执行,给人的要能看懂来龙去脉。
 ///
-/// organizationId 为 null = 平台内置(随产品出厂、所有工作区可读、用户不可改);
-/// 非 null = 该工作区自己加的。内置文档按 slug 幂等 upsert 种入,不会重复。
+/// **按工作区各存一份**(和技巧库同一套模型):内置资料随产品出厂种进每个工作区,
+/// 用户可以改、可以删,改过的不再被后续部署覆盖(customizedAt 记着)。
+///
+/// 曾经想做成「全局一行、所有人共读」,但那样 A 工作区改一句 B 就跟着变 —— 不成立。
 model KnowledgeDoc {
   /// CUID 主键
   id String @id @default(cuid())
 
-  /// 稳定标识。内置文档靠它做幂等 upsert —— 改标题不会变成新的一篇
-  slug String @unique
+  /// URL 里用的标识,工作区内唯一
+  slug String
 
-  /// null = 平台内置,所有人可读;非 null = 某个工作区私有
-  organizationId String?
+  /// 所属工作区
+  organizationId String
 
-  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   /// 标题
   title String
@@ -997,10 +999,17 @@ model KnowledgeDoc {
   /// builtin(随产品出厂)| user(工作区自己写的)
   source String @default("user")
 
+  /// 内置资料的幂等键(用户自建的为 null)。**定了别改** —— 改了等于新开一篇
+  builtinKey String?
+
+  /// 用户改过内置资料的时间。非 null 后,后续部署不再覆盖它的正文 ——
+  /// 覆盖等于把人家的修改默默抹掉。想要回官方版本就「恢复默认」(清掉这个字段再种一次)
+  customizedAt DateTime?
+
   /// 列表里的排序权重,小的在前
   sortOrder Int @default(100)
 
-  /// 谁加的(内置文档为 null)
+  /// 谁加的(内置资料种入时记的是触发种入的人)
   createdById String?
 
   createdAt DateTime @default(now())
@@ -1010,6 +1019,9 @@ model KnowledgeDoc {
   /// 软删除。内置文档被工作区「隐藏」时也走这里
   deletedAt DateTime?
 
+  @@unique([organizationId, slug])
+  /// 内置资料的幂等种入靠它。Postgres 允许多个 NULL,用户自建的不受影响
+  @@unique([organizationId, builtinKey])
   @@index([organizationId, category])
   @@map("knowledge_doc")
 }
