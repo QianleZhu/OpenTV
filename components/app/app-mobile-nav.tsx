@@ -2,10 +2,11 @@
 
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { LayoutGrid, Wallet, User, Settings } from "lucide-react"
+import { LayoutGrid, Wallet, User, Settings, Users } from "lucide-react"
 
 const items = [
   { href: "/workspace", label: "工作台", icon: LayoutGrid },
+  { href: "/organization", label: "工作区", icon: Users },
   { href: "/billing", label: "账单", icon: Wallet },
   { href: "/account", label: "我的", icon: User },
   { href: "/settings", label: "设置", icon: Settings },

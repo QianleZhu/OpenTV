@@ -13,10 +13,12 @@ import {
   Compass,
   Wand2,
   Braces,
+  Users,
 } from "lucide-react"
 import { useSession } from "@/lib/auth-client"
 import { UserAvatar } from "@/components/auth/user-avatar"
 import { CreditsCard } from "@/components/app/credits-card"
+import { OrgSwitcher } from "@/components/app/org-switcher"
 
 const nav = [
   { href: "/workspace", label: "工作台", icon: LayoutGrid, hint: "你的所有创作" },
@@ -27,6 +29,7 @@ const nav = [
 ]
 
 const accountNav = [
+  { href: "/organization", label: "工作区", icon: Users, hint: "成员、角色与邀请链接" },
   { href: "/account", label: "个人资料", icon: User },
   { href: "/settings", label: "设置", icon: Settings },
 ]
@@ -45,6 +48,9 @@ export function AppSidebar() {
         </span>
         <span className="font-heading text-xl font-semibold tracking-tight text-ink">OpenTV</span>
       </Link>
+
+      {/* 当前工作区:它决定下面看到的项目、技巧、素材,所以摆在导航之前 */}
+      <OrgSwitcher />
 
       {/* main nav */}
       <nav className="flex flex-1 flex-col gap-1 px-3 py-2">
