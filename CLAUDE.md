@@ -90,6 +90,7 @@ npm test -- -t "邀请码"      # 只跑一个用例
 npx prisma validate
 npx prisma migrate dev --name <name>   # 需要交互式 shell;非交互环境手写 SQL + migrate deploy
 
+npm run canvas:export -- <本地 projectId>   # 本地画布 → 一段粘进线上控制台的 JS
 npm run env:pull            # 飞书配置表 → 预览线上 .env 差异(值打码)
 npm run env:push -- --dry   # 反向预览。⚠️ push 是整表覆盖,改线上个别键去表格里改
 docker compose up -d --build
@@ -308,6 +309,12 @@ docs/specs/  设计演进(2026-07-29 生产管线 spec 已按部署事实修订�
 
 ## Deployment & ops
 
+- **搬本地数据到线上走 `npm run canvas:export`,别写数据迁移**:生成的 JS 粘进线上控制台,
+  走真实 API(鉴权/权限/乐观锁都照线上规则),目标 projectId 从当前 URL 读(手输最容易覆盖错)。
+  数据搬迁写成迁移的坏处:它跟部署捆在一起,而 entrypoint 是 `set -e` + `migrate deploy` ——
+  为一份数据把站点搞挂不值得。
+  ⚠️ graph 里的素材 URL 带着**源项目的 id**(OSS 路径 `/projects/<id>/assets/…`),
+  本地线上同一个 bucket,所以**必须原样保留**,替换成目标 id 会让图全裂。
 - **push `main` = 部署线上**(先跑检查,全绿才部署;红了线上不动)。没有「先推着以后上线」。
   日常开发在 **`dev` 分支**(只跑检查),用户说合并才动 main。
 - 线上:腾讯云 4C/3.6G(维护者 Mac 上 `ssh opentv` 免密,目录 `/opt/opentv`,

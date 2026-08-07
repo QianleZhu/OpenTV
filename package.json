@@ -13,7 +13,8 @@
     "env:pull": "node scripts/feishu-env.mjs pull",
     "env:push": "node scripts/feishu-env.mjs push",
     "remotion": "remotion studio",
-    "remotion:render": "remotion render PromoVideo"
+    "remotion:render": "remotion render PromoVideo",
+    "canvas:export": "node scripts/canvas-to-console.mjs"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.15",
