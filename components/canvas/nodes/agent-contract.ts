@@ -34,6 +34,9 @@ export type NodeAgentContract = {
   applyUpdate: (args: NodeAgentArgs & { fields: Record<string, unknown> }) => Promise<string[]> | string[]
   /// 节点的视觉产出(可选):视觉模型对话时,图片直接附、视频抽关键帧附
   getOutput?: (args: NodeAgentArgs) => Promise<{ kind: "image" | "video"; url: string } | null>
+  /// 节点的**输入参考图**(可选)。看不到参考图的话,「为什么生成的和参考图不像」
+  /// 这种问题 Agent 只能瞎猜 —— 它手上只有提示词里的 @图片N 锚点,没见过图本身
+  getInputs?: (args: NodeAgentArgs) => Promise<{ url: string; label: string }[]>
 }
 
 /* ───────────────── 公共小工具 ───────────────── */
@@ -196,6 +199,26 @@ async function mediaOutput(
   return url ? { kind, url } : null
 }
 
+/// 节点的输入参考图 = 固化的源图(seedUrl,画面推演/图生图用)+ 连线进来的图片节点。
+/// 和 media-node.tsx 里生成时组装 imageUrls 的口径一致(顺序也一致),
+/// 否则 Agent 数的「@图片2」和实际下发的第 2 张不是同一张
+function mediaInputs({ node, rf }: NodeAgentArgs): { url: string; label: string }[] {
+  const d = (node.data ?? {}) as MediaData & { seedUrl?: string; seedName?: string }
+  const seed = d.seedUrl ? [{ url: d.seedUrl, label: d.seedName ?? "源图" }] : []
+  const incoming = rf
+    .getEdges()
+    .filter((e) => e.target === node.id)
+    .map((e) => rf.getNode(e.source))
+    .filter((n) => n?.type === "image")
+    .map((n) => {
+      const dd = (n?.data ?? {}) as MediaData
+      return dd.url ? { url: dd.url, label: dd.title || dd.filename || "参考图" } : null
+    })
+    .filter((x): x is { url: string; label: string } => !!x)
+  const seen = new Set<string>()
+  return [...seed, ...incoming].filter((r) => (seen.has(r.url) ? false : (seen.add(r.url), true)))
+}
+
 /// prompt 写回:独立节点 → node.data;绑定 → Storyboard(store 有缓存走 store,兜底直连 API)
 function applyMediaPrompt(kind: "image" | "video", args: NodeAgentArgs, prompt: string) {
   const d = (args.node.data ?? {}) as MediaData
@@ -212,6 +235,7 @@ const imageContract: NodeAgentContract = {
   label: "AI 生图",
   buildContext: (args) => mediaContext("image", args),
   getOutput: (args) => mediaOutput("image", args),
+  getInputs: async (args) => mediaInputs(args),
   updateSpec: `- prompt?: string —— 生图提示词全文(整体替换;绑定资产/分镜图时写回对应记录)
 - title?: string —— 节点标题
 - aspectRatio?: "16:9" | "9:16" | "1:1" —— 画幅
@@ -245,6 +269,7 @@ const videoContract: NodeAgentContract = {
   label: "AI 生视频",
   buildContext: (args) => mediaContext("video", args),
   getOutput: (args) => mediaOutput("video", args),
+  getInputs: async (args) => mediaInputs(args),
   updateSpec: `- prompt?: string —— 视频运动提示词全文(整体替换;绑定分镜时写回分镜记录)
 - title?: string —— 节点标题
 - duration?: number —— 时长(4–15 秒整数)

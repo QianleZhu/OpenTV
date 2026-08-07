@@ -72,6 +72,13 @@ const SUGGESTIONS = [
 /// 每个媒体节点都要拉图、视频还要跑 ffmpeg 抽关键帧。6 个够覆盖一条 15 秒片子的全部镜头。
 const MAX_NODE_REFS = 6
 
+/// 一次发送最多附几张图。6 个节点 ×(参考图 + 输出图)能堆到二十几张,
+/// 视觉 token 和响应时间都撑不住
+const MAX_ATTACHED_IMAGES = 8
+
+/// 单个节点最多附几张输入参考图(超过的只在文字快照里提一句)
+const MAX_REFS_PER_NODE = 3
+
 export function CanvasAgentPanel({
   projectId,
   selectedNodeIds,
@@ -128,13 +135,16 @@ export function CanvasAgentPanel({
   }
 
   // 画面附带开关(眼睛),**按节点各记一份**:只对带资源产出的节点(图片/视频)显示。
-  // 开 = 发送时真喂画面(图片直附 / 视频抽关键帧);关 = 只传文字快照。
-  // 新引用的节点默认开;成功附带过一次后自动合上——同一画面已进对话历史,
-  // 后续消息没必要重复传图/重复抽帧(点眼睛可随时再开)。
-  const [eyesOff, setEyesOff] = useState<string[]>([])
-  const mediaOn = (id: string) => !eyesOff.includes(id)
+  // 开 = 发送时真喂画面(参考图 + 输出图直附;视频抽关键帧);关 = 只传文字快照。
+  //
+  // **默认关。** 附画面是花钱的:视觉 token 贵,视频还要跑 ffmpeg 抽帧。
+  // 大多数对话(改提示词、问结构)根本不需要看画面,不该默认替用户花这笔钱 ——
+  // 要看的时候点一下眼睛,一次点一个节点,很清楚。
+  // 成功附带过一次后自动合上:同一画面已进对话历史,后续消息没必要重复传。
+  const [eyesOn, setEyesOn] = useState<string[]>([])
+  const mediaOn = (id: string) => eyesOn.includes(id)
   const toggleEye = (id: string) =>
-    setEyesOff((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+    setEyesOn((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
 
   // 视频关键帧缓存(videoUrl → 帧列表):同一视频再次开眼时不重复抽帧
   const keyframeCache = useRef<Map<string, { url: string; timestampSec: number }[]>>(new Map())
@@ -369,15 +379,44 @@ export function CanvasAgentPanel({
     // 多个节点各附各的,文件名带上编号,否则模型分不清哪张图是哪个节点的
     if (nodeRefs.length > 0 && chatModelVision(model)) {
       const attached: string[] = []
+      // 总量上限:6 个节点 ×(参考图 + 输出图)能轻松堆到二十几张,
+      // 视觉 token 和响应时间都撑不住。超了就停,并在快照里如实说明截断
+      let budget = MAX_ATTACHED_IMAGES
       for (const [i, id] of nodeRefs.entries()) {
         if (!mediaOn(id)) continue
+        if (budget <= 0) {
+          nodeContext = `${nodeContext ?? ""}\n(附件已达上限 ${MAX_ATTACHED_IMAGES} 张,其余节点只传了文字快照)`
+          break
+        }
         try {
           const node = rf.getNode(id)
-          const out = node ? await contractFor(node)?.getOutput?.({ node, rf, projectId }) : null
+          const contract = node ? contractFor(node) : null
           const tag = nodeRefs.length > 1 ? `引用${i + 1}·` : ""
+
+          // 先附**输入参考图** —— 「为什么产出和参考图不像」这类问题,
+          // 光看产出判不了,得两边都在
+          const inputs = node && contract?.getInputs ? await contract.getInputs({ node, rf, projectId }) : []
+          const usedInputs = inputs.slice(0, Math.min(budget, MAX_REFS_PER_NODE))
+          for (const [k, ref] of usedInputs.entries()) {
+            files.push({
+              type: "file",
+              url: ref.url,
+              mediaType: "image/png",
+              filename: `${tag}参考图${k + 1}·${ref.label}`,
+            })
+          }
+          if (usedInputs.length > 0) {
+            budget -= usedInputs.length
+            nodeContext = `${nodeContext ?? ""}\n(${tag || "该节点"}的 ${usedInputs.length} 张输入参考图已附上,顺序与提示词里的 @图片N 一致:${usedInputs.map((r, k) => `图片${k + 1}=${r.label}`).join("、")})`
+            attached.push(id)
+          }
+
+          const out = node ? await contract?.getOutput?.({ node, rf, projectId }) : null
+          if (budget <= 0) continue
           if (out?.kind === "image") {
             files.push({ type: "file", url: out.url, mediaType: "image/png", filename: `${tag}节点输出图` })
             nodeContext = `${nodeContext ?? ""}\n(${tag || "该节点"}输出图已作为图片附件附上)`
+            budget -= 1
             attached.push(id)
           } else if (out?.kind === "video") {
             let frames = keyframeCache.current.get(out.url)
@@ -403,6 +442,7 @@ export function CanvasAgentPanel({
               })
             }
             if (frames.length > 0) {
+              budget -= frames.length
               nodeContext = `${nodeContext ?? ""}\n(${tag || "该视频"}已附上 ${frames.length} 张关键帧,按时间顺序:${frames.map((f) => `${f.timestampSec}s`).join(" / ")})`
               attached.push(id)
             }
@@ -412,7 +452,7 @@ export function CanvasAgentPanel({
         }
       }
       // 画面已进对话历史 → 自动合上这些节点的眼睛,后续消息不再重复附带
-      if (attached.length > 0) setEyesOff((prev) => [...new Set([...prev, ...attached])])
+      if (attached.length > 0) setEyesOn((prev) => prev.filter((x) => !attached.includes(x)))
     }
 
     setInput("")
@@ -445,7 +485,7 @@ export function CanvasAgentPanel({
     setMessages([])
     setInput("")
     setReferencedSkills([])
-    setEyesOff([]) // 新对话没有历史画面,引用的媒体节点全部重新附带一次
+    setEyesOn([]) // 新对话重置:眼睛全部合上,要看画面重新点
   }
 
   const lastMsg = messages[messages.length - 1]
@@ -748,8 +788,9 @@ export function CanvasAgentPanel({
   )
 }
 
-/// 一个节点引用 chip。媒体节点(图片/视频)的图标本身是「画面附带」开关:
-/// 点击在「原图标(附画面)⇄ 灰色闭眼(只传文字)」间切换。
+/// 一个节点引用 chip。媒体节点(图片/视频)的图标本身是「画面附带」开关,**默认关**:
+/// 点击在「灰色闭眼(只传文字,默认)⇄ 原图标(参考图 + 产出都喂给模型)」间切换。
+/// 默认关是因为附画面要花钱,而大多数对话(改提示词、问结构)根本用不到画面。
 function NodeRefChip({
   nodeId,
   index,
@@ -781,8 +822,8 @@ function NodeRefChip({
           className="flex items-center justify-center transition-opacity hover:opacity-70"
           title={
             mediaOn
-              ? "画面附带:开(图片直附/视频抽关键帧交给模型;发送后自动关闭)"
-              : "画面附带:关(只传文字快照,点击重新开启)"
+              ? "画面附带:开——参考图 + 产出一起交给模型(视频抽关键帧)。发送后自动关闭"
+              : "画面附带:关(默认)——只传文字快照。点击开启:让模型真看到参考图和产出,会多花视觉 token"
           }
         >
           {!mediaOn ? (
