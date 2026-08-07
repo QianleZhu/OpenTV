@@ -64,7 +64,9 @@ import {
   resolveVideoAspectRatio,
   resolveVideoQuality,
   videoAspectRatios,
+  videoMaxRefImages,
   videoNeedsReference,
+  videoNeedsVideoRef,
   videoDurationRange,
   videoModelOptions,
   videoQualities,
@@ -157,7 +159,9 @@ const MODES = [
   { value: "t2v", label: "文生视频", description: "仅提示词,不用参考图", icon: Type },
   { value: "ref", label: "全能参考", description: "参考图锁形象 / 场景", icon: ImagePlay },
   { value: "g2v", label: "图生视频", description: "单图作画面基底", icon: Film, disabled: true },
-  { value: "i2v", label: "首尾帧", description: "参考图作首帧 / 尾帧", icon: Maximize2 },
+  // 首尾帧:唯一支持它的 seedance-2.0-image-to-video 已下掉,没有可选模型了。
+  // 不禁掉的话这是个能点开的空下拉 —— 将来接了别的 i2v 模型再放开
+  { value: "i2v", label: "首尾帧", description: "参考图作首帧 / 尾帧", icon: Maximize2, disabled: true },
   { value: "pic", label: "图片参考", description: "多图弱参考", icon: ImageIcon, disabled: true },
 ]
 /// composer 顶部 chips(对齐 LibTV;均为独立能力,先占位)
@@ -294,6 +298,15 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
     const seen = new Set<string>()
     return [...seed, ...connRefs].filter((r) => (seen.has(r.url) ? false : (seen.add(r.url), true)))
   })()
+  // 参考视频:连线进来的视频节点。kling-o3-reference-to-video 的 video_url 是**必填** ——
+  // 不收集的话那个模型永远失败(它拿视频锁运镜/风格,图片只是附加参考)
+  const videoRefs = sources
+    .filter((s) => s?.type === "video")
+    .map((s) => {
+      const dd = (s?.data ?? {}) as MediaData
+      return dd.url ? { url: dd.url, name: dd.title || dd.filename || "视频" } : null
+    })
+    .filter((x): x is { url: string; name: string } => !!x)
   // 参考音频:连线进来的音频节点(生视频时作 audio_urls 下发,提示词里用 @音频N 点名用途)
   const audioRefs = sources
     .filter((s) => s?.type === "audio")
@@ -350,10 +363,16 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   const audioSupported = videoSupportsAudio(videoModel)
   const aspectOptions = videoAspectRatios(videoModel).map((v) => ({ value: v, label: v }))
   const aspectRatio = resolveVideoAspectRatio(videoModel, d.aspectRatio)
-  // 参考图生视频(reference-to-video)**必须**有素材:图 / 视频 / 音频至少一个。
-  // 只给文字会被供应商拒 —— 与其让用户点了才收到一句看不懂的报错,不如按钮就不让点
+  // 参考图生视频**必须有图或视频**。注意:光给音频**不算** —— Seedance 文档明确写着
+  // audio 不能单独提供。所以这里只看 edgeRefs(画布目前只接图片进来),不看 audioRefs。
+  // 只给文字会被供应商拒,与其让用户点了才收到一句看不懂的报错,不如按钮就不让点
+  const needsVideo = kind === "video" && mode !== "t2v" && videoNeedsVideoRef(videoModel)
   const refsMissing =
-    kind === "video" && mode !== "t2v" && videoNeedsReference(videoModel) && edgeRefs.length === 0 && audioRefs.length === 0
+    kind === "video" &&
+    mode !== "t2v" &&
+    (needsVideo
+      ? videoRefs.length === 0
+      : videoNeedsReference(videoModel) && edgeRefs.length === 0)
   const duration = Math.min(maxDur, Math.max(minDur, d.duration ?? (shot?.duration ?? 8)))
   const imageModel = d.model && IMAGE_MODELS.some((m) => m.value === d.model) ? d.model : IMAGE_MODELS[0]?.value
 
@@ -481,9 +500,16 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         kind === "video" ? withAudioAnchor(anchored, audioRefs.length, model) : anchored
       // 被引用的按出现顺序排前(与 token 序号一致),未被点名的参考图追加在后
       const mentioned = new Set(refUrls(refs))
-      const imageUrls = useRefs
+      // 各家的 image_urls 上限差很多(Seedance 首帧 2 / Kling 7 / 其余 9),超了整条请求
+      // 会被拒。被 @ 点名的排前(与 token 序号一致),所以截断只会砍掉没点名的那些
+      const maxRefs = kind === "video" ? videoMaxRefImages(videoModel) : 9
+      const allRefUrls = useRefs
         ? [...refUrls(refs), ...edgeRefs.map((r) => r.url).filter((u) => !mentioned.has(u))]
         : []
+      const imageUrls = allRefUrls.slice(0, maxRefs)
+      if (allRefUrls.length > imageUrls.length) {
+        setErr(`这个模型最多接 ${maxRefs} 张参考图,多出来的 ${allRefUrls.length - imageUrls.length} 张没有带上`)
+      }
       const res = await fetch(`/api/projects/${projectId}/generate/${kind === "image" ? "image" : "video"}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -494,6 +520,9 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                 prompt,
                 model,
                 imageUrls,
+                ...(useRefs && videoRefs.length > 0
+                  ? { videoUrls: videoRefs.slice(0, 3).map((v) => v.url) }
+                  : {}),
                 ...(audioRefs.length > 0 ? { audioUrls: audioRefs.map((a) => a.url) } : {}),
                 durationSec: duration,
                 aspectRatio,
@@ -1137,7 +1166,9 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                 placeholder={
                   // 缺参考素材时最该说的是这件事,不是「怎么写提示词」
                   refsMissing
-                    ? "这个模型要参考素材:先连一张图片 / 一段视频 / 一段音频进来"
+                    ? needsVideo
+                      ? "先连一个视频节点进来 —— 这个模型拿参考视频锁运镜"
+                      : "先连一张参考图进来,这个模型不接纯文字"
                     : bound
                       ? "提示词(自动保存;来自阶段3 合成,可改)"
                       : preset

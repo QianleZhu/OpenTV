@@ -203,11 +203,22 @@ docs/specs/  设计演进(2026-07-29 生产管线 spec 已按部署事实修订�
   会把节点上存的非法旧值纠正过来 —— 界面不能显示模型不认的值。
   **reference-to-video 类模型(videoKind=ref)只给文字会被供应商拒**,所以按钮直接不让点,
   并在 title 和占位符里说清要连什么进来。
-- **MiniMax H3 与 Seedance 同端点同配额**(`/v1/videos/generations`,图 ≤9/视频 ≤3/音频 ≤3/合计 ≤12),
-  但两处不一样,差异收在网关 `createVideoTask` 里:① `quality` 只认 `768p`/`2k`(UI 给的
-  480p/720p/1080p 要映射);② **没有 `generate_audio` 字段**,硬塞会被拒。
-  参考图写法也不同:它**没有锚定语法**,靠正文里按顺序称呼「Image 1」(见 `lib/script/refs.ts` 的
-  `refToken`)—— 写成 `@图片1` 等于没引用。
+- **三个视频模型的参数集没有任何两个相同**(2026-08-07 逐条对过 Evolink 文档,别凭印象改):
+
+  | | Seedance 2.0 ref | Kling O3(用的是 **image**-to-video) | MiniMax H3 ref |
+  |---|---|---|---|
+  | 画幅 | 含 4:3 / 3:4 / 21:9 / adaptive | 只有 16:9 / 9:16 / 1:1 | 含 21:9 / 4:3 / 3:4 / adaptive |
+  | 分辨率 | 480p/720p/1080p/**4k** | 720p/1080p/**4k**(无 480p) | **只有 768p / 2k** |
+  | 时长 | 4–15 | 3–15 | 4–15 |
+  | 生成音频 | 支持 | 走自己的 `sound` 字段,我们没接 → UI 不显示 | **没这个字段** |
+  | 参考图上限 | 9 | 7 | 9 |
+  | 锚定语法 | `@图片N` | `<<<image_N>>>` | **无锚定**,正文里称「Image 1」 |
+
+  差异分两处收敛:能力元数据在注册表(UI 按它渲染),请求体字段映射在网关 `createVideoTask`。
+  **Kling 的参考模型是 `kling-o3-image-to-video`**,不是 reference-to-video(后者 `video_url` 必填,
+  而且锚定是 `<<<element_N>>>`,两个端点别搞混)。
+  首尾帧(i2v)模式**目前没有可选模型**(`seedance-2.0-image-to-video` 已下掉),
+  media-node 的 MODES 里已禁用 —— 别留一个能点开的空下拉。
 - **联网搜索:两条原生路子可用**(2026-08-07 实测,`lib/ai/websearch-probe.integration.test.ts`)。
   ① **Responses + web_search(推荐)**:Evolink 有 `/v1/responses`,带
   `tools:[{type:"web_search"}]` 时输出里有 `web_search_call` + `url_citation`,工具真执行。

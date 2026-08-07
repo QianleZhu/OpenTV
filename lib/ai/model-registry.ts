@@ -61,6 +61,13 @@ export type ModelEntry = {
   videoQualities?: string[]
   /// 视频模型的默认分辨率(必须在 videoQualities 里)
   defaultVideoQuality?: string
+  /// 这个视频模型**必须**有一段参考视频(不只是图片)。目前没有模型用它 ——
+  /// 机制留着:接 kling-o3-reference-to-video 这类「video_url 必填」的变体时,
+  /// UI 要能在按钮上就拦住,而不是等供应商回一句看不懂的报错
+  needsVideoRef?: boolean
+  /// 参考图上限(image_urls 的最大条数)。各家差很多:Seedance 首帧只收 2 张、
+  /// Kling 7 张、Seedance ref / MiniMax 9 张 —— 超了整条请求会被拒,不是静默截断
+  maxRefImages?: number
   /// 视频模型能选哪些画幅。缺省 = 16:9 / 9:16 / 1:1(保守集,各家都吃)。
   /// 只在**文档明确支持**时才放宽 —— 多给一个模型不认的画幅,生成时才报错更糟
   videoAspectRatios?: string[]
@@ -104,12 +111,21 @@ export const MODEL_REGISTRY: ModelEntry[] = [
   //   写在内容 refTag 里、编译进提示词原样下发,节点不做拼接,故无需模型级语法元数据。
   //   注:Kling O3 用 image-to-video 端点,其 image_urls 是「参考图(非首/尾帧,风格/场景/元素参考)」,
   //   语义上就是参考图生视频,故归为 videoKind=ref。
-  { id: "seedance-i2v", label: "Seedance 2.0", capability: "video", videoKind: "i2v", durationRange: [4, 15], description: "首帧 / 首尾帧生视频,音画同步", eta: "2min", providers: { evolink: "seedance-2.0-image-to-video" } },
-  { id: "seedance-ref", label: "Seedance 2.0", capability: "video", videoKind: "ref", durationRange: [4, 15], description: "参考图锁形象,最强通用视频模型", eta: "2min", providers: { evolink: "seedance-2.0-reference-to-video" } },
-  { id: "kling-o3-ref", label: "Kling O3", capability: "video", videoKind: "ref", durationRange: [3, 15], description: "参考图生视频,风格化表现强", eta: "3min", providers: { evolink: "kling-o3-image-to-video" } },
+  // 以下参数**逐条对过 Evolink 文档**(2026-08-07),别凭印象改 —— 三个模型没有一个参数集相同。
+  // seedance-2.0-image-to-video(首尾帧)已按产品决定下掉,连带 media-node 里的「首尾帧」模式
+  // 也禁掉了 —— 留着一个没有可选模型的模式,就是个能点开的空下拉。
+  // seedance-2.0-reference-to-video:图 ≤9 / 视频 ≤3 / 音频 ≤3;**至少要有一张图或一段视频**
+  //(光给音频不算 —— 文档明确说 audio 不能单独提供)
+  { id: "seedance-ref", label: "Seedance 2.0", capability: "video", videoKind: "ref", durationRange: [4, 15], videoQualities: ["480p", "720p", "1080p", "4k"], defaultVideoQuality: "720p", videoAspectRatios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"], videoAudio: true, maxRefImages: 9, description: "参考图锁形象,最强通用视频模型", eta: "2min", providers: { evolink: "seedance-2.0-reference-to-video" } },
+  // Kling 的参考模型用 **kling-o3-image-to-video**(产品确认。另一个 reference-to-video
+  // 变体要求 video_url 必填,不是这儿要的东西)。它认 <<<image_N>>> 锚定,别照搬
+  // reference-to-video 的 <<<element_N>>>。quality **没有 480p**;音频走它自己的
+  // sound:"on"/"off" 而不是 generate_audio,我们没接那个字段,所以 videoAudio=false ——
+  // 不摆一个按了没用的开关。
+  { id: "kling-o3-ref", label: "Kling O3", capability: "video", videoKind: "ref", durationRange: [3, 15], videoQualities: ["720p", "1080p", "4k"], defaultVideoQuality: "720p", videoAspectRatios: ["16:9", "9:16", "1:1"], videoAudio: false, maxRefImages: 7, description: "参考图生视频,风格化表现强", eta: "3min", providers: { evolink: "kling-o3-image-to-video" } },
   // MiniMax H3:和 Seedance 同端点、同配额(图 ≤9 / 视频 ≤3 / 音频 ≤3 / 合计 ≤12),
   // 但**提示词里的参考写法不同** —— 它认正文里的「Image 1」,不认 @图片N(见 lib/script/refs.ts)。
-  { id: "minimax-h3-ref", label: "MiniMax H3", capability: "video", videoKind: "ref", durationRange: [4, 15], videoQualities: ["768p", "2k"], defaultVideoQuality: "768p", videoAudio: false, videoAspectRatios: ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4"], description: "参考图生视频,人物与运动自然", eta: "3min", providers: { evolink: "minimax-h3-reference-to-video" } },
+  { id: "minimax-h3-ref", label: "MiniMax H3", capability: "video", videoKind: "ref", durationRange: [4, 15], videoQualities: ["768p", "2k"], defaultVideoQuality: "768p", videoAudio: false, videoAspectRatios: ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4", "adaptive"], maxRefImages: 9, description: "参考图生视频,人物与运动自然", eta: "3min", providers: { evolink: "minimax-h3-reference-to-video" } },
 ]
 
 /// 当前供应商:由 AI_PROVIDER env 决定(未设/未知回落默认)。返回的是「名字」——
@@ -266,6 +282,16 @@ export function resolveVideoAspectRatio(canonicalId: unknown, current?: string):
 /// 与其让用户点了才收到一句看不懂的报错,不如在按钮上就不让点
 export function videoNeedsReference(canonicalId: unknown): boolean {
   return videoEntry(canonicalId)?.videoKind === "ref"
+}
+
+/// 这个视频模型是不是必须有一段参考视频(缺省不需要)
+export function videoNeedsVideoRef(canonicalId: unknown): boolean {
+  return videoEntry(canonicalId)?.needsVideoRef ?? false
+}
+
+/// 该视频模型的参考图上限(缺省 9)
+export function videoMaxRefImages(canonicalId: unknown): number {
+  return videoEntry(canonicalId)?.maxRefImages ?? 9
 }
 
 /// 该视频模型支不支持生成音频(缺省支持)

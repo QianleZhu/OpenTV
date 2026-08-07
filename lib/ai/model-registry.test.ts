@@ -10,8 +10,10 @@ import {
   resolveVideoQuality,
   videoAspectRatios,
   videoDurationRange,
+  videoMaxRefImages,
   videoModelOptions,
   videoNeedsReference,
+  videoNeedsVideoRef,
   videoQualities,
   videoSupportsAudio,
 } from "./model-registry"
@@ -30,7 +32,7 @@ describe("model registry", () => {
     expect(chat).toContain("deepseek-v4-flash")
     // 生图:gpt-image-2 + nano-banana-pro(Gemini 3 Pro)
     expect(modelOptions("image").map((o) => o.value)).toEqual(["gpt-image-2", "nano-banana-pro"])
-    expect(modelOptions("video").map((o) => o.value)).toContain("seedance-i2v")
+    expect(modelOptions("video").map((o) => o.value)).toContain("seedance-ref")
   })
 
   it("declares chat reasoning capability: DeepSeek/Claude/Gemini-pro 可选,GPT none", () => {
@@ -53,14 +55,14 @@ describe("model registry", () => {
   })
 
   it("filters video options by sub-kind (i2v vs reference)", () => {
-    const i2v = videoModelOptions("i2v").map((o) => o.value)
-    expect(i2v).toContain("seedance-i2v")
-    expect(i2v).not.toContain("seedance-ref")
+    // 首尾帧(i2v)目前**一个模型都没有** —— seedance-2.0-image-to-video 已下掉,
+    // 所以 media-node 的 MODES 里那个模式也禁掉了(不能留个能点开的空下拉)
+    expect(videoModelOptions("i2v")).toEqual([])
 
     const ref = videoModelOptions("ref").map((o) => o.value)
     expect(ref).toContain("seedance-ref")
-    expect(ref).toContain("kling-o3-ref") // Kling O3 也是参考图生视频
-    expect(ref).not.toContain("seedance-i2v")
+    expect(ref).toContain("kling-o3-ref")
+    expect(ref).toContain("minimax-h3-ref")
   })
 
   it("时长约束随模型:Seedance 4-15,Kling O3 3-15,未知回落 4-15", () => {
@@ -75,15 +77,12 @@ describe("model registry", () => {
     expect(resolveModelId("image", "gpt-image-2")).toBe("gpt-image-2")
     // 已注释的生图模型回落到默认(gpt-image-2)
     expect(resolveModelId("image", "seedream-4.5")).toBe("gpt-image-2")
-    expect(resolveModelId("video", "seedance-i2v")).toBe(
-      "seedance-2.0-image-to-video",
-    )
     expect(resolveModelId("video", "seedance-ref")).toBe(
       "seedance-2.0-reference-to-video",
     )
-    expect(resolveModelId("video", "kling-o3-ref")).toBe(
-      "kling-o3-image-to-video",
-    )
+    // Kling 用的是 image-to-video 变体(产品确认),不是 reference-to-video
+    expect(resolveModelId("video", "kling-o3-ref")).toBe("kling-o3-image-to-video")
+    expect(resolveModelId("video", "minimax-h3-ref")).toBe("minimax-h3-reference-to-video")
   })
 
   it("falls back to the capability default for unknown or empty values", () => {
@@ -101,7 +100,7 @@ describe("视频模型的参数能力(UI 按它渲染,不能共用一份常量)"
   })
 
   it("Seedance 保持原来那套,支持生成音频", () => {
-    expect(videoQualities("seedance-ref")).toEqual(["480p", "720p", "1080p"])
+    expect(videoQualities("seedance-ref")).toEqual(["480p", "720p", "1080p", "4k"])
     expect(videoSupportsAudio("seedance-ref")).toBe(true)
   })
 
@@ -133,11 +132,13 @@ describe("视频模型的参数能力(UI 按它渲染,不能共用一份常量)"
 describe("画幅与「必须有参考素材」", () => {
   it("MiniMax H3 的画幅集更宽(文档明确支持),Seedance 保持保守集", () => {
     expect(videoAspectRatios("minimax-h3-ref")).toContain("21:9")
-    expect(videoAspectRatios("seedance-ref")).toEqual(["16:9", "9:16", "1:1"])
+    expect(videoAspectRatios("seedance-ref")).toContain("21:9")
   })
 
   it("换模型时纠正非法画幅", () => {
-    expect(resolveVideoAspectRatio("seedance-ref", "21:9")).toBe("16:9")
+    // Seedance 文档里 21:9 是合法的,不该被纠正掉;Kling 只有三档,21:9 才要回落
+    expect(resolveVideoAspectRatio("seedance-ref", "21:9")).toBe("21:9")
+    expect(resolveVideoAspectRatio("kling-o3-ref", "21:9")).toBe("16:9")
     expect(resolveVideoAspectRatio("minimax-h3-ref", "21:9")).toBe("21:9")
     expect(resolveVideoAspectRatio("seedance-ref", "9:16")).toBe("9:16")
   })
@@ -147,7 +148,10 @@ describe("画幅与「必须有参考素材」", () => {
     expect(videoNeedsReference("minimax-h3-ref")).toBe(true)
     expect(videoNeedsReference("seedance-ref")).toBe(true)
     expect(videoNeedsReference("kling-o3-ref")).toBe(true)
-    expect(videoNeedsReference("seedance-i2v")).toBe(false)
+    // 目前没有模型要求必须传视频(机制留着给将来的 reference-to-video 变体)
+    expect(videoNeedsVideoRef("kling-o3-ref")).toBe(false)
+    expect(videoNeedsVideoRef("seedance-ref")).toBe(false)
+    expect(videoNeedsVideoRef("minimax-h3-ref")).toBe(false)
     expect(videoNeedsReference("no-such-model")).toBe(false)
   })
 
@@ -159,5 +163,27 @@ describe("画幅与「必须有参考素材」", () => {
         )
       }
     }
+  })
+})
+
+describe("参数逐条对齐 Evolink 文档(2026-08-07 查的)", () => {
+  it("三个视频模型的参数集互不相同 —— 所以不能共用常量", () => {
+    const fingerprint = (id: string) =>
+      JSON.stringify([videoQualities(id), videoAspectRatios(id), videoSupportsAudio(id), videoMaxRefImages(id)])
+    const ids = ["seedance-ref", "kling-o3-ref", "minimax-h3-ref"]
+    // 三个模型三套参数,一个都不重复
+    expect(new Set(ids.map(fingerprint)).size).toBe(3)
+  })
+
+  it("Kling O3(image-to-video):无 480p、不支持音频、参考图 ≤7", () => {
+    expect(videoDurationRange("kling-o3-ref")).toEqual([3, 15])
+    expect(videoQualities("kling-o3-ref")).toEqual(["720p", "1080p", "4k"])
+    expect(videoSupportsAudio("kling-o3-ref")).toBe(false)
+    expect(videoMaxRefImages("kling-o3-ref")).toBe(7)
+  })
+
+  it("各家参考图上限不同(超了整条请求会被拒,不是静默截断)", () => {
+    expect(videoMaxRefImages("seedance-ref")).toBe(9)
+    expect(videoMaxRefImages("minimax-h3-ref")).toBe(9)
   })
 })

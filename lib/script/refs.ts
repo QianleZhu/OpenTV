@@ -30,7 +30,8 @@ export function collectAssetRefs(prompt: string, assets: ScriptAsset[]): AssetRe
 
 /// 参考图引用 token,按模型解析语法。**各家不一样,写错就等于没引用**:
 ///   Seedance  = @图片N
-///   Kling     = <<<image_N>>>
+///   Kling(kling-o3-image-to-video)= <<<image_N>>>
+///             注意别照搬 reference-to-video 变体的 <<<element_N>>> —— 那是另一个端点
 ///   MiniMax H3 = Image N —— 它**没有**锚定语法,官方文档明确说不支持 @image1 这类写法,
 ///                靠的是正文里按数组顺序称呼「Image 1」「Image 2」(位置命名)
 export function refToken(slot: number, model?: string): string {
