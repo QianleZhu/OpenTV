@@ -797,6 +797,10 @@ export function CanvasAgentPanel({
             value={input}
             onChange={(e) => onInputChange(e.target.value)}
             onKeyDown={(e) => {
+              // 中文输入法用回车确认候选词,而 keydown 比 compositionend 先到 ——
+              // 不挡的话「选词」会被当成「发送」,打一半的话就飞出去了。
+              // 所有回车行为(选技巧、发送)都要挡在这一句后面
+              if (e.nativeEvent.isComposing) return
               if (skillMenu.open && filteredSkills.length > 0) {
                 if (e.key === "ArrowDown") {
                   e.preventDefault()

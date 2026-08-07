@@ -182,6 +182,11 @@ docs/specs/  设计演进(2026-07-29 生产管线 spec 已按部署事实修订�
   判定只在 `link-status.ts` 一处,别在页面里另写一份措辞。
   ⚠️ **这条链接只加人,不放开注册门禁**(`INVITE_CODES` 照旧),否则链接一外流就是对全网
   敞开花钱的生成能力。
+- **「回车发送」必须先挡输入法组词**:`if (e.nativeEvent.isComposing) return`,而且要放在
+  onKeyDown 的**第一句** —— 中文输入法用回车确认候选词,keydown 比 compositionend 先到,
+  不挡就会把「选词」当成「发送」,打一半的话直接飞出去。写在某个分支里不算数:
+  别的回车行为(如「/」技巧菜单的选中)会照样误触发。回归测试在
+  `components/canvas/ime-enter.test.tsx`。
 - **客户端禁用 `crypto.randomUUID()`**(有 eslint 规则拦):它是 SecureContext-only,
   localhost 能跑、`http://IP` 上是 undefined。用 `lib/uid.ts` 的 `uid()`。
 - 类型错误会挂生产构建;远程图片域名要进 `next.config.mjs`。

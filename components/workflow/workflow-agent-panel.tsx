@@ -468,6 +468,8 @@ export function WorkflowAgentPanel({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
+              // 中文输入法回车是「确认候选词」,不是「发送」(keydown 早于 compositionend)
+              if (e.nativeEvent.isComposing) return
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault()
                 submit()

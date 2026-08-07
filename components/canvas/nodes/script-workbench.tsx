@@ -575,6 +575,7 @@ function TextEditor({ label, value, onSave }: { label: string; value: string; on
         value={v}
         onChange={(e) => setV(e.target.value)}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return // 中文输入法回车是确认候选词
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) onSave(v.trim())
         }}
         rows={4}
@@ -606,7 +607,10 @@ function NumberEditor({ value, onSave }: { value?: number; onSave: (v: number) =
         max={15}
         value={v}
         onChange={(e) => setV(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && save()}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return // 中文输入法回车是确认候选词
+          if (e.key === "Enter") save()
+        }}
         className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-sm text-ink outline-none focus:border-foreground"
       />
       <div className="flex justify-end">

@@ -181,6 +181,8 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
                 onChange={(e) => setName(e.target.value)}
                 onBlur={submitRename}
                 onKeyDown={(e) => {
+                  // 中文输入法回车是确认候选词,别当成「改完了」
+                  if (e.nativeEvent.isComposing) return
                   if (e.key === "Enter") void submitRename()
                   if (e.key === "Escape") {
                     setName(project.name)
