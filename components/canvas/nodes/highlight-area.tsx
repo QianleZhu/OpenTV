@@ -125,13 +125,23 @@ export function HighlightArea({
           if (!token) return
           e.preventDefault()
           const ta = e.currentTarget
-          const start = ta.selectionStart ?? local.length
-          const end = ta.selectionEnd ?? start
-          const next = local.slice(0, start) + token + local.slice(end)
-          emit(next)
+          // **插到「放下的位置」,不是 selectionStart**:拖拽时输入框通常没聚焦,
+          // selectionStart 是「上次离开时的位置」(打完字往往就是末尾)—— 于是无论往哪儿放
+          // 都插到末尾,看起来就是「光标一下跳到最后」。
+          const at = caretIndexFromPoint(ta, e.clientX, e.clientY)
+          const start = at ?? (document.activeElement === ta ? (ta.selectionStart ?? local.length) : local.length)
+          const end = at !== null ? at : (document.activeElement === ta ? (ta.selectionEnd ?? start) : start)
+          // 紧挨着别的字时补空格,不然会粘成「戏服@模特」这种,读起来像一个词
+          const before = local.slice(0, start)
+          const after = local.slice(end)
+          const lead = before && !/\s$/.test(before) ? " " : ""
+          const tail = after && !/^\s/.test(after) ? " " : ""
+          const insert = `${lead}${token}${tail}`
+          emit(before + insert + after)
+          // local 是本地 state,重渲是同步的;但要等这一帧画完再放光标,否则会被覆盖
           requestAnimationFrame(() => {
             ta.focus()
-            const p = start + token.length
+            const p = start + lead.length + token.length
             ta.setSelectionRange(p, p)
           })
         }}
@@ -152,4 +162,32 @@ export function HighlightArea({
       />
     </div>
   )
+}
+
+/// 把「鼠标放下的屏幕坐标」换算成 textarea 里的字符下标。
+///
+/// 为什么不能用 selectionStart:拖拽时输入框往往根本没聚焦,那个值是上次离开时的位置。
+/// 两套 API 名字不同(标准 caretPositionFromPoint / WebKit 系 caretRangeFromPoint),
+/// 都对 textarea 支持得不算统一 —— 所以拿不到就返回 null,由调用方回落,
+/// 不要在这儿硬猜一个下标。
+function caretIndexFromPoint(ta: HTMLTextAreaElement, x: number, y: number): number | null {
+  const doc = ta.ownerDocument as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null
+    caretRangeFromPoint?: (x: number, y: number) => Range | null
+  }
+  try {
+    const pos = doc.caretPositionFromPoint?.(x, y)
+    if (pos && typeof pos.offset === "number" && isInside(ta, pos.offsetNode)) return pos.offset
+    const range = doc.caretRangeFromPoint?.(x, y)
+    if (range && isInside(ta, range.startContainer)) return range.startOffset
+  } catch {
+    /* 个别浏览器在 textarea 上会抛;当作拿不到 */
+  }
+  return null
+}
+
+/// 命中的节点是不是这个 textarea(它的内部文本节点不在普通 DOM 树里,
+/// 所以 contains 不一定为真,要连元素本身一起认)
+function isInside(ta: HTMLTextAreaElement, node: Node | null): boolean {
+  return !!node && (node === ta || ta.contains(node))
 }
