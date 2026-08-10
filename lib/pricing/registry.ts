@@ -113,13 +113,13 @@ export const PRICING_REGISTRY: PricingEntry[] = [
     modelId: "seedance-ref",
     pricing: {
       kind: "video",
-      // R2V 费率卡「无视频输入」那四行(2026-08-10 从卡片截图逐行核对)
-      usdPerSecond: { "480p": 0.076, "720p": 0.162, "1080p": 0.405, "4k": 0.825 },
-      // 同一张卡的「有视频输入」四行,口径是 input + output 秒。见下面 videoRefRates 的说明
-      usdPerSecondWithVideoRef: { "480p": 0.046, "720p": 0.099, "1080p": 0.246, "4k": 0.51 },
+      // R2V 卡片「无视频输入」四行,**公开价**(2026-08-10 用浏览器在未登录状态下逐行读的)
+      usdPerSecond: { "480p": 0.093, "720p": 0.199, "1080p": 0.497, "4k": 1.013 },
+      // 同一张卡的「有视频输入」四行,口径是 input + output 秒
+      usdPerSecondWithVideoRef: { "480p": 0.057, "720p": 0.121, "1080p": 0.302, "4k": 0.626 },
     },
     verified: true,
-    note: "R2V 费率卡逐行核对(截图,2026-08-10)。⚠️ 别拿 T2V/I2V 那张表——它贵约 21%(720p $0.199 vs $0.162)",
+    note: "R2V 卡片逐行核对(未登录 = 公开价)。⚠️ **登录后看到的价更低**:实测每档整齐地便宜 18.52%(22/27,720p 11 cr vs 13.5 cr),Kling 却两边一致 —— 说明这是 Seedance 2.0 特有的优惠,不是账号级折扣。这里按公开价定,是保守方向;确认平台账号长期享受优惠后,在 /pricing 上改成 0.076/0.162/0.405/0.825 即可",
   },
   {
     modelId: "seedance-2.5-ref",
@@ -127,8 +127,8 @@ export const PRICING_REGISTRY: PricingEntry[] = [
       kind: "video",
       usdPerSecond: { "480p": 0.136, "720p": 0.293 },
     },
-    verified: false,
-    note: "**未在 R2V 卡片上逐行核对**——这两个数来自网页摘要,而同一条路把 Seedance 2.0 给错了(拿成了 T2V 表)。请点开 R2V 页签核对",
+    verified: true,
+    note: "R2V 卡片「Image or audio reference · Output video seconds」逐行核对(2026-08-10,未登录)。只有 480p/720p 两档,和模型注册表一致",
   },
   {
     modelId: "minimax-h3-ref",
@@ -138,20 +138,19 @@ export const PRICING_REGISTRY: PricingEntry[] = [
       // 前 5 张参考图含在里面,第 6 张起每张 $0.038。我们最多允许 9 张 → 最多多花 $0.152
       extraImage: { freeCount: 5, usdEach: 0.038 },
     },
-    verified: false,
-    note: "**未在 R2V 卡片上逐行核对**(同上,来自网页摘要)。超额参考图 $0.038/张 也一并待核",
+    verified: true,
+    note: "R2V 卡片「Image or audio reference · Output video seconds」逐行核对(2026-08-10)。已含官方价 −5%。卡片另注明:失败/过期/被拒的任务上游全额退款",
   },
   {
     modelId: "kling-o3-ref",
     pricing: {
-      // 我们走 image-to-video 端点、且不开声音(注册表 videoAudio: false),
-      // 所以取「无声」那几行。⚠️ 费率卡只完整列了 text-to-video 的表,
-      // image-to-video 单列没给 —— 这里假设与 T2V 同价
+      // 我们走 image-to-video 端点、且不开声音(注册表 videoAudio: false),所以取「no sound」三行。
+      // 开声音会贵:720p+sound $0.106、1080p+sound $0.133(4K 不分有无声音)
       kind: "video",
       usdPerSecond: { "720p": 0.08, "1080p": 0.106, "4k": 0.398 },
     },
-    verified: false,
-    note: "取自费率卡的 text-to-video「无声」档($0.080/$0.106/$0.398);**image-to-video 单列未公布,是假设同价**。上线收钱前点开 I2V 页签核对",
+    verified: true,
+    note: "I2V 页签逐行核对(2026-08-10):model id 就是 kling-o3-image-to-video,价格与 T2V 同表。我们不开声音(注册表 videoAudio: false),取「no sound」三行",
   },
 
   // ── 图片 ──

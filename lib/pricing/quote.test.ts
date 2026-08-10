@@ -14,19 +14,19 @@ import {
 const table = defaultResolvedPricing()
 
 describe("视频报价", () => {
-  it("15 秒 720p Seedance 2.0 = 2625 积分(¥26.25)", () => {
-    // $0.162/s × 15s = $2.43 → ×7.2 = ¥17.496 → ×1.5 倍率 = ¥26.244 → 2625 积分
+  it("15 秒 720p Seedance 2.0 = 3224 积分(¥32.24)", () => {
+    // $0.199/s × 15s = $2.985 → ×7.2 = ¥21.492 → ×1.5 倍率 = ¥32.238 → 3224 积分
     const q = quoteVideo(table, { modelId: "seedance-ref", durationSec: 15, quality: "720p" })!
-    expect(q.credits).toBe(2625)
-    expect(q.costUsd).toBeCloseTo(2.43, 4)
+    expect(q.credits).toBe(3224)
+    expect(q.costUsd).toBeCloseTo(2.985, 4)
   })
 
   it("**画质档差价极大** —— 4K 是 480p 的 11 倍,不能用一个均价糊过去", () => {
     const sd = quoteVideo(table, { modelId: "seedance-ref", durationSec: 15, quality: "480p" })!
     const uhd = quoteVideo(table, { modelId: "seedance-ref", durationSec: 15, quality: "4k" })!
     expect(uhd.costUsd / sd.costUsd).toBeCloseTo(11, 0)
-    // 一条 15 秒 4K 的上游成本 $12.4(≈¥89)—— 早期按 $0.057 flat 收会倒贴一百块,这条盯着
-    expect(uhd.costUsd).toBeGreaterThan(12)
+    // 一条 15 秒 4K 的上游成本 $15.2(≈¥109)—— 早期按 $0.057 flat 收会倒贴一百多,这条盯着
+    expect(uhd.costUsd).toBeGreaterThan(15)
   })
 
   it("时长翻倍,成本翻倍——这就是要让用户看见的那件事", () => {
@@ -146,7 +146,7 @@ describe("没登记的模型 → null,**不兜底成 0**", () => {
 
 describe("线上覆盖", () => {
   it("改某一档的单价立即反映到报价,**不影响其它档**", () => {
-    const t = applyOverrides(table, { "model.seedance-ref.usdPerSecond.720p": 0.324 }) // 翻倍
+    const t = applyOverrides(table, { "model.seedance-ref.usdPerSecond.720p": 0.398 }) // 翻倍
     const before = quoteVideo(table, { modelId: "seedance-ref", durationSec: 10, quality: "720p" })!
     const after = quoteVideo(t, { modelId: "seedance-ref", durationSec: 10, quality: "720p" })!
     expect(after.costUsd).toBeCloseTo(before.costUsd * 2, 6)
