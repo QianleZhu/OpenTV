@@ -162,8 +162,12 @@ export async function settleTextUsage(input: {
   userId: string
   projectId?: string
   modelId: string
+  /// 输入总数(含缓存部分)
   tokensIn: number
   tokensOut: number
+  /// 其中缓存命中 / 写缓存的部分(命中价便宜一个数量级,必须分开算)
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
 }): Promise<{ credits: number; shortfall: number } | null> {
   const table = await resolvePricing()
   const quote = quoteText(table, input)
@@ -199,6 +203,8 @@ export async function settleTextUsage(input: {
           kind: "text",
           tokensIn: input.tokensIn,
           tokensOut: input.tokensOut,
+          cacheReadTokens: input.cacheReadTokens ?? 0,
+          cacheWriteTokens: input.cacheWriteTokens ?? 0,
           costUsd: quote.costUsd,
           usdToCny: table.usdToCny,
           markup: table.markup.text,

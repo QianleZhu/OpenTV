@@ -120,10 +120,20 @@ export type ImagePricing = {
   defaultTier: string
 }
 
-/// 文本:按 token 计价(只记成本,不扣积分)
+/// 文本:按 token 计价,**输入分三档**。
+///
+/// ⚠️ 缓存命中比全价便宜约 **10 倍**(gpt-5.6:$4.50 → $0.45),而多轮对话每一轮都在
+/// 重发历史,命中率很高。按全价收会系统性多收 —— 一轮 50 万输入的会话里若 40 万是命中,
+/// 真实成本 $0.63,而全价算出来 $2.25,**多收 3.6 倍**。
+/// AI SDK 的 usage 把 noCache / cacheRead / cacheWrite 拆开给了,所以照实分档算。
 export type TextPricing = {
   kind: "chat"
+  /// 未命中缓存的输入
   usdPerMTokIn: number
+  /// 缓存命中的输入(便宜一个数量级)
+  usdPerMTokCacheRead: number
+  /// 写入缓存的输入(通常比全价贵一点)。拿不到该模型的数字时填成和 usdPerMTokIn 一样
+  usdPerMTokCacheWrite: number
   usdPerMTokOut: number
 }
 
@@ -213,18 +223,16 @@ export const PRICING_REGISTRY: PricingEntry[] = [
   // ── 文本 ──(markup.text = 0,不扣用户积分;这些数字用于成本核算与风险评估)
   //
   // ⚠️ 三件没建模的事,都会让实际成本**低于**这里算出来的:
-  //   ① **缓存命中价便宜约 10 倍**(如 Opus 5 输入 $4.75 → 命中 $0.475)。多轮对话
-  //      重发历史时命中率不低,所以这里按全价算是**保守上界**。
-  //   ② **长上下文阶梯**:超过阈值单价翻倍 —— gpt-5.6 >272K、gemini-3.1-pro >200K。
+  //   ① **长上下文阶梯**:超过阈值单价翻倍 —— gpt-5.6 >272K、gemini-3.1-pro >200K。
   //      这里填的是基础档,长会话会低估。
-  //   ③ 缓存写入比普通输入贵 25%。
-  // 真要精确核算得从 AI SDK 的 usage 里取分项 token 数,现在没接。
-  { modelId: "gpt-5.6", pricing: { kind: "chat", usdPerMTokIn: 4.5, usdPerMTokOut: 27 }, verified: true, note: "≤272K 档(官方 $5/$30,此处 −10%)。>272K 档翻倍:$9/$40.5" },
-  { modelId: "claude-opus-5", pricing: { kind: "chat", usdPerMTokIn: 4.75, usdPerMTokOut: 23.75 }, verified: true, note: "官方 $5/$25,此处 −5%。缓存命中 $0.475(便宜 10 倍)" },
-  { modelId: "claude-sonnet-5", pricing: { kind: "chat", usdPerMTokIn: 1.8, usdPerMTokOut: 9 }, verified: true, note: "官方 $3/$15,此处 −40%(折扣力度最大的一个)" },
-  { modelId: "gemini-3.1-pro", pricing: { kind: "chat", usdPerMTokIn: 1.865, usdPerMTokOut: 11.183 }, verified: true, note: "≤200K 档(官方 $2/$12)。>200K 档翻倍:$3.73/$16.774。联网搜索另计 $0.014/次" },
-  { modelId: "gemini-3.5-flash", pricing: { kind: "chat", usdPerMTokIn: 1.35, usdPerMTokOut: 8.1 }, verified: true, note: "官方 $1.5/$9,此处 −10%。**没有想象中便宜**:输出只比 Opus 5 低 3 倍,不是数量级差距" },
-  { modelId: "deepseek-v4-flash", pricing: { kind: "chat", usdPerMTokIn: 0.148, usdPerMTokOut: 0.295 }, verified: true, note: "全场最便宜:输出比 gpt-5.6 便宜 **91 倍**。要控文本成本就是它" },
+  //   ② Gemini 两个模型的**缓存写入价**费率卡没给,按全价算(保守方向)。
+  // 缓存命中/写入已经分档建模了 —— AI SDK 的 usage 把 noCache/cacheRead/cacheWrite 拆开给。
+  { modelId: "gpt-5.6", pricing: { kind: "chat", usdPerMTokIn: 4.5, usdPerMTokCacheRead: 0.45, usdPerMTokCacheWrite: 5.625, usdPerMTokOut: 27 }, verified: true, note: "≤272K 档(官方 $5/$30,此处 −10%)。>272K 档翻倍:$9/$40.5" },
+  { modelId: "claude-opus-5", pricing: { kind: "chat", usdPerMTokIn: 4.75, usdPerMTokCacheRead: 0.475, usdPerMTokCacheWrite: 5.939, usdPerMTokOut: 23.75 }, verified: true, note: "官方 $5/$25,此处 −5%" },
+  { modelId: "claude-sonnet-5", pricing: { kind: "chat", usdPerMTokIn: 1.8, usdPerMTokCacheRead: 0.181, usdPerMTokCacheWrite: 2.25, usdPerMTokOut: 9 }, verified: true, note: "官方 $3/$15,此处 −40%(折扣力度最大的一个)" },
+  { modelId: "gemini-3.1-pro", pricing: { kind: "chat", usdPerMTokIn: 1.865, usdPerMTokCacheRead: 0.187, usdPerMTokCacheWrite: 1.865, usdPerMTokOut: 11.183 }, verified: true, note: "≤200K 档(官方 $2/$12)。>200K 档翻倍:$3.73/$16.774。费率卡没给缓存写入价,按全价算(保守)。联网搜索另计 $0.014/次" },
+  { modelId: "gemini-3.5-flash", pricing: { kind: "chat", usdPerMTokIn: 1.35, usdPerMTokCacheRead: 0.136, usdPerMTokCacheWrite: 1.35, usdPerMTokOut: 8.1 }, verified: true, note: "官方 $1.5/$9,此处 −10%。费率卡没给缓存写入价,按全价算。**没有想象中便宜**:输出只比 Opus 5 低 3 倍" },
+  { modelId: "deepseek-v4-flash", pricing: { kind: "chat", usdPerMTokIn: 0.148, usdPerMTokCacheRead: 0.03, usdPerMTokCacheWrite: 0.148, usdPerMTokOut: 0.295 }, verified: true, note: "全场最便宜:输出比 gpt-5.6 便宜 **91 倍**。要控文本成本就是它" },
 ]
 
 const BY_ID = new Map(PRICING_REGISTRY.map((e) => [e.modelId, e]))
@@ -270,8 +278,10 @@ export function priceFields(pricing: ModelPricing): { field: string; label: stri
       }))
     case "chat":
       return [
-        { field: "usdPerMTokIn", label: "输入 / 百万 token(美元)", value: pricing.usdPerMTokIn },
-        { field: "usdPerMTokOut", label: "输出 / 百万 token(美元)", value: pricing.usdPerMTokOut },
+        { field: "usdPerMTokIn", label: "输入 · 未命中 / 百万(美元)", value: pricing.usdPerMTokIn },
+        { field: "usdPerMTokCacheRead", label: "输入 · 缓存命中 / 百万", value: pricing.usdPerMTokCacheRead },
+        { field: "usdPerMTokCacheWrite", label: "输入 · 写缓存 / 百万", value: pricing.usdPerMTokCacheWrite },
+        { field: "usdPerMTokOut", label: "输出 / 百万", value: pricing.usdPerMTokOut },
       ]
   }
 }

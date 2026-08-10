@@ -26,20 +26,47 @@ import { canonicalFromProviderId } from "@/lib/ai/model-registry"
 import { currentBilling } from "./context"
 import { settleTextUsage } from "./store"
 
-/// 从 AI SDK 的 usage 里取输入/输出 token。字段名在各版本/各族之间有出入,
-/// 所以宽松地认几种形状 —— 取不到就当 0(宁可不收,也不要凭空编一个用量)
-function readUsage(usage: unknown): { tokensIn: number; tokensOut: number } {
+/// 从 AI SDK 的 usage 里取 token 数。
+///
+/// ⚠️ **inputTokens / outputTokens 是嵌套对象,不是数字**:
+///   inputTokens:  { total, noCache, cacheRead, cacheWrite }
+///   outputTokens: { total, text, reasoning }
+/// 我第一版按数字读,于是恒为 0、然后被「取不到就不收」静默吞掉 —— 聊天一直免费,
+/// 而日志里一个字都没有。所以现在:① 认对象也认数字(旧版本/别的供应商可能是扁的);
+/// ② 读不出来就**大声报错**,不再默默放过(悄悄免费比报错难查一百倍)。
+/// 导出只为了能单测 —— 它读的是 SDK 的私有形状,而形状变了就是「聊天悄悄免费」,
+/// 必须有一条钉着真实形状的测试
+export function readUsage(usage: unknown): {
+  tokensIn: number
+  tokensOut: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+} | null {
   const u = (usage ?? {}) as Record<string, unknown>
-  const num = (...keys: string[]) => {
-    for (const k of keys) {
-      const v = u[k]
-      if (typeof v === "number" && Number.isFinite(v) && v >= 0) return v
-    }
-    return 0
-  }
+
+  const nonNeg = (v: unknown): number | null =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null
+
+  /// 取「总数」:嵌套对象取 .total,扁平形状就是它自己
+  const total = (v: unknown): number | null =>
+    nonNeg(v) ?? (v && typeof v === "object" ? nonNeg((v as Record<string, unknown>).total) : null)
+
+  /// 取某个细分(cacheRead / cacheWrite):**只看对象内部**。
+  /// 别在这里回落到裸数字 —— 扁平形状下 inputTokens 是「总数」,
+  /// 把它当成「全部命中缓存」会给出一个天大的折扣(测试抓到过)
+  const part = (v: unknown, key: string): number | null =>
+    v && typeof v === "object" ? nonNeg((v as Record<string, unknown>)[key]) : null
+
+  const tokensIn = total(u.inputTokens) ?? total(u.promptTokens)
+  const tokensOut = total(u.outputTokens) ?? total(u.completionTokens)
+  if (tokensIn === null && tokensOut === null) return null
+
   return {
-    tokensIn: num("inputTokens", "promptTokens"),
-    tokensOut: num("outputTokens", "completionTokens"),
+    tokensIn: tokensIn ?? 0,
+    tokensOut: tokensOut ?? 0,
+    // 细分拿不到就当 0 —— quoteText 会把剩下的全按「未命中」全价算(保守方向)
+    cacheReadTokens: part(u.inputTokens, "cacheRead") ?? nonNeg(u.cachedInputTokens) ?? 0,
+    cacheWriteTokens: part(u.inputTokens, "cacheWrite") ?? 0,
   }
 }
 
@@ -91,17 +118,20 @@ async function charge(providerModelId: string, usage: unknown): Promise<void> {
     return
   }
 
-  const { tokensIn, tokensOut } = readUsage(usage)
-  if (tokensIn === 0 && tokensOut === 0) return // 拿不到用量就不收
+  const parsed = readUsage(usage)
+  if (!parsed) {
+    // **别静默**:这只可能是 SDK 的 usage 形状变了,而后果是聊天悄悄免费。
+    // 第一版就是这么错过一次的(按数字读嵌套对象 → 恒为 0 → 什么都没发生)
+    console.error(
+      `[credits] 读不出 usage,本轮没收费(模型 ${providerModelId})。usage=`,
+      JSON.stringify(usage)?.slice(0, 300),
+    )
+    return
+  }
+  if (parsed.tokensIn === 0 && parsed.tokensOut === 0) return // 真的没用量(空回复)
 
   try {
-    await settleTextUsage({
-      userId: billing.userId,
-      projectId: billing.projectId,
-      modelId,
-      tokensIn,
-      tokensOut,
-    })
+    await settleTextUsage({ userId: billing.userId, projectId: billing.projectId, modelId, ...parsed })
   } catch (e) {
     console.error("[credits] 文本结算失败", e)
   }

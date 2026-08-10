@@ -138,6 +138,52 @@ describe("文本按 token 计费", () => {
     expect(outOnly.costUsd).toBeGreaterThan(inOnly.costUsd)
   })
 
+  it("**缓存命中便宜一个数量级** —— 长对话里大部分输入是命中,不分档会系统性多收", () => {
+    const usage = { tokensIn: 500_000, tokensOut: 50_000 }
+    const allFresh = quoteText(table, { modelId: "gpt-5.6", ...usage })!
+    // 40 万命中、10 万未命中(多轮对话的典型样子)
+    const mostlyCached = quoteText(table, {
+      modelId: "gpt-5.6",
+      ...usage,
+      cacheReadTokens: 400_000,
+    })!
+    // 0.1×4.5 + 0.4×0.45 + 0.05×27 = 0.45 + 0.18 + 1.35 = $1.98(全价是 $3.60)
+    expect(mostlyCached.costUsd).toBeCloseTo(1.98, 4)
+    expect(allFresh.costUsd / mostlyCached.costUsd).toBeGreaterThan(1.8)
+  })
+
+  it("写缓存比未命中更贵(gpt-5.6:$5.625 vs $4.50)", () => {
+    const base = { modelId: "gpt-5.6", tokensIn: 100_000, tokensOut: 0 }
+    const fresh = quoteText(table, base)!
+    const written = quoteText(table, { ...base, cacheWriteTokens: 100_000 })!
+    expect(written.costUsd).toBeGreaterThan(fresh.costUsd)
+  })
+
+  it("脏 usage(细分比总数还大)不能算出负成本", () => {
+    const q = quoteText(table, {
+      modelId: "gpt-5.6",
+      tokensIn: 1_000,
+      tokensOut: 0,
+      cacheReadTokens: 999_999,
+      cacheWriteTokens: 999_999,
+    })!
+    expect(q.costUsd).toBeGreaterThan(0)
+    // 全部按命中价:1000 × $0.45/1M
+    expect(q.costUsd).toBeCloseTo((1_000 / 1_000_000) * 0.45, 8)
+  })
+
+  it("不传细分 = 全按未命中价(保守方向,不凭空给折扣)", () => {
+    const a = quoteText(table, { modelId: "gpt-5.6", tokensIn: 100_000, tokensOut: 0 })!
+    const b = quoteText(table, {
+      modelId: "gpt-5.6",
+      tokensIn: 100_000,
+      tokensOut: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    })!
+    expect(a.costUsd).toBeCloseTo(b.costUsd, 8)
+  })
+
   it("再小的用量也至少收 1 分(向上取整的必然结果,不是 bug)", () => {
     const q = quoteText(table, { modelId: "deepseek-v4-flash", tokensIn: 1, tokensOut: 1 })!
     expect(q.credits).toBe(1)

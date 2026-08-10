@@ -100,8 +100,14 @@ export function applyOverrides(
       continue
     }
 
-    // 不带档位:只认标量字段(文本的两个 token 单价)
-    if (pricing.kind === "chat" && (field === "usdPerMTokIn" || field === "usdPerMTokOut")) {
+    // 不带档位:只认标量字段(文本的四个 token 单价)
+    if (
+      pricing.kind === "chat" &&
+      (field === "usdPerMTokIn" ||
+        field === "usdPerMTokCacheRead" ||
+        field === "usdPerMTokCacheWrite" ||
+        field === "usdPerMTokOut")
+    ) {
       out.models[modelId] = { ...pricing, [field]: value }
     }
   }
@@ -169,15 +175,35 @@ export function quoteImage(
   return { costUsd, ...toCredits(costUsd, table.markup.image, table.usdToCny) }
 }
 
-/// 文本报价。**credits 恒为 0**(markup.text = 0),返回 costUsd 是为了内部成本核算
+/// 文本报价。输入**分三档**算:未命中 / 缓存命中 / 写缓存。
+///
+/// tokensIn 是**输入总数**(含缓存部分,各家 API 的 prompt_tokens 都是这个语义),
+/// cacheReadTokens / cacheWriteTokens 是其中的两块。剩下的算未命中。
+/// 拿不到细分时(某些供应商不给)退化成「全部按未命中价算」—— 那是保守方向,
+/// 宁可多收一点也不要凭空给一个不存在的折扣。
 export function quoteText(
   table: ResolvedPricing,
-  input: { modelId: string; tokensIn: number; tokensOut: number },
+  input: {
+    modelId: string
+    tokensIn: number
+    tokensOut: number
+    cacheReadTokens?: number
+    cacheWriteTokens?: number
+  },
 ): Quote | null {
   const pricing = table.models[input.modelId]
   if (!pricing || pricing.kind !== "chat") return null
+
+  const totalIn = Math.max(0, input.tokensIn)
+  // 逐层夹住:脏 usage(细分比总数还大)不能算出负的「未命中」token,那会变成负成本
+  const cacheRead = Math.min(Math.max(0, input.cacheReadTokens ?? 0), totalIn)
+  const cacheWrite = Math.min(Math.max(0, input.cacheWriteTokens ?? 0), totalIn - cacheRead)
+  const fresh = totalIn - cacheRead - cacheWrite
+
   const costUsd =
-    (Math.max(0, input.tokensIn) / 1_000_000) * pricing.usdPerMTokIn +
+    (fresh / 1_000_000) * pricing.usdPerMTokIn +
+    (cacheRead / 1_000_000) * pricing.usdPerMTokCacheRead +
+    (cacheWrite / 1_000_000) * pricing.usdPerMTokCacheWrite +
     (Math.max(0, input.tokensOut) / 1_000_000) * pricing.usdPerMTokOut
   return { costUsd, ...toCredits(costUsd, table.markup.text, table.usdToCny) }
 }
