@@ -15,13 +15,15 @@
 // 而文本占总成本不到 1%。所以文本单价照记(内部成本核算、防滥用),但 markup.text = 0,
 // 扣费恒为 0。
 //
-// ## ⚠️ 同一个 URL,登录与否价格不同
-// 模型页底下那句 "Logged-in users can view grouped live pricing in the console" 是认真的:
-// **登录后看到的是你账号的实际费率**。Seedance 2.0 实测每一档整齐地便宜
-// **22/27 = 18.52%**(720p 未登录 13.5 cr / $0.199,登录后 11 cr / $0.162)。
-// 这里 seedance-ref 取的是**账号价**(那才是我们的真实成本);
-// 其余三个视频模型是未登录读的**公开价**,很可能也偏高 ——
-// **要坐实只有一条路:跑一次真实生成,看控制台实际扣了多少 credits。**
+// ## 口径:一律按**公开价**记成本,账号折扣留作毛利(产品决定,2026-08-10)
+// 同一个模型页,登录与否读到的价不一样 —— 底下那句 "Logged-in users can view grouped
+// live pricing in the console" 是认真的。实测 Seedance 2.0 我们账号每档整齐地便宜
+// **22/27 = 18.52%**(720p:公开 13.5 cr / $0.199,账号 11 cr / $0.162)。
+//
+// **表里一律填公开价。** 理由:① 折扣是账号级的、随时可能变,把售价绑在它上面等于
+// 把定价交给供应商的促销日历;② 四个模型统一口径,不用逐个去分辨哪个有折扣;
+// ③ 折扣带来的差额直接变成毛利缓冲(Seedance 2.0 实际是 1.5 ÷ 0.8148 ≈ **1.84 倍**成本)。
+// 所以**别再拿登录态的数字来「修正」这张表** —— 那不是错,是策略。
 //
 // ## ⚠️ 取价踩过两次坑,都是「拿错了那一行」
 // 一张费率卡上有 **MODE 页签(T2V / I2V / R2V / Video Edit)× 画质档 × 有无视频输入**,
@@ -121,13 +123,13 @@ export const PRICING_REGISTRY: PricingEntry[] = [
     modelId: "seedance-ref",
     pricing: {
       kind: "video",
-      // R2V「图片/音频参考 · 输出秒」四行,取**登录后的账号价**(见下方 note)
-      usdPerSecond: { "480p": 0.075, "720p": 0.162, "1080p": 0.404, "4k": 0.825 },
+      // R2V「图片/音频参考 · 输出秒」四行,公开价(口径说明见文件头「按公开价定价」)
+      usdPerSecond: { "480p": 0.092, "720p": 0.199, "1080p": 0.496, "4k": 1.012 },
       // 同一张表的「视频参考」四行,口径是 input + output 秒
-      usdPerSecondWithVideoRef: { "480p": 0.046, "720p": 0.099, "1080p": 0.246, "4k": 0.51 },
+      usdPerSecondWithVideoRef: { "480p": 0.056, "720p": 0.121, "1080p": 0.302, "4k": 0.625 },
     },
     verified: true,
-    note: "模型页 Standard 表「Reference-to-Video · 图片/音频参考 · 输出秒」,**登录态**读数。⚠️ 未登录读同一个 URL 会得到高 22.7% 的公开价(720p $0.199 / 13.5 cr):0.092/0.199/0.496/1.012。账号价 = 我们的真实成本,所以按它定;若优惠取消,毛利从 1.5× 掉到约 1.22×(仍为正),那时在 /pricing 上改回公开价",
+    note: "模型页 Standard 表「Reference-to-Video · 图片/音频参考 · 输出秒」,公开价。我们账号实际付 0.075/0.162/0.404/0.825(低 18.52%),差额是毛利,不下调售价",
   },
   {
     modelId: "seedance-2.5-ref",
@@ -136,7 +138,7 @@ export const PRICING_REGISTRY: PricingEntry[] = [
       usdPerSecond: { "480p": 0.136, "720p": 0.293 },
     },
     verified: true,
-    note: "R2V「图片/音频参考 · 输出秒」逐行核对。⚠️ **未登录读数 = 公开价**;Seedance 2.0 实测账号价比公开价低 22.7%,这个模型很可能同样低,跑一次真实生成对一下控制台扣费即可改",
+    note: "R2V「图片/音频参考 · 输出秒」逐行核对,公开价(口径见文件头)。只有 480p/720p 两档,和模型注册表一致",
   },
   {
     modelId: "minimax-h3-ref",
@@ -147,7 +149,7 @@ export const PRICING_REGISTRY: PricingEntry[] = [
       extraImage: { freeCount: 5, usdEach: 0.038 },
     },
     verified: true,
-    note: "R2V「图片/音频参考 · 输出秒」逐行核对,已含官方价 −5%。卡片另注明:失败/过期/被拒的任务上游全额退款。⚠️ **未登录读数 = 公开价**,账号价可能更低(同 Seedance 2.0)",
+    note: "R2V「图片/音频参考 · 输出秒」逐行核对,公开价(已含官方价 −5%)。卡片另注明:失败/过期/被拒的任务上游全额退款",
   },
   {
     modelId: "kling-o3-ref",
@@ -158,7 +160,7 @@ export const PRICING_REGISTRY: PricingEntry[] = [
       usdPerSecond: { "720p": 0.08, "1080p": 0.106, "4k": 0.398 },
     },
     verified: true,
-    note: "I2V 页签逐行核对:model id 就是 kling-o3-image-to-video,价格与 T2V 同表。我们不开声音(注册表 videoAudio: false),取「no sound」三行。⚠️ **未登录读数 = 公开价**,账号价可能更低(同 Seedance 2.0)",
+    note: "I2V 页签逐行核对,公开价:model id 就是 kling-o3-image-to-video,价格与 T2V 同表。我们不开声音(注册表 videoAudio: false),取「no sound」三行",
   },
 
   // ── 图片 ──
