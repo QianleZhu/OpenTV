@@ -31,15 +31,33 @@ const KIND_LABEL: Record<string, string> = {
   adjust: "调整",
 }
 
-/// 把计价快照还原成一句人话:「15 秒 · 720p」「3 张」。
+/// 文本那条流水的动词不是「生成」是「对话」—— 用户心里它们不是一件事
+function kindLabel(kind: string, detail: unknown): string {
+  if (kind === "spend" && (detail as { kind?: string } | null)?.kind === "text") return "对话"
+  return KIND_LABEL[kind] ?? kind
+}
+
+/// 把计价快照还原成一句人话:「15 秒 · 720p」「3 张」「12.3k tokens」。
 /// 快照里没有的字段就不写 —— 编一个出来比不写更糟
 function describe(detail: unknown): string {
   if (!detail || typeof detail !== "object") return ""
-  const d = detail as { kind?: string; durationSec?: number; quality?: string | null; count?: number }
+  const d = detail as {
+    kind?: string
+    durationSec?: number
+    quality?: string | null
+    count?: number
+    tokensIn?: number
+    tokensOut?: number
+  }
   if (d.kind === "video") {
     return [d.durationSec ? `${d.durationSec} 秒` : "", d.quality ?? ""].filter(Boolean).join(" · ")
   }
   if (d.kind === "image") return d.count && d.count > 1 ? `${d.count} 张` : "1 张"
+  if (d.kind === "text") {
+    // 输入输出分开写:输出比输入贵好几倍,合成一个总数就看不出钱花在哪
+    const k = (n?: number) => (n && n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n ?? 0))
+    return `↑${k(d.tokensIn)} ↓${k(d.tokensOut)} tokens`
+  }
   return ""
 }
 
@@ -83,7 +101,9 @@ export function CreditLedger() {
       {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
 
       {rows?.length === 0 && (
-        <p className="mt-3 text-sm text-muted-foreground">还没有积分变动。生成图片或视频后会记在这里。</p>
+        <p className="mt-3 text-sm text-muted-foreground">
+          还没有积分变动。生成图片、视频或与 Agent 对话后都会记在这里。
+        </p>
       )}
 
       {rows && rows.length > 0 && (
@@ -103,7 +123,7 @@ export function CreditLedger() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[13px] text-ink">
-                    {KIND_LABEL[r.kind] ?? r.kind}
+                    {kindLabel(r.kind, r.detail)}
                     {r.modelId && ` · ${modelLabel(r.modelId)}`}
                     {desc && ` · ${desc}`}
                   </p>

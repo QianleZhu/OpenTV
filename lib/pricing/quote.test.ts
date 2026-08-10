@@ -115,16 +115,45 @@ describe("图片报价", () => {
   })
 })
 
-describe("文本不计费", () => {
-  it("积分恒为 0,但成本照记(内部核算要用)", () => {
-    const q = quoteText(table, { modelId: "claude-opus-5", tokensIn: 500_000, tokensOut: 200_000 })!
-    expect(q.credits).toBe(0)
-    expect(q.costUsd).toBeGreaterThan(0)
+describe("文本按 token 计费", () => {
+  it("一轮重度会话(50 万输入 + 5 万输出)gpt-5.6 = 3888 积分(¥38.88)", () => {
+    // 0.5×$4.5 + 0.05×$27 = $3.60 → ×7.2 = ¥25.92 → ×1.5 倍率 = ¥38.88
+    // 对照:一条 15 秒 720p Seedance 2.0 是 3224 积分 —— **聊天可以比出片还贵**,
+    // 这就是把文本从「免费」改成「计费」的直接原因
+    const q = quoteText(table, { modelId: "gpt-5.6", tokensIn: 500_000, tokensOut: 50_000 })!
+    expect(q.credits).toBe(3888)
+    expect(q.costUsd).toBeCloseTo(3.6, 4)
   })
 
-  it("再长的对话也是 0 积分", () => {
-    const q = quoteText(table, { modelId: "gpt-5.6", tokensIn: 50_000_000, tokensOut: 10_000_000 })!
+  it("换便宜模型能省两个数量级 —— 这个差距要能在账单上看出来", () => {
+    const usage = { tokensIn: 500_000, tokensOut: 50_000 }
+    const pricey = quoteText(table, { modelId: "gpt-5.6", ...usage })!
+    const cheap = quoteText(table, { modelId: "deepseek-v4-flash", ...usage })!
+    expect(pricey.costUsd / cheap.costUsd).toBeGreaterThan(30)
+  })
+
+  it("输入输出分别计价(输出比输入贵)", () => {
+    const inOnly = quoteText(table, { modelId: "gpt-5.6", tokensIn: 1_000_000, tokensOut: 0 })!
+    const outOnly = quoteText(table, { modelId: "gpt-5.6", tokensIn: 0, tokensOut: 1_000_000 })!
+    expect(outOnly.costUsd).toBeGreaterThan(inOnly.costUsd)
+  })
+
+  it("再小的用量也至少收 1 分(向上取整的必然结果,不是 bug)", () => {
+    const q = quoteText(table, { modelId: "deepseek-v4-flash", tokensIn: 1, tokensOut: 1 })!
+    expect(q.credits).toBe(1)
+  })
+
+  it("负数 token 当 0(别让脏 usage 变成负账)", () => {
+    const q = quoteText(table, { modelId: "gpt-5.6", tokensIn: -100, tokensOut: -100 })!
+    expect(q.costUsd).toBe(0)
     expect(q.credits).toBe(0)
+  })
+
+  it("把 markup.text 调回 0 就是「文本免费」—— 旧行为这条路仍然通", () => {
+    const t = applyOverrides(table, { "markup.text": 0 })
+    const q = quoteText(t, { modelId: "gpt-5.6", tokensIn: 50_000_000, tokensOut: 10_000_000 })!
+    expect(q.credits).toBe(0)
+    expect(q.costUsd).toBeGreaterThan(0) // 成本照算,只是不收
   })
 })
 
@@ -168,12 +197,6 @@ describe("线上覆盖", () => {
     const before = quoteVideo(table, { modelId: "seedance-ref", durationSec: 10, quality: "720p" })!
     const after = quoteVideo(t, { modelId: "seedance-ref", durationSec: 10, quality: "720p" })!
     expect(after.priceCny).toBeCloseTo(before.priceCny * 4, 6) // 汇率 ×2 × 倍率 ×2
-  })
-
-  it("把文本倍率调上去,文本就开始计费(留了这条路,但默认不走)", () => {
-    const t = applyOverrides(table, { "markup.text": 2 })
-    const q = quoteText(t, { modelId: "claude-opus-5", tokensIn: 1_000_000, tokensOut: 1_000_000 })!
-    expect(q.credits).toBeGreaterThan(0)
   })
 
   it("原表不被改动(applyOverrides 是纯的)", () => {

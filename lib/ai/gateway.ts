@@ -7,12 +7,13 @@ export type ChatMessage = {
   content: string
 }
 
-/// 账户额度快照。供应商只给「已用 / 剩余」,没有月度配额——别在上层编一个分母出来。
-export type AiCredits = {
-  /// 这把 API key 自己的额度。unlimited=true 时 remaining 无意义(不设上限)
-  token: { remaining: number; used: number; unlimited: boolean }
-  /// 账户余额(整个账号的钱袋子,与用哪把 key 无关)
-  user: { remaining: number; used: number }
+/// 任务状态快照(供应商中立;Evolink 的 TaskState 与之结构兼容)
+export type AiTaskState = {
+  id: string
+  status: "pending" | "processing" | "completed" | "failed"
+  progress?: number
+  results?: string[]
+  error?: { message?: string }
 }
 
 export type AiGateway = {
@@ -60,7 +61,11 @@ export type AiGateway = {
   /// 轮询任务直到完成,返回结果 URL 列表
   pollTask(taskId: string, options?: { timeoutMs?: number }): Promise<string[]>
 
-  /// 账户额度。**两级都要**:token = 这把密钥自己的额度(可能不限),user = 账户余额。
-  /// 注意供应商这里没有「本月配额」的概念,只有「已用 / 剩余」,所以上层不要凭空造月度百分比。
-  getCredits(): Promise<AiCredits>
+  /// 查一次任务状态(不阻塞)。给「任务 ID 已持久化,刷新后对账回显」用:
+  /// 提交请求死了(热重载/断连)也能拿 ID 问到真实状态,完成收结果、失败清标记。
+  getTask(taskId: string): Promise<AiTaskState>
+
+  // 注:以前这里还有 getCredits()(查供应商账户额度)。2026-08-10 三类调用全部接入
+  // 我们自己的积分之后删掉了 —— 余额是 credit_account 里的一个整数,不必再问供应商,
+  // 前端也就不用同时解释两种钱。
 }

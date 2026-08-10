@@ -4,7 +4,7 @@
 // (凭证来自组织的配置表,不再读 .env——见 lib/ai/credentials.ts)。
 
 import { currentAiCredentials, requireAiCredentials } from "./credentials"
-import type { AiCredits, AiGateway, ChatMessage } from "./gateway"
+import type { AiGateway, ChatMessage } from "./gateway"
 
 export type EvolinkFetch = (
   url: string,
@@ -215,32 +215,9 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
       return body.id
     },
 
-    /// 账户额度(GET /v1/credits)。两级:token = 这把密钥的额度、user = 账户余额。
-    /// 供应商返回的是小数(如 99416.4429),原样带出去,四舍五入交给展示层。
-    async getCredits(): Promise<AiCredits> {
-      const body = (await request("/v1/credits")) as {
-        data?: {
-          token?: { remaining_credits?: number; used_credits?: number; unlimited_credits?: boolean }
-          user?: { remaining_credits?: number; used_credits?: number }
-        }
-        success?: boolean
-        message?: string
-      }
-      if (body.success === false) {
-        throw new Error(body.message || "查询额度失败")
-      }
-      const t = body.data?.token
-      const u = body.data?.user
-      if (!t && !u) throw new Error("额度接口返回了空数据")
-      return {
-        token: {
-          remaining: t?.remaining_credits ?? 0,
-          used: t?.used_credits ?? 0,
-          unlimited: t?.unlimited_credits ?? false,
-        },
-        user: { remaining: u?.remaining_credits ?? 0, used: u?.used_credits ?? 0 },
-      }
-    },
+    // 注:这里以前有 getCredits()(GET /v1/credits,查供应商账户额度)。
+    // 2026-08-10 三类调用全部接入我们自己的积分之后删掉了 —— 余额是 credit_account 里的
+    // 一个整数,不必再问供应商,前端也就不用同时解释「供应商额度」和「我们的积分」两种钱。
 
     /// 查询任务状态
     async getTask(taskId: string): Promise<TaskState> {

@@ -177,6 +177,76 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
     expect(await getBalance(userId)).toBe(1000) // 一分没动
   })
 
+  it("文本按 token 后置结算,余额够时正常扣", async () => {
+    const { grantCredits, settleTextUsage, getBalance, listLedger } = await import("./store")
+    const userId = await makeUser("text")
+    await grantCredits({ userId, amount: 10_000 })
+
+    // 0.5×$4.5 + 0.05×$27 = $3.60 → ×7.2 = ¥25.92 → ×1.5 = ¥38.88 → 3888 积分
+    const r = await settleTextUsage({
+      userId,
+      modelId: "gpt-5.6",
+      tokensIn: 500_000,
+      tokensOut: 50_000,
+    })
+    expect(r).toMatchObject({ credits: 3888, shortfall: 0 })
+    expect(await getBalance(userId)).toBe(10_000 - 3888)
+
+    const { rows } = await listLedger({ userId })
+    expect(rows[0].detail).toMatchObject({ kind: "text", tokensIn: 500_000, tokensOut: 50_000 })
+  })
+
+  it("**文本余额不够时扣到 0 为止,不抛错** —— 回复已经发出去了,报错没意义", async () => {
+    const { grantCredits, settleTextUsage, getBalance, listLedger } = await import("./store")
+    const userId = await makeUser("textshort")
+    await grantCredits({ userId, amount: 100 }) // 远不够
+
+    const r = await settleTextUsage({
+      userId,
+      modelId: "gpt-5.6",
+      tokensIn: 500_000,
+      tokensOut: 50_000,
+    })
+    expect(r).toMatchObject({ credits: 100, shortfall: 3788 })
+    expect(await getBalance(userId)).toBe(0) // 扣干净,但不为负
+
+    // 欠的那部分留了痕:将来要追回或做风控都有据可查
+    const { rows } = await listLedger({ userId })
+    expect(rows[0].detail).toMatchObject({ shortfall: 3788 })
+    expect(rows[0].note).toContain("3788")
+  })
+
+  it("文本倍率为 0(回到「文本免费」)时不写流水", async () => {
+    const prisma = await db()
+    const { grantCredits, settleTextUsage, getBalance, listLedger } = await import("./store")
+    const userId = await makeUser("textfree")
+    await grantCredits({ userId, amount: 10_000 })
+
+    await prisma.pricingOverride.upsert({
+      where: { key: "markup.text" },
+      create: { key: "markup.text", value: 0 },
+      update: { value: 0 },
+    })
+    try {
+      const r = await settleTextUsage({ userId, modelId: "gpt-5.6", tokensIn: 500_000, tokensOut: 50_000 })
+      expect(r).toBeNull()
+      expect(await getBalance(userId)).toBe(10_000)
+      const { rows } = await listLedger({ userId })
+      expect(rows.filter((x) => x.kind === "spend")).toHaveLength(0)
+    } finally {
+      await prisma.pricingOverride.deleteMany({ where: { key: "markup.text" } })
+    }
+  })
+
+  it("余额为 0 时对话入门闸拦下(图片/视频靠精确扣费拦,文本只能靠这道)", async () => {
+    const { assertCanSpendText, grantCredits, InsufficientCreditsError } = await import("./store")
+    const userId = await makeUser("textgate")
+
+    await expect(assertCanSpendText(userId)).rejects.toBeInstanceOf(InsufficientCreditsError)
+    await grantCredits({ userId, amount: 1 })
+    await expect(assertCanSpendText(userId)).resolves.toBeUndefined() // 有 1 分就放行
+  })
+
   it("线上改价立即生效(PricingOverride 覆盖代码默认值)", async () => {
     const prisma = await db()
     const { grantCredits, chargeForVideo, getBalance } = await import("./store")

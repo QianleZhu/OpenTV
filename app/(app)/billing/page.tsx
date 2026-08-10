@@ -13,14 +13,7 @@ import Link from "next/link"
 import { AlertCircle, ArrowRight, Check, Loader2, Receipt, Sparkles, Wallet } from "lucide-react"
 import { RECHARGE_PACKAGES } from "@/lib/mock/app-data"
 import { CreditLedger } from "@/components/app/credit-ledger"
-import {
-  bindingSide,
-  fmtCredits,
-  keyUsedPercent,
-  spendableCredits,
-  usedCredits,
-  useCredits,
-} from "@/components/app/use-credits"
+import { creditsToYuan, fmtCredits, useCredits } from "@/components/app/use-credits"
 import { cn } from "@/lib/utils"
 
 const PAY_METHODS = [
@@ -65,7 +58,7 @@ export default function BillingPage() {
       <div className="mb-6">
         <h2 className="font-heading text-3xl font-semibold tracking-tight text-ink">充值</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          调用 AI 会消耗积分。这里查看余额并充值——余额是实时向 AI 服务商查询的。
+          生成图片、视频与 Agent 对话都会消耗积分。这里查看余额、流水并充值。
         </p>
       </div>
 
@@ -94,32 +87,22 @@ export default function BillingPage() {
                   重试
                 </button>
               </>
-            ) : state.kind === "platform" ? (
-              // 走平台密钥:这是**我们的积分**,和下面那一支(供应商额度)是两种钱
+            ) : state.kind === "own-key" ? (
+              // 自带密钥:烧他自己账户的额度,我们不计积分。**不编一个数字出来** ——
+              // 那个数在供应商控制台里,不在我们这儿
               <>
-                <p className="mt-3 font-heading text-4xl font-semibold tracking-tight text-ink tabular-nums">
-                  {state.balance.toLocaleString("zh-CN")}
-                </p>
-                <p className="mt-1.5 text-xs text-muted-foreground">
-                  积分 · 约 ¥{(state.balance * 0.01).toFixed(2)}(1 积分 = ¥0.01)
+                <p className="mt-3 text-lg text-ink">使用自有密钥</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  生成消耗的是你自己账户的服务额度,不扣平台积分,余额请在服务商控制台查看。
                 </p>
               </>
             ) : (
               <>
                 <p className="mt-3 font-heading text-4xl font-semibold tracking-tight text-ink tabular-nums">
-                  {fmtCredits(spendableCredits(state.credits))}
-                </p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  你用的是自己的 API Key,消耗的是自己账户的额度,不扣平台积分
+                  {fmtCredits(state.balance)}
                 </p>
                 <p className="mt-1.5 text-xs text-muted-foreground">
-                  {/* 「已用」是 apikey 维度(这把密钥的消耗),不是账号历史累计 */}
-                  本密钥已用 {fmtCredits(usedCredits(state.credits))}
-                  {keyUsedPercent(state.credits) !== null && ` (${keyUsedPercent(state.credits)}%)`}
-                  {state.credits.token.unlimited && " · 不限额"}
-                  {bindingSide(state.credits) === "account" &&
-                    !state.credits.token.unlimited &&
-                    " · 可用额度受账户余额限制"}
+                  积分 · 约 ¥{creditsToYuan(state.balance)}(1 积分 = ¥0.01)· 图片、视频与对话都从这里扣
                 </p>
               </>
             )}

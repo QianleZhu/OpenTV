@@ -3,6 +3,7 @@ import "server-only"
 import type { NextRequest } from "next/server"
 import { runWithAiCredentials } from "@/lib/ai/credentials"
 import { runWithBilling, type BillingContext } from "@/lib/credits/context"
+import { assertCanSpendText } from "@/lib/credits/store"
 import { jsonError } from "@/lib/http"
 import { requireProjectAccess } from "@/lib/projects/access"
 import { resolveBillableCredentials } from "./store"
@@ -56,6 +57,19 @@ export function withProjectAi(
       billable.mode === "own-key"
         ? { mode: "own-key" }
         : { mode: "credits", userId: gate.session.user.id, projectId }
+
+    // 余额为 0 就别让这一轮开始。**这道闸主要是为文本加的**:文本按实际 token
+    // 后置结算,拦不住一个已经生成完的回复,只能在入口挡一次。
+    // 图片/视频本来就会在扣费时精确报「还差多少」,这里提前失败只是更友好。
+    // 判断收敛在 assertCanSpendText 一处 —— 它认 markup.text,所以把文本倍率调回 0
+    //(「文本免费」)时,余额为 0 的人照样能聊天,只是不能出图。
+    if (billing.mode === "credits") {
+      try {
+        await assertCanSpendText(billing.userId)
+      } catch {
+        return jsonError("积分已用完,请先充值后再继续", 402)
+      }
+    }
 
     // 两层作用域都要从 handler 的头覆盖到尾:扣费点(网关装饰器)埋在 LangGraph 节点和
     // 后台任务里,和凭证同一个理由——包起来就漏不掉

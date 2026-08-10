@@ -11,7 +11,7 @@ import "server-only"
 import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/db"
 import { resolvePricing } from "@/lib/pricing/store"
-import { quoteImage, quoteVideo, type Quote } from "@/lib/pricing/quote"
+import { quoteImage, quoteText, quoteVideo, type Quote } from "@/lib/pricing/quote"
 
 /// 余额不够。带上还差多少,前端才能说「还差 300 积分」而不是干巴巴一句「余额不足」
 export class InsufficientCreditsError extends Error {
@@ -149,6 +149,82 @@ export async function chargeForImage(input: {
     },
   })
   return { quote, ledgerId: entry.id }
+}
+
+/// 文本结算(**后置**:按真实 token 用量,调用结束才知道花了多少)。
+///
+/// 和图片/视频的 spend() 有一条关键差别:**余额不够时不抛错,而是扣到 0 为止**。
+/// 理由是回复已经生成并发给用户了 —— 这时候报「余额不足」除了刷屏没有任何用,
+/// 而把这一轮白送也不对(账上要有痕迹)。所以最多扣到 0,差额记在 detail.shortfall 里,
+/// 将来要追回或做风控都有据可查。
+/// 进不进对话的门由调用前那道 assertCanSpendText() 管,这里只负责如实记账。
+export async function settleTextUsage(input: {
+  userId: string
+  projectId?: string
+  modelId: string
+  tokensIn: number
+  tokensOut: number
+}): Promise<{ credits: number; shortfall: number } | null> {
+  const table = await resolvePricing()
+  const quote = quoteText(table, input)
+  if (!quote) throw new UnpricedModelError(input.modelId)
+  // 倍率为 0(文本不计费)或用量太小不足 1 分 —— 都不必写流水
+  if (quote.credits <= 0) return null
+
+  return prisma.$transaction(async (tx) => {
+    await tx.creditAccount.upsert({
+      where: { userId: input.userId },
+      create: { userId: input.userId, balance: 0 },
+      update: {},
+    })
+    const before = await tx.creditAccount.findUniqueOrThrow({ where: { userId: input.userId } })
+    const charged = Math.min(quote.credits, before.balance)
+    const shortfall = quote.credits - charged
+
+    if (charged > 0) {
+      await tx.creditAccount.update({
+        where: { userId: input.userId },
+        data: { balance: { decrement: charged } },
+      })
+    }
+    const after = await tx.creditAccount.findUniqueOrThrow({ where: { userId: input.userId } })
+    await tx.creditLedger.create({
+      data: {
+        userId: input.userId,
+        delta: -charged,
+        balanceAfter: after.balance,
+        kind: "spend",
+        modelId: input.modelId,
+        detail: {
+          kind: "text",
+          tokensIn: input.tokensIn,
+          tokensOut: input.tokensOut,
+          costUsd: quote.costUsd,
+          usdToCny: table.usdToCny,
+          markup: table.markup.text,
+          // 应收但余额不够的部分。>0 说明这一轮欠了账
+          ...(shortfall > 0 ? { shortfall } : {}),
+        },
+        projectId: input.projectId,
+        // 文本没有幂等键:它是**后置**结算,一次调用只结算一次,不存在重试重复扣的场景
+        // (真重试会是一次新的模型调用,也就该收第二次钱)
+        ...(shortfall > 0 ? { note: `余额不足,少收 ${shortfall} 积分` } : {}),
+      },
+    })
+    return { credits: charged, shortfall }
+  })
+}
+
+/// 对话的**入门闸**:余额为 0 就别让这一轮开始。
+///
+/// 为什么不冻结一个预估额:预估文本花费要猜输出长度,猜低了等于没挡、猜高了会把
+/// 余额充足的用户拒掉。而单轮对话的绝对金额远小于一条视频,所以「有余额就放行、
+/// 结束按实收」是划算的取舍 —— 代价是余额恰好见底时最后一轮会欠一点账(见 settleTextUsage)。
+export async function assertCanSpendText(userId: string): Promise<void> {
+  const table = await resolvePricing()
+  if (table.markup.text <= 0) return // 文本不计费时没有门槛
+  const balance = await getBalance(userId)
+  if (balance <= 0) throw new InsufficientCreditsError(1, balance)
 }
 
 /// 退回。生成失败/超时时调用,把这笔原样退回去。
