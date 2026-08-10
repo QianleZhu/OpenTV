@@ -13,7 +13,6 @@ import { useState } from "react"
 import { AlertTriangle, Check, Loader2, RotateCcw } from "lucide-react"
 import { modelLabel } from "@/lib/ai/model-registry"
 import { applyOverrides, defaultResolvedPricing, quoteImage, quoteVideo } from "@/lib/pricing/quote"
-import { cn } from "@/lib/utils"
 
 type Field = {
   key: string
@@ -87,17 +86,20 @@ export function PricingManager({ initial }: { initial: Initial }) {
     void save(key, null)
   }
 
-  /// 一行的「实感」:视频按 15 秒、图片按 1 张、文本恒 0(倍率为 0)
-  function feel(m: ModelRow): string | null {
+  /// 每一档旁边的「实感」:视频按 15 秒、图片按 1 张。
+  /// 单价是美元/秒、美元/张,人脑换算不出来 —— 改了单价要**当场**看到售价。
+  /// 档位从 key 的尾巴上取(model.<id>.usdPerSecond.<档位>)
+  function feelFor(m: ModelRow, f: Field): string | null {
+    const tier = f.key.split(".").pop()
     if (m.kind === "video") {
-      const q = quoteVideo(table, { modelId: m.modelId, durationSec: 15 })
-      return q ? `15 秒 = ${q.credits.toLocaleString("zh-CN")} 积分(¥${(q.credits * 0.01).toFixed(2)})` : null
+      const q = quoteVideo(table, { modelId: m.modelId, durationSec: 15, quality: tier })
+      return q ? `15 秒 = ${q.credits.toLocaleString("zh-CN")} 积分 ≈ ¥${(q.credits * 0.01).toFixed(2)}` : null
     }
     if (m.kind === "image") {
-      const q = quoteImage(table, { modelId: m.modelId })
-      return q ? `每张 = ${q.credits.toLocaleString("zh-CN")} 积分(¥${(q.credits * 0.01).toFixed(2)})` : null
+      const q = quoteImage(table, { modelId: m.modelId, tier })
+      return q ? `每张 = ${q.credits.toLocaleString("zh-CN")} 积分 ≈ ¥${(q.credits * 0.01).toFixed(2)}` : null
     }
-    return table.markup.text <= 0 ? "不计费(文本倍率为 0)" : "按 token 计费"
+    return null
   }
 
   const fieldRow = (f: Field, suffix?: string) => (
@@ -115,7 +117,7 @@ export function PricingManager({ initial }: { initial: Initial }) {
         onBlur={() => void save(f.key, f.value)}
         className="w-32 rounded-lg border border-border bg-background px-2.5 py-1 text-sm tabular-nums text-ink outline-none focus:border-foreground"
       />
-      {suffix && <span className="text-xs text-muted-foreground">{suffix}</span>}
+      {suffix && <span className="text-xs tabular-nums text-muted-foreground">{suffix}</span>}
       {saving === f.key && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
       {saved === f.key && <Check className="h-3.5 w-3.5 text-sage" />}
       {f.overridden && (
@@ -182,10 +184,16 @@ export function PricingManager({ initial }: { initial: Initial }) {
                     )}
                   </div>
                   {m.note && <p className="mb-2 text-[11px] text-muted-foreground">{m.note}</p>}
-                  <div className="space-y-2">{m.fields.map((f) => fieldRow(f))}</div>
-                  <p className={cn("mt-2 text-xs", m.verified ? "text-muted-foreground" : "text-destructive/80")}>
-                    {feel(m)}
-                  </p>
+                  <div className="space-y-2">
+                    {m.fields.map((f) => fieldRow(f, feelFor(m, f) ?? undefined))}
+                  </div>
+                  {m.kind === "chat" && (
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      {table.markup.text <= 0
+                        ? "文本不计费(倍率为 0)—— 这里的单价只用于内部成本核算"
+                        : "按 token 计费"}
+                    </p>
+                  )}
                 </div>
               ))}
             </div>

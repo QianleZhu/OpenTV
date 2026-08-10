@@ -1,8 +1,8 @@
 // 报价:上游美元成本 → 人民币 → 积分。**纯函数,不碰数据库**。
 //
 // 为什么要能在客户端跑:视频节点上改时长/画质/模型时,价格必须**当场**变
-// (15s → 30s 从 1380 跳到 2750 才叫「看得见」)。每改一下打一次接口既慢又抖,
-// 所以客户端拿一份「已解析的价目表」(含线上覆盖),自己算。
+// (720p 换成 4K,Seedance 2.0 的单价是 5 倍,不当场看见就等于没告诉用户)。
+// 每改一下打一次接口既慢又抖,所以客户端拿一份「已解析的价目表」(含线上覆盖),自己算。
 // 解析在服务端做一次(lib/pricing/store.ts),客户端只消费结果 —— 覆盖值仍是服务端说了算。
 //
 // ⚠️ 服务端扣费时**必须自己再算一遍**,绝不能信客户端传来的积分数。
@@ -42,6 +42,13 @@ export function defaultResolvedPricing(): ResolvedPricing {
   }
 }
 
+/// 深拷贝一个定价对象(改档位价时不能改到原表上)
+function clonePricing(p: ModelPricing): ModelPricing {
+  if (p.kind === "video") return { ...p, usdPerSecond: { ...p.usdPerSecond } }
+  if (p.kind === "image") return { ...p, usdPerImage: { ...p.usdPerImage } }
+  return { ...p }
+}
+
 /// 把「键 → 数值」的覆盖叠到默认值上。键的形状见 registry.ts 的 CONFIG_KEYS / modelPriceKey。
 /// 认不出的键**直接忽略**:管理页删过的字段、手改坏的行,不该让整张表崩掉
 export function applyOverrides(
@@ -63,14 +70,32 @@ export function applyOverrides(
       out.markup[key.slice("markup.".length) as "video" | "image" | "text"] = value
       continue
     }
-    const m = key.match(/^model\.(.+)\.([A-Za-z]+)$/)
+    const m = key.match(/^model\.(.+?)\.([A-Za-z]+)(?:\.(.+))?$/)
     if (!m) continue
-    const [, modelId, field] = m
+    const [, modelId, field, tier] = m
     const pricing = out.models[modelId]
     if (!pricing) continue
-    // 只认这个 kind 上真实存在的字段 —— 往 video 上塞 usdPerImage 是配置错误,不是新功能
-    if (!(field in pricing)) continue
-    out.models[modelId] = { ...pricing, [field]: value } as ModelPricing
+
+    if (tier) {
+      // 带档位:model.<id>.usdPerSecond.4k —— 只认这个 kind 上真实存在的那张档位表,
+      // 而且**只改已有的档**。凭空加一档意味着价目表和模型注册表已经不同步了,
+      // 那是配置错误,不该由改价页悄悄补上
+      if (field === "usdPerSecond" && pricing.kind === "video" && tier in pricing.usdPerSecond) {
+        const next = clonePricing(pricing) as Extract<ModelPricing, { kind: "video" }>
+        next.usdPerSecond[tier] = value
+        out.models[modelId] = next
+      } else if (field === "usdPerImage" && pricing.kind === "image" && tier in pricing.usdPerImage) {
+        const next = clonePricing(pricing) as Extract<ModelPricing, { kind: "image" }>
+        next.usdPerImage[tier] = value
+        out.models[modelId] = next
+      }
+      continue
+    }
+
+    // 不带档位:只认标量字段(文本的两个 token 单价)
+    if (pricing.kind === "chat" && (field === "usdPerMTokIn" || field === "usdPerMTokOut")) {
+      out.models[modelId] = { ...pricing, [field]: value }
+    }
   }
   return out
 }
@@ -82,16 +107,36 @@ function toCredits(costUsd: number, markup: number, usdToCny: number): { credits
   return { credits: Math.ceil(priceCny / CREDIT_CNY), priceCny }
 }
 
+/// 挑一个档位的单价。**认不出的档位回落到最贵的那档,不是最便宜的**。
+///
+/// 什么时候会认不出:价目表和模型注册表漂了(注册表加了新画质档,这边没跟上)。
+/// 那种时候宁可标高 —— 标高了用户在按钮上一眼看见、会来问;标低了我们默默倒贴,
+/// 而 4K 和 480p 差 11 倍,倒贴一次就是一百块。
+function rateFor(table: Record<string, number>, key: string | undefined): number | null {
+  const rates = Object.values(table)
+  if (rates.length === 0) return null
+  if (key && key in table) return table[key]
+  return Math.max(...rates)
+}
+
 /// 视频报价。时长和画质在调用前就是确定的,所以这个数**就是**最终扣费额,不需要事后对账
 export function quoteVideo(
   table: ResolvedPricing,
-  input: { modelId: string; durationSec: number; quality?: string },
+  input: { modelId: string; durationSec: number; quality?: string; refImages?: number },
 ): Quote | null {
   const pricing = table.models[input.modelId]
   if (!pricing || pricing.kind !== "video") return null
   if (!(input.durationSec > 0)) return null
-  const multiplier = (input.quality && pricing.qualityMultiplier?.[input.quality]) || 1
-  const costUsd = pricing.usdPerSecond * input.durationSec * multiplier
+
+  const rate = rateFor(pricing.usdPerSecond, input.quality)
+  if (rate === null) return null
+
+  let costUsd = rate * input.durationSec
+  // 超额参考图(目前只有 MiniMax H3:前 5 张免费,第 6 张起每张加钱)
+  if (pricing.extraImage && input.refImages) {
+    const extra = Math.max(0, input.refImages - pricing.extraImage.freeCount)
+    costUsd += extra * pricing.extraImage.usdEach
+  }
   return { costUsd, ...toCredits(costUsd, table.markup.video, table.usdToCny) }
 }
 
@@ -104,7 +149,14 @@ export function quoteImage(
   if (!pricing || pricing.kind !== "image") return null
   const count = input.count ?? 1
   if (!(count > 0)) return null
-  const unit = (input.tier && pricing.usdByTier?.[input.tier]) || pricing.usdPerImage
+
+  // 图片的默认档是明确写死的(defaultTier),因为我们今天根本不下发档位;
+  // 只有显式传了一个**认不出**的档位时才回落到最贵(理由同 rateFor)
+  const unit = input.tier
+    ? rateFor(pricing.usdPerImage, input.tier)
+    : (pricing.usdPerImage[pricing.defaultTier] ?? rateFor(pricing.usdPerImage, undefined))
+  if (unit === null || unit === undefined) return null
+
   const costUsd = unit * count
   return { costUsd, ...toCredits(costUsd, table.markup.image, table.usdToCny) }
 }

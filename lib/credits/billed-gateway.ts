@@ -83,6 +83,7 @@ export function withBilling(inner: AiGateway): AiGateway {
         modelId,
         durationSec: params.durationSec ?? 0,
         quality: params.quality,
+        refImages: params.imageUrls?.length ?? 0,
         requestId,
       })
       try {

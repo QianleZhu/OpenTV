@@ -67,7 +67,11 @@ export function usePricing(): { table: ResolvedPricing; ready: boolean } {
 export function useVideoQuote(input: {
   modelId?: string
   durationSec?: number
+  /// **一定要传**:画质档之间差好几倍(Seedance 2.0 的 4K 是 480p 的 11 倍),
+  /// 不传会回落到最贵那档,按钮上就会标出一个吓人的数字
   quality?: string
+  /// 参考图张数(MiniMax H3 第 6 张起每张加钱)
+  refImages?: number
 }): Quote | null {
   const { table } = usePricing()
   if (!input.modelId || !input.durationSec) return null
@@ -75,6 +79,7 @@ export function useVideoQuote(input: {
     modelId: input.modelId,
     durationSec: input.durationSec,
     quality: input.quality,
+    refImages: input.refImages,
   })
 }
 

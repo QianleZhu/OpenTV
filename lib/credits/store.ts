@@ -99,6 +99,8 @@ export async function chargeForVideo(input: {
   modelId: string
   durationSec: number
   quality?: string
+  /// 参考图张数。MiniMax H3 第 6 张起每张加钱,别的模型不看这个
+  refImages?: number
   requestId: string
   projectId?: string
 }): Promise<{ quote: Quote; ledgerId: string }> {
@@ -112,6 +114,7 @@ export async function chargeForVideo(input: {
       kind: "video",
       durationSec: input.durationSec,
       quality: input.quality ?? null,
+      refImages: input.refImages ?? 0,
       // 当时的计价参数快照:半年后价目表早变了,不留这个就复原不出这笔怎么算的
       costUsd: quote.costUsd,
       usdToCny: table.usdToCny,
