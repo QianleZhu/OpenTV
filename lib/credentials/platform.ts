@@ -111,3 +111,52 @@ export async function resolvePlatformCredentials(): Promise<AiCredentials | null
 export async function platformKeyConfigured(): Promise<boolean> {
   return (await prisma.platformCredential.count({ where: { provider: PROVIDER } })) > 0
 }
+
+
+// ── 从停用的个人密钥迁移 ──
+//
+// 2026-08-10 把「每人一把 key」改成「全站一把」时,旧密钥还在 provider_credential 里
+// (加密态)。**明文我们自己也看不到**,所以没法让管理员「重新抄一遍」——
+// 他手上未必留着那串 key。给一个一键搬过来的入口,免得刚升级完全站都生成不了。
+//
+// 为什么是**按钮**而不是自动迁移:自动迁移等于「升级一下,某个人的私人密钥
+// 悄悄变成了全站公用」。那是一个需要人点头的决定,不该由一次部署替他做。
+
+/// 有没有可以导入的旧密钥,以及它属于谁(展示用)
+export async function legacyKeyInfo(): Promise<{ available: boolean; email: string | null; hint: string }> {
+  const row = await prisma.providerCredential.findFirst({
+    where: { provider: PROVIDER },
+    orderBy: { updatedAt: "desc" },
+    select: { apiKeyHint: true, user: { select: { email: true } } },
+  })
+  return {
+    available: Boolean(row),
+    email: row?.user.email ?? null,
+    hint: row?.apiKeyHint ?? "",
+  }
+}
+
+/// 把旧的个人密钥搬成平台密钥。优先用**调用者自己**那把(他最清楚那是什么),
+/// 没有就用最近更新过的一条。成功返回 true;没有可导入的返回 false
+export async function importLegacyKey(callerUserId: string): Promise<boolean> {
+  const row =
+    (await prisma.providerCredential.findUnique({
+      where: { userId_provider: { userId: callerUserId, provider: PROVIDER } },
+    })) ??
+    (await prisma.providerCredential.findFirst({
+      where: { provider: PROVIDER },
+      orderBy: { updatedAt: "desc" },
+    }))
+  if (!row) return false
+
+  await savePlatformCredential(
+    {
+      apiKey: decryptSecret(row.apiKeyCipher),
+      baseUrl: row.baseUrl ?? undefined,
+      chatBaseUrl: row.chatBaseUrl ?? undefined,
+      chatModel: row.chatModel ?? undefined,
+    },
+    callerUserId,
+  )
+  return true
+}

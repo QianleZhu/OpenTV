@@ -12,6 +12,8 @@ import { jsonError } from "@/lib/http"
 import {
   deletePlatformCredential,
   getPlatformCredentialView,
+  importLegacyKey,
+  legacyKeyInfo,
   savePlatformCredential,
   updatePlatformOptions,
 } from "@/lib/credentials/platform"
@@ -32,7 +34,20 @@ async function requireAdmin(request: NextRequest) {
 export async function GET(request: NextRequest) {
   const gate = await requireAdmin(request)
   if (!gate.ok) return gate.response
-  return NextResponse.json(await getPlatformCredentialView(), NO_STORE)
+  const [view, legacy] = await Promise.all([getPlatformCredentialView(), legacyKeyInfo()])
+  return NextResponse.json({ ...view, legacy }, NO_STORE)
+}
+
+/// POST = 从停用的个人密钥导入(见 lib/credentials/platform.ts 的说明:
+/// 明文我们自己也看不到,不给这个入口的话刚升级完全站都生成不了)
+export async function POST(request: NextRequest) {
+  const gate = await requireAdmin(request)
+  if (!gate.ok) return gate.response
+  if (!(await importLegacyKey(gate.userId))) {
+    return jsonError("没有可导入的旧密钥", 404)
+  }
+  const [view, legacy] = await Promise.all([getPlatformCredentialView(), legacyKeyInfo()])
+  return NextResponse.json({ ...view, legacy }, NO_STORE)
 }
 
 export async function PUT(request: NextRequest) {

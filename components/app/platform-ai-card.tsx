@@ -16,6 +16,8 @@ import { useCallback, useEffect, useState } from "react"
 import { Check, Eye, EyeOff, Loader2, Trash2, TriangleAlert } from "lucide-react"
 import { useToast } from "@/components/ui/toast"
 
+type LegacyInfo = { available: boolean; email: string | null; hint: string }
+
 type CredentialView = {
   configured: boolean
   /// 服务端拼好的掩码(sk-xxxxxxxx + 尾 4 位),直接展示,前端不做密钥格式判断
@@ -24,6 +26,8 @@ type CredentialView = {
   chatBaseUrl: string
   chatModel: string
   updatedAt: string | null
+  /// 停用的个人密钥(provider_credential 里的旧数据),可一键搬成平台密钥
+  legacy?: LegacyInfo
 }
 
 /// 成功/失败都交给 toast,这里只管按钮的忙碌态
@@ -63,6 +67,23 @@ export function PlatformAiCard() {
     const t = setTimeout(() => void load(), 0) // 异步首载(避免 effect 内同步 setState)
     return () => clearTimeout(t)
   }, [load])
+
+  async function importLegacy() {
+    setStatus({ kind: "busy", label: "导入中" })
+    try {
+      const res = await fetch("/api/admin/ai", { method: "POST" })
+      const body = (await res.json().catch(() => null)) as (CredentialView & { error?: string }) | null
+      if (!res.ok) throw new Error(body?.error ?? "导入失败")
+      setView(body ?? null)
+      setKeyTouched(false)
+      setApiKey("")
+      toast("已导入为平台密钥,建议点「测试连通」确认一下", "success")
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "导入失败", "error")
+    } finally {
+      setStatus({ kind: "idle" })
+    }
+  }
 
   async function save() {
     // 已配置时允许留空:那是「只改高级项、保留现有密钥」(服务端同样语义)
@@ -237,6 +258,31 @@ export function PlatformAiCard() {
               <Field label="图像/视频基址" value={baseUrl} onChange={setBaseUrl} placeholder="留空用默认" />
               <Field label="文本基址" value={chatBaseUrl} onChange={setChatBaseUrl} placeholder="留空用默认" />
               <Field label="默认文本模型" value={chatModel} onChange={setChatModel} placeholder="留空用默认" />
+            </div>
+          )}
+
+          {/* 从停用的个人密钥导入。**只在还没配平台密钥、且旧数据确实存在时出现** ——
+              配好之后这个入口就没意义了,留着只会让人误点覆盖掉现在这把。
+              不做自动迁移:那等于「升级一下,某人的私人密钥悄悄变成全站公用」,
+              这种事该由人点头 */}
+          {!view?.configured && view?.legacy?.available && (
+            <div className="rounded-lg border border-border bg-background p-3.5">
+              <p className="text-sm text-ink">可以从停用的个人密钥导入</p>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                旧版每人各配一把密钥,现在改成全站一把。检测到一把属于{" "}
+                <span className="text-ink">{view.legacy.email ?? "某个账号"}</span> 的旧密钥
+                {view.legacy.hint && `(sk-…${view.legacy.hint})`}。
+                明文连我们自己也看不到,所以这是**唯一**不用重新找一遍 key 的路。
+              </p>
+              <button
+                type="button"
+                onClick={importLegacy}
+                disabled={busy}
+                className="mt-3 inline-flex items-center gap-2 rounded-full border border-border px-3.5 py-1.5 text-sm text-ink transition-colors hover:border-foreground/30 disabled:opacity-60"
+              >
+                {busy && status.label === "导入中" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                导入为平台密钥
+              </button>
             </div>
           )}
 

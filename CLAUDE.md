@@ -103,7 +103,10 @@ Use **npm**, not pnpm. 只有 `package-lock.json`。
 `RUN_EVOLINK_IT=1`(Evolink 传输)· `RUN_AGENT_IT=1`(Agent 循环)· `RUN_PRODUCE=1`(真出图/出片)·
 `RUN_GEN_VERIFY=1`(生成校验)——这几个**会真花钱**。
 `RUN_CREDITS_IT=1` 只读账户额度(不计费,但要真密钥)。
-`RUN_CREDITS_WALLET_IT=1` 验积分钱包(并发不透支/幂等/退回/改价生效),只打本地库、自建自清,不花钱。
+`RUN_CREDITS_WALLET_IT=1` 验积分钱包(并发不透支/幂等/退回/新用户赠送/用量聚合),只打本地库、自建自清,不花钱。
+`RUN_PLATFORM_KEY_IT=1` 验平台密钥(加解密往返、只改可选项不动 key、从停用的个人密钥导入)。
+⚠️ 它会动 `platform_credential` **真实那一行**(provider 是主键、全站只有一行),
+所以 beforeAll 整行快照、afterAll 原样还回 —— 跑完不该让本地突然生成不了东西。
 `RUN_ORG_IT=1` 打本地 Postgres 验邀请链接全链路(建/peek/兑换/三道闸/并发抢次数),
 自建自清的临时组织与用户,不花钱也不动真实数据。
 `RUN_KNOWLEDGE_IT=1` 验资料库种入的幂等(含并发)与跨工作区隔离,同样只碰本地库。
@@ -189,6 +192,12 @@ Seedance 2.5 跑 4 秒和跑 30 秒差 7.5 倍,一口价会让长视频亏死、
 **新用户默认送 2000 积分**(¥20),第一次真要花钱前自动发一次(`ensureSignupGrant`,
 幂等键 `signup:<userId>`)。额度在 `/admin/pricing` 调(键 `signup.credits`),设 0 = 不送 ——
 不送的话新注册的人余额是 0、一次生成都跑不了,连产品长什么样都看不到。
+
+**升级到「全站一把」时怎么迁移**:旧的个人密钥还在 `provider_credential` 里(加密态),
+而**明文我们自己也看不到**,管理员手上未必留着那串 key。所以 `/admin/ai` 上给了一个
+「导入为平台密钥」的按钮(`POST /api/admin/ai`),只在**还没配平台密钥且旧数据存在**时出现。
+**故意不做自动迁移** —— 那等于「升级一下,某人的私人密钥悄悄变成全站公用」,
+这种事该由人点头,不该由一次部署替他做。
 
 **管理页统一在 `/admin` 下**:`/admin/ai`(平台密钥)、`/admin/pricing`(定价 + 赠送额度)、
 `/admin/prompts`(系统提示词)。闸门在 `app/(app)/admin/layout.tsx` **一处**(ADMIN_EMAILS,
