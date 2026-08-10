@@ -458,7 +458,10 @@ Seedance 2.0 720p 公开 $0.199、账号 $0.162)。**表里一律填公开价** 
   防火墙只开 22/80/443(3000 已于 2026-08-06 从安全组关掉——它会绕过 Caddy 走明文 HTTP,
   session cookie 裸奔)。运维细节看 `docs/deploy-runbook.md`,别在这复述。
 - **线上配置的唯一事实源是飞书多维表格**(`scripts/feishu-env.mjs`,凭证在 `.feishu.env`,
-  不进 git)。部署时自动生成 `.env`。运行时变量改完要**重新部署**才生效;
+  不进 git)。⚠️ **`process.env` 的优先级高于 `.feishu.env`**:shell 里 export 过
+  `FEISHU_APP_ID` 就会静默压过它,拿另一个没权限的应用去请求,而报错长得像「没加协作者」——
+  白查半天(踩过)。403 现在会打印「用的应用 + 凭证来自哪」;
+  一键排除:`env -u FEISHU_APP_ID -u FEISHU_APP_SECRET npm run env:pull`。部署时自动生成 `.env`。运行时变量改完要**重新部署**才生效;
   **`ICP_LICENSE` 例外:它是构建参数**(落地页是构建期预渲染的),改了必须重新构建。
 - 注册是邀请制(`INVITE_CODES`,fail closed);邮件走 Resend,发件域 `opentv.fans`
   已验证(改 `EMAIL_FROM` 前必须先在 Resend 验证新域,否则发信全挂)。

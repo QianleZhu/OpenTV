@@ -5,7 +5,11 @@
 #   CI 用一条 SSH 长连接驱动整个部署,而首次构建要 19 分钟。我们真踩过——一次跑满
 #   19 分钟的构建被 `Can't assign requested address` 掐死(镜像其实已经构建完了,
 #   但 buildkit 客户端随 SSH 一起没了)。所以 workflow 用 setsid nohup 把这个脚本
-#   丢到后台,再另开连接轮询 .deploy-status;网络抖一下不影响构建。
+#   丢到后台 —— **构建的命不挂在那条 SSH 上**,连接怎么抖都不影响它。
+#   CI 那边另开一条常驻连接 `tail -F deploy.log` 跟日志,读到末尾的 __DEPLOY_DONE__
+#   哨兵行就收工(2026-08-10 从「每 10 秒轮询两次」改过来的:那样一次部署最多 420 次
+#   SSH 登录,把云上「异常登录」告警刷到 153 条,真有人进来反而看不见了)。
+#   那条跟日志的连接断了也不要紧,CI 会补问一次 .deploy-status。
 #
 # 手动跑也可以(比如排查):
 #   cd /opt/opentv && DEPLOY_SHA=manual bash docker/deploy.sh
@@ -18,8 +22,13 @@ SHORT_SHA="$(printf '%.12s' "$DEPLOY_SHA")"
 STATUS_FILE=".deploy-status"
 
 rm -f "$STATUS_FILE"
-# 不管怎么退出(包括中途 set -e 式失败)都把退出码留下,轮询方靠它判断成败
-trap 'echo $? > "$STATUS_FILE"' EXIT
+# 不管怎么退出(包括中途 set -e 式失败)都留下退出码。**两个地方都要留**:
+#   · $STATUS_FILE —— 人工上服务器查时用;
+#   · 日志末尾的 __DEPLOY_DONE__ 哨兵行 —— CI 那边一条常驻 `tail -F` 读到它就收工,
+#     所以一次部署只需要**一次** SSH 登录。以前是每 10 秒轮询两次(35 分钟最多 420 次),
+#     把云上「异常登录」告警刷到 153 条,真有人进来反而看不见了。
+# ⚠️ $? 必须**第一句**取,后面任何命令都会把它冲掉。
+trap 'rc=$?; echo $rc > "$STATUS_FILE"; echo "__DEPLOY_DONE__ exit=$rc"' EXIT
 
 say() { echo "── $* ──"; }
 
