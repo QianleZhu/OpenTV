@@ -247,6 +247,70 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
     await expect(assertCanSpendText(userId)).resolves.toBeUndefined() // 有 1 分就放行
   })
 
+  it("用量聚合:按天 × 按模型汇总(原生 SQL,列名/时区最容易静默出错)", async () => {
+    const { grantCredits, chargeForVideo, chargeForImage, settleTextUsage, refundCredits } =
+      await import("./store")
+    const { getUsageSummary } = await import("./usage")
+    const userId = await makeUser("usage")
+    await grantCredits({ userId, amount: 200_000, note: "测试发放" })
+
+    await chargeForVideo({
+      userId,
+      modelId: "seedance-ref",
+      durationSec: 15,
+      quality: "720p",
+      requestId: `it-${userId}-u1`,
+    })
+    await chargeForImage({ userId, modelId: "gpt-image-2", requestId: `it-${userId}-u2` })
+    await settleTextUsage({ userId, modelId: "gpt-5.6", tokensIn: 500_000, tokensOut: 50_000 })
+    // 一笔退回:**不能**被算进消耗,否则图上会出现负柱子
+    await chargeForVideo({
+      userId,
+      modelId: "kling-o3-ref",
+      durationSec: 10,
+      quality: "720p",
+      requestId: `it-${userId}-u3`,
+    })
+    await refundCredits(`it-${userId}-u3`)
+
+    const u = await getUsageSummary(userId, 30)
+
+    // **被全额退回的 kling-o3 不在里面** —— 它实际花了 0,算进消耗就答错了
+    expect(u.byModel.map((m) => m.modelId)).toEqual(["gpt-5.6", "seedance-ref", "gpt-image-2"])
+    expect(u.byModel[0].credits).toBe(3888)
+    expect(u.byModel[1].credits).toBe(3224)
+    expect(u.byModel[2].credits).toBe(22)
+    // 标签是中文名不是 id —— 账单上给用户看 id 没有意义
+    expect(u.byModel[0].label).toBe("GPT-5.6")
+
+    // spent 是**净额**,和 byModel 之和一致(三处口径必须相同,否则用户以为哪里算错了)
+    expect(u.spent).toBe(3888 + 3224 + 22)
+    expect(u.spent).toBe(u.byModel.reduce((n, m) => n + m.credits, 0))
+    expect(u.refunded).toBe(864) // kling-o3 10 秒 720p:10×$0.08 → ¥5.76 → ×1.5 = ¥8.64
+    expect(u.granted).toBe(200_000)
+
+    // 每天一行,没消费的日子也要在(否则 x 轴会把空档压掉)
+    expect(u.daily).toHaveLength(30)
+    const today = u.daily.at(-1)!
+    expect(today["seedance-ref"]).toBe(3224)
+    expect(today["gpt-image-2"]).toBe(22)
+    // 前几天没有消费,应该只有 date 一个键
+    expect(Object.keys(u.daily[0])).toEqual(["date"])
+  })
+
+  it("用量聚合按人隔离 —— 别人的消耗不该出现在我的账单里", async () => {
+    const { grantCredits, chargeForImage } = await import("./store")
+    const { getUsageSummary } = await import("./usage")
+    const mine = await makeUser("usage-mine")
+    const theirs = await makeUser("usage-theirs")
+    await grantCredits({ userId: theirs, amount: 10_000 })
+    await chargeForImage({ userId: theirs, modelId: "gpt-image-2", requestId: `it-${theirs}-x` })
+
+    const u = await getUsageSummary(mine, 30)
+    expect(u.byModel).toHaveLength(0)
+    expect(u.spent).toBe(0)
+  })
+
   it("线上改价立即生效(PricingOverride 覆盖代码默认值)", async () => {
     const prisma = await db()
     const { grantCredits, chargeForVideo, getBalance } = await import("./store")

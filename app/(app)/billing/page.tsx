@@ -1,305 +1,179 @@
 "use client"
 
-// 充值页(demo)。原来这里是「用量总览 / 按模型 / 交易记录」三个 tab,全部下掉了——
-// 那些图表是 mock 编的,而供应商的 /v1/credits 只给「已用 / 剩余」两个总数,
-// **拿不到分模型明细**,画 13 个模型的堆叠柱状图属于永远兑现不了的承诺。
-// 用量明细以后要做的话,只能是「按天快照 /v1/credits」得出的单条曲线(每日 apikey 消耗量)。
+// 积分与账单。
 //
-// ⚠️ 支付通道尚未接入。点「确认支付」不会发生任何扣款,也不会生成订单——
-// 页面会明确说明还缺什么,而不是假装支付成功。套餐与汇率都是待定的占位值。
+// ## 这三个 tab 曾经被删过一次
+// 2026-08-06 的 dc83b04 把「用量总览 / 按模型 / 交易记录」下掉了,理由不是「先做别的」,
+// 而是**它们永远兑现不了**:数据源是供应商的额度接口,它只给「已用 / 剩余」两个总数,
+// 拿不到分模型明细,那张堆叠柱状图没有真实数据可以对接,留着就是持续误导。
+//
+// 2026-08-10 三类调用(视频/图片/文本)全部接入我们**自己的**积分之后,那个前提没了:
+// 每一笔流水都带 modelId、时间和计价快照,所以按天堆叠、按模型排名、逐条明细全都成立。
+// 于是把页面拿回来,数据全部是真的 —— **这次没有一个数字是编的**。
+//
+// ⚠️ 唯一还是占位的是「充值」那一块:支付通道没接,套餐与汇率是待定值。
+// 那个 tab 自己会说清楚,不假装成功。
 
 import { useState } from "react"
 import Link from "next/link"
-import { AlertCircle, ArrowRight, Check, Loader2, Receipt, Sparkles, Wallet } from "lucide-react"
-import { RECHARGE_PACKAGES } from "@/lib/mock/app-data"
+import { ArrowRight, Gift, TrendingUp, Wallet } from "lucide-react"
 import { CreditLedger } from "@/components/app/credit-ledger"
+import { RechargePanel } from "@/components/app/recharge-panel"
+import { ModelPanel, OverviewPanel } from "@/components/app/usage-panels"
 import { creditsToYuan, fmtCredits, useCredits } from "@/components/app/use-credits"
+import { useUsage } from "@/components/app/use-usage"
 import { cn } from "@/lib/utils"
 
-const PAY_METHODS = [
-  { key: "wechat", label: "微信支付", hint: "扫码支付" },
-  { key: "alipay", label: "支付宝", hint: "扫码或账户余额" },
-] as const
+type Tab = "overview" | "model" | "logs" | "recharge"
 
-/// 自定义金额的边界(占位值,等定价确定后再调)
-const CUSTOM_MIN = 10
-const CUSTOM_MAX = 50000
+const TABS: { key: Tab; label: string }[] = [
+  { key: "overview", label: "用量总览" },
+  { key: "model", label: "按模型" },
+  { key: "logs", label: "交易记录" },
+  { key: "recharge", label: "充值" },
+]
+
+const RANGES = [7, 30, 90] as const
 
 export default function BillingPage() {
-  const { state, reload } = useCredits()
-  const [picked, setPicked] = useState(1)
-  const [custom, setCustom] = useState("")
-  const [method, setMethod] = useState<string>(PAY_METHODS[0].key)
-  const [submitting, setSubmitting] = useState(false)
-  const [notice, setNotice] = useState(false)
+  const { state } = useCredits()
+  const [tab, setTab] = useState<Tab>("overview")
+  const [days, setDays] = useState<number>(30)
+  const usage = useUsage(days)
 
-  const customYuan = Number(custom)
-  const useCustom = custom.trim() !== "" && Number.isFinite(customYuan)
-  const pkg = RECHARGE_PACKAGES[picked]
-  // 自定义金额按基础套餐的汇率折算(基础档不含赠送,是最干净的换算基准)
-  const baseRate = RECHARGE_PACKAGES[0].credits / RECHARGE_PACKAGES[0].price
-  const order = useCustom
-    ? { price: customYuan, credits: Math.round(customYuan * baseRate), bonus: 0 }
-    : { price: pkg.price, credits: pkg.credits, bonus: pkg.bonus }
-  const total = order.credits + order.bonus
-  const customInvalid = useCustom && (customYuan < CUSTOM_MIN || customYuan > CUSTOM_MAX)
-
-  async function submit() {
-    if (customInvalid) return
-    setSubmitting(true)
-    // 没有真实支付通道,不要用一个假的 loading 骗人:短暂等待后如实说明状态
-    await new Promise((r) => setTimeout(r, 400))
-    setSubmitting(false)
-    setNotice(true)
-  }
+  const ownKey = state.kind === "own-key"
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="mx-auto max-w-6xl">
       <div className="mb-6">
-        <h2 className="font-heading text-3xl font-semibold tracking-tight text-ink">充值</h2>
+        <h2 className="font-heading text-3xl font-semibold tracking-tight text-ink">积分与账单</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          生成图片、视频与 Agent 对话都会消耗积分。这里查看余额、流水并充值。
+          生成图片、视频与 Agent 对话都会消耗积分。这里看用量、明细与充值。
         </p>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_20rem]">
-        <div className="space-y-6">
-          {/* 当前余额:真数据 */}
-          <section className="rounded-xl border border-border bg-card p-5 shadow-sm">
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <Wallet className="h-4 w-4" />
-              <span className="text-sm">当前可用额度</span>
-            </div>
-            {state.kind === "loading" ? (
-              <div className="mt-3 h-9 w-40 animate-pulse rounded bg-muted" />
-            ) : state.kind === "unconfigured" ? (
-              <>
-                <p className="mt-3 text-lg text-ink">还没填 API Key</p>
-                <Link href="/settings" className="mt-1 inline-flex items-center gap-1 text-sm text-vermilion">
-                  去「设置 → AI 服务」填写
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              </>
-            ) : state.kind === "error" ? (
-              <>
-                <p className="mt-3 text-lg text-destructive">{state.message}</p>
-                <button onClick={reload} className="mt-1 text-sm text-vermilion">
-                  重试
-                </button>
-              </>
-            ) : state.kind === "own-key" ? (
-              // 自带密钥:烧他自己账户的额度,我们不计积分。**不编一个数字出来** ——
-              // 那个数在供应商控制台里,不在我们这儿
-              <>
-                <p className="mt-3 text-lg text-ink">使用自有密钥</p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  生成消耗的是你自己账户的服务额度,不扣平台积分,余额请在服务商控制台查看。
-                </p>
-              </>
-            ) : (
-              <>
-                <p className="mt-3 font-heading text-4xl font-semibold tracking-tight text-ink tabular-nums">
-                  {fmtCredits(state.balance)}
-                </p>
-                <p className="mt-1.5 text-xs text-muted-foreground">
-                  积分 · 约 ¥{creditsToYuan(state.balance)}(1 积分 = ¥0.01)· 图片、视频与对话都从这里扣
-                </p>
-              </>
-            )}
-          </section>
+      {/* 自带密钥的人根本不走积分,给他一整套积分统计是误导 —— 直说 */}
+      {ownKey ? (
+        <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
+          <p className="text-lg text-ink">你在使用自有密钥</p>
+          <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+            生成消耗的是你自己账户的服务额度,不扣平台积分,所以这里没有用量与账单。
+            余额与明细请到服务商控制台查看。
+          </p>
+          <Link
+            href="/settings"
+            className="mt-3 inline-flex items-center gap-1 text-sm text-vermilion"
+          >
+            去「设置 → AI 服务」
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+      ) : (
+        <>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <SummaryCard
+              icon={<Wallet className="h-4 w-4" />}
+              label="当前余额"
+              value={state.kind === "ok" ? fmtCredits(state.balance) : "—"}
+              sub={state.kind === "ok" ? `约 ¥${creditsToYuan(state.balance)}` : "读取中…"}
+              accent
+            />
+            <SummaryCard
+              icon={<TrendingUp className="h-4 w-4" />}
+              label={`近 ${days} 天消耗`}
+              value={usage.kind === "ok" ? usage.usage.spent.toLocaleString("zh-CN") : "—"}
+              sub={
+                usage.kind === "ok"
+                  ? `约 ¥${(usage.usage.spent * 0.01).toFixed(2)}` +
+                    // 退回是「花了又退回来的」,不写出来的话用户会觉得消耗对不上
+                    (usage.usage.refunded > 0
+                      ? ` · 已退回 ${usage.usage.refunded.toLocaleString("zh-CN")}`
+                      : "")
+                  : "统计中…"
+              }
+            />
+            <SummaryCard
+              icon={<Gift className="h-4 w-4" />}
+              label={`近 ${days} 天入账`}
+              value={usage.kind === "ok" ? usage.usage.granted.toLocaleString("zh-CN") : "—"}
+              sub="充值与赠送"
+            />
+          </div>
 
-          {/* 流水:真数据。积分是我们自己记的账,所以这里分得出模型和项目 */}
-          <CreditLedger />
-
-          {/* 套餐 */}
-          <section>
-            <h3 className="mb-3 font-heading text-lg font-semibold tracking-tight text-ink">选择套餐</h3>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {RECHARGE_PACKAGES.map((p, i) => {
-                const active = !useCustom && picked === i
-                return (
-                  <button
-                    key={p.credits}
-                    onClick={() => {
-                      setPicked(i)
-                      setCustom("")
-                      setNotice(false)
-                    }}
-                    className={cn(
-                      "relative rounded-xl border bg-card p-4 text-left shadow-sm transition-colors",
-                      active ? "border-vermilion ring-1 ring-vermilion/20" : "border-border hover:border-foreground/20",
-                    )}
-                  >
-                    {p.popular && (
-                      <span className="absolute right-3 top-3 rounded-full bg-vermilion/10 px-2 py-0.5 text-[10px] font-medium text-vermilion">
-                        推荐
-                      </span>
-                    )}
-                    <p className="font-heading text-2xl font-semibold text-ink tabular-nums">
-                      {p.credits.toLocaleString()}
-                      <span className="ml-1 text-sm font-normal text-muted-foreground">积分</span>
-                    </p>
-                    {p.bonus > 0 && (
-                      <p className="mt-0.5 text-xs text-sage">额外赠送 {p.bonus.toLocaleString()}</p>
-                    )}
-                    <p className="mt-2 text-sm text-ink">¥{p.price.toLocaleString()}</p>
-                    {active && (
-                      <span className="absolute bottom-3 right-3 flex h-5 w-5 items-center justify-center rounded-full bg-vermilion text-paper">
-                        <Check className="h-3 w-3" />
-                      </span>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-
-            {/* 自定义金额 */}
-            <div className="mt-3 rounded-xl border border-border bg-card p-4 shadow-sm">
-              <label htmlFor="custom" className="text-sm text-ink">
-                自定义金额
-              </label>
-              <div className="mt-2 flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">¥</span>
-                <input
-                  id="custom"
-                  type="number"
-                  inputMode="numeric"
-                  min={CUSTOM_MIN}
-                  max={CUSTOM_MAX}
-                  value={custom}
-                  onChange={(e) => {
-                    setCustom(e.target.value)
-                    setNotice(false)
-                  }}
-                  placeholder={`${CUSTOM_MIN} ~ ${CUSTOM_MAX}`}
-                  className="w-40 rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-ink outline-none focus:border-foreground"
-                />
-                {useCustom && !customInvalid && (
-                  <span className="text-xs text-muted-foreground">
-                    ≈ {order.credits.toLocaleString()} 积分
-                  </span>
-                )}
-              </div>
-              {customInvalid && (
-                <p className="mt-1.5 text-xs text-destructive">
-                  金额需在 ¥{CUSTOM_MIN} ~ ¥{CUSTOM_MAX.toLocaleString()} 之间
-                </p>
-              )}
-            </div>
-          </section>
-
-          {/* 支付方式 */}
-          <section>
-            <h3 className="mb-3 font-heading text-lg font-semibold tracking-tight text-ink">支付方式</h3>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {PAY_METHODS.map((m) => (
+          <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-1 rounded-full border border-border bg-card p-1">
+              {TABS.map((t) => (
                 <button
-                  key={m.key}
-                  onClick={() => {
-                    setMethod(m.key)
-                    setNotice(false)
-                  }}
+                  key={t.key}
+                  onClick={() => setTab(t.key)}
                   className={cn(
-                    "flex items-center justify-between rounded-xl border bg-card p-4 text-left shadow-sm transition-colors",
-                    method === m.key
-                      ? "border-vermilion ring-1 ring-vermilion/20"
-                      : "border-border hover:border-foreground/20",
+                    "rounded-full px-4 py-1.5 text-sm transition-colors",
+                    tab === t.key ? "bg-ink text-paper" : "text-muted-foreground hover:text-ink",
                   )}
                 >
-                  <span>
-                    <span className="block text-sm text-ink">{m.label}</span>
-                    <span className="block text-xs text-muted-foreground">{m.hint}</span>
-                  </span>
-                  {method === m.key && (
-                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-vermilion text-paper">
-                      <Check className="h-3 w-3" />
-                    </span>
-                  )}
+                  {t.label}
                 </button>
               ))}
             </div>
-          </section>
-
-          {/* 充值记录:没有订单表,如实空态 */}
-          <section>
-            <h3 className="mb-3 font-heading text-lg font-semibold tracking-tight text-ink">充值记录</h3>
-            <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-border bg-card px-6 py-10 text-center shadow-sm">
-              <Receipt className="h-5 w-5 text-muted-foreground" />
-              <p className="text-sm text-ink">暂无充值记录</p>
-              <p className="text-xs text-muted-foreground">支付通道接入后,这里会显示订单与发票</p>
-            </div>
-          </section>
-        </div>
-
-        {/* 订单摘要 */}
-        <aside className="lg:sticky lg:top-6 lg:self-start">
-          <div className="rounded-xl border border-border bg-card p-5 shadow-sm">
-            <h3 className="font-heading text-base font-semibold tracking-tight text-ink">订单</h3>
-            <dl className="mt-4 space-y-2 text-sm">
-              <Row label="积分" value={order.credits.toLocaleString()} />
-              {order.bonus > 0 && <Row label="赠送" value={`+${order.bonus.toLocaleString()}`} accent />}
-              <div className="border-t border-border pt-2">
-                <Row label="到账合计" value={`${total.toLocaleString()} 积分`} strong />
-              </div>
-              <Row label="应付" value={`¥${order.price.toLocaleString()}`} strong />
-            </dl>
-
-            <button
-              onClick={() => void submit()}
-              disabled={submitting || customInvalid || order.price <= 0}
-              className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-full bg-ink px-4 py-2.5 text-sm font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
-            >
-              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-              确认支付
-            </button>
-
-            {/* 如实说明:没有真实支付,不假装成功 */}
-            {notice && (
-              <div className="mt-3 rounded-lg border border-vermilion/30 bg-vermilion/5 p-3">
-                <p className="flex items-center gap-1.5 text-xs font-medium text-vermilion">
-                  <AlertCircle className="h-3.5 w-3.5" />
-                  支付通道尚未接入
-                </p>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
-                  这是页面 demo:没有发生扣款,也没有生成订单。要真正跑通还需要
-                  {PAY_METHODS.find((m) => m.key === method)?.label}商户号、支付回调地址,
-                  以及一张订单表来记录充值与到账。
-                </p>
+            {/* 区间只对统计类 tab 有意义:流水是游标分页的,充值更无关 */}
+            {(tab === "overview" || tab === "model") && (
+              <div className="flex items-center gap-1 rounded-full border border-border bg-card p-1">
+                {RANGES.map((d) => (
+                  <button
+                    key={d}
+                    onClick={() => setDays(d)}
+                    className={cn(
+                      "rounded-full px-3 py-1.5 text-sm transition-colors",
+                      days === d ? "bg-accent text-ink" : "text-muted-foreground hover:text-ink",
+                    )}
+                  >
+                    {d} 天
+                  </button>
+                ))}
               </div>
             )}
-
-            <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
-              套餐与汇率是待定的占位值。积分由 AI 服务商结算,余额实时查询。
-            </p>
           </div>
-        </aside>
-      </div>
+
+          <div className="mt-5">
+            {tab === "overview" && <OverviewPanel state={usage} />}
+            {tab === "model" && <ModelPanel state={usage} />}
+            {tab === "logs" && <CreditLedger />}
+            {tab === "recharge" && <RechargePanel />}
+          </div>
+        </>
+      )}
     </div>
   )
 }
 
-function Row({
+function SummaryCard({
+  icon,
   label,
   value,
-  strong,
+  sub,
   accent,
 }: {
+  icon: React.ReactNode
   label: string
   value: string
-  strong?: boolean
+  sub: string
   accent?: boolean
 }) {
   return (
-    <div className="flex items-center justify-between">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd
-        className={cn(
-          "tabular-nums",
-          strong ? "font-medium text-ink" : accent ? "text-sage" : "text-ink",
-        )}
-      >
+    <div
+      className={cn(
+        "rounded-xl border p-5 shadow-sm",
+        accent ? "border-vermilion/30 bg-vermilion/5" : "border-border bg-card",
+      )}
+    >
+      <div className="flex items-center gap-2 text-muted-foreground">
+        <span className={accent ? "text-vermilion" : ""}>{icon}</span>
+        <span className="text-sm">{label}</span>
+      </div>
+      <p className="mt-3 font-heading text-3xl font-semibold tracking-tight text-ink tabular-nums">
         {value}
-      </dd>
+      </p>
+      <p className="mt-1 text-xs text-muted-foreground">{sub}</p>
     </div>
   )
 }

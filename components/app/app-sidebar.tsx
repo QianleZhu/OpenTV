@@ -29,7 +29,7 @@ const nav = [
   { href: "/pricing", label: "定价", icon: Coins, hint: "积分定价(平台级,改完即生效)" },
   { href: "/knowledge", label: "资料库", icon: BookOpen, hint: "视听语言、布光、剪辑——给人读的手艺资料" },
   { href: "/market", label: "市场", icon: Compass, hint: "发现与 fork 别人的创作" },
-  { href: "/billing", label: "充值", icon: Wallet, hint: "余额与充值" },
+  { href: "/billing", label: "积分与账单", icon: Wallet, hint: "用量、明细与充值" },
 ]
 
 const accountNav = [

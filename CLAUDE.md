@@ -202,6 +202,16 @@ deepseek-v4-flash 只要 $0.09(便宜 40 倍)。倍率:视频 1.5× / 图片 2×
 计费挂在 `lib/credits/billed-model.ts` 的 LanguageModel 中间件上,和 gateway 装饰器
 同一个位置(`providers/registry.ts`)、同一个理由。
 
+**`/billing` 是「用量总览 / 按模型 / 交易记录 / 充值」四个 tab**,前三个数据全真。
+那三个 tab 2026-08-06(dc83b04)被删过一次,理由是「**永远兑现不了**:供应商额度接口只给
+两个总数,拿不到分模型明细」—— 自建流水之后这个前提没了,所以拿回来了。
+聚合在 `lib/credits/usage.ts`(原生 SQL,Prisma 的 groupBy 表达不了按天分组)。
+⚠️ 那份 SQL 有两个坑,都有集成测试钉着:① **时区要写两次**
+`AT TIME ZONE 'UTC' AT TIME ZONE <tz>` —— createdAt 是 `timestamp without time zone`,
+只写一次是把 UTC 值当本地时间解释,整天偏 8 小时(真踩到过);
+② **退回要抵消**(`kind IN ('spend','refund')` + `SUM(-delta)`),否则失败退回的生成
+会被算成消耗;`spent`/`byModel`/`daily` 三处必须同为净额口径,对不上用户会以为算错了。
+
 **不再查供应商的额度接口**(`getCredits` 已删)。以前前端要同时表达「供应商额度」和
 「我们的积分」两种钱,单位与归属都不同,谁也说不清。现在余额就是 `credit_account` 里
 一个整数。绑了自己密钥的人显示「使用自有密钥」,**不显示任何数字** —— 那个数在服务商
