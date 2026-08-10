@@ -112,9 +112,20 @@ function mask(value) {
 
 function resolveConfig() {
   const layers = [readEnvFile(ENV_PATH), readEnvFile(BOOTSTRAP_PATH)]
+  /// 顺带记住 appId 是从哪儿来的 —— 403 的时候要把它说出来,
+  /// 否则「shell 里有个同名变量」这种事完全看不出来
+  let credentialSource = "(未知)"
   const get = (key) => {
-    if (process.env[key]) return process.env[key]
-    for (const layer of layers) if (layer.get(key)) return layer.get(key)
+    if (process.env[key]) {
+      if (key === "FEISHU_APP_ID") credentialSource = "shell 环境变量"
+      return process.env[key]
+    }
+    for (const [i, layer] of layers.entries()) {
+      if (layer.get(key)) {
+        if (key === "FEISHU_APP_ID") credentialSource = i === 0 ? ".env" : ".feishu.env"
+        return layer.get(key)
+      }
+    }
     return undefined
   }
   const appId = get("FEISHU_APP_ID")
@@ -128,6 +139,7 @@ function resolveConfig() {
   return {
     appId,
     appSecret,
+    credentialSource,
     apiBase: (get("FEISHU_API_BASE") ?? "https://open.feishu.cn").replace(/\/$/, ""),
     wikiUrl: get("FEISHU_ENV_WIKI_URL"),
     nodeToken: get("FEISHU_ENV_NODE_TOKEN"),
@@ -162,7 +174,13 @@ async function call(cfg, method, apiPath, { body, token, query, optional } = {})
     if (optional) return null
     const hint =
       json.code === 91403 || json.code === 1254302 || res.status === 403
-        ? "\n  提示:多半是应用没被加进这张表的协作者(飞书里打开表格 → 右上「···」→ 添加文档应用),或权限没发布。"
+        ? `\n  用的应用:${cfg.appId}(凭证来自 ${cfg.credentialSource})` +
+          "\n  提示 ①:**先确认这是你以为的那个应用**。process.env 的优先级高于配置文件 ——" +
+          "\n         shell 里 export 过 FEISHU_APP_ID 的话,它会静默压过 .feishu.env," +
+          "\n         于是拿另一个没权限的应用去请求,报错却长得像「没加协作者」(踩过)。" +
+          "\n         排除办法:env -u FEISHU_APP_ID -u FEISHU_APP_SECRET npm run env:pull" +
+          "\n  提示 ②:确认是同一个应用之后,再检查它有没有被加进这张表的协作者" +
+          "\n         (飞书里打开表格 → 右上「···」→ 添加文档应用),以及权限有没有发布。"
         : ""
     die(`飞书 API ${method} ${apiPath} 失败:code=${json.code} msg=${json.msg || res.status}${hint}`)
   }
