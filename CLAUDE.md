@@ -21,7 +21,8 @@ serialized short-form video content. 线上:**https://opentv.fans**(鄂ICP备202
 **Current state(2026-08-06):**
 - **真实可用**:鉴权(邀请制注册)、组织/工作区、画布全套、工作流全套(见下)、
   素材库、OSS、Evolink 生图/生视频/LLM、Docker 部署 + HTTPS + 备案。
-- **仍是 mock**:市场与计费(`lib/mock/*-data.ts`)。
+- **仍是 mock**:市场(`lib/mock/*-data.ts`)、充值页的**套餐档位与支付通道**。
+  积分本身(价目表/钱包/扣费/流水/改价页)已经是真的,见下面「积分计费」。
 - **明确删掉的**(别按旧印象找):拖拽式 DAG 引擎 + 内容库(2026-07-29);
   工作流侧 AI 配音模块(TTS/音色表/重配路由,2026-08-04,产品决定改走剪映)。
 
@@ -102,6 +103,7 @@ Use **npm**, not pnpm. 只有 `package-lock.json`。
 `RUN_EVOLINK_IT=1`(Evolink 传输)· `RUN_AGENT_IT=1`(Agent 循环)· `RUN_PRODUCE=1`(真出图/出片)·
 `RUN_GEN_VERIFY=1`(生成校验)——这几个**会真花钱**。
 `RUN_CREDITS_IT=1` 只读账户额度(不计费,但要真密钥)。
+`RUN_CREDITS_WALLET_IT=1` 验积分钱包(并发不透支/幂等/退回/改价生效),只打本地库、自建自清,不花钱。
 `RUN_ORG_IT=1` 打本地 Postgres 验邀请链接全链路(建/peek/兑换/三道闸/并发抢次数),
 自建自清的临时组织与用户,不花钱也不动真实数据。
 `RUN_KNOWLEDGE_IT=1` 验资料库种入的幂等(含并发)与跨工作区隔离,同样只碰本地库。
@@ -170,6 +172,52 @@ remotion/    dsl/(DslVideo 解释器+styles+Subtitle)· PromoVideo · render-cli
 scripts/feishu-env.mjs   飞书配置表 ⇄ 线上 .env
 docs/specs/  设计演进(2026-07-29 生产管线 spec 已按部署事实修订过一轮)
 ```
+
+## 积分计费(2026-08-10 起)
+
+**一句话**:积分是**钱的单位**,不是次数的单位。1 积分 = ¥0.01(沿用 mock 里的充值比例)。
+Seedance 2.5 跑 4 秒和跑 30 秒差 7.5 倍,一口价会让长视频亏死、短视频宰客。
+
+**两个世界并存,别改回单一世界**:
+```
+绑了自己的密钥 → 烧他自己账户的额度,不扣积分(今天所有人都在这条分支)
+没绑           → 走平台密钥(PLATFORM_AI_API_KEY),按积分扣费
+两条都不通     → 提示去「设置 → AI 服务」
+```
+解析在 `resolveBillableCredentials()`,`withProjectAi` 同时进凭证与计费两层作用域 ——
+「用谁的密钥」和「算谁的钱」是同一个决定,所以在同一处解析。
+
+**文本不计费**(`markup.text = 0`)。产品的成本纪律是「剧本阶段免费,改到满意再往下走」,
+对聊天计价 = 给我们最希望用户多做的那件事装计价器;文本占总成本不到 1%。
+成本照记(内部核算),只是不从余额里扣。想开的话把倍率调上去就行,有单测盯着这条路通。
+
+**扣费收口只有一个**:`lib/credits/billed-gateway.ts` 的装饰器,在
+`lib/ai/providers/registry.ts` 里统一套到 `gateway()` 上。**别在调用点各写一份** ——
+花钱的入口有十来个,散着写下次加功能就会静默不计费(和「技巧种入挂错地方」同一教训)。
+新调用点自动就是计费的。
+
+**不透支**靠带条件的原子 UPDATE(`balance >= amount`),不是「先查再扣」——
+后者并发下两笔都能读到同一个余额。库上还有 CHECK 兜底。
+**幂等**靠 `credit_ledger.requestId` 唯一索引:重试不能双花,退款也只退一次。
+**流水只追加**,每笔存计价快照(当时的单价/汇率/倍率)—— 半年后价目表早变了,
+不留快照就解释不清这 924 分是怎么来的。
+
+**价格会漂,所以线上生效的是 `PricingOverride` 表**,代码里(`lib/pricing/registry.ts`)
+只是默认值 —— 和 PromptOverride 同一套路,`/pricing` 管理页改完立即生效不用部署。
+客户端另有一份本地报价(`components/app/use-pricing.ts`),**只用于按钮标价**;
+真正扣多少服务端自己再算一遍,信任边界在服务端。
+
+⚠️ **未核实的单价**(注册表里 `verified: false`,管理页会标红):`kling-o3-ref`
+(定价页给的是 text-to-video,我们用的是 image-to-video)、`nano-banana-pro`(按官方价估的)、
+以及全部文本模型。上线收钱前去费率卡上核对。
+⚠️ **视频画质档的倍数是未知,不是相同**:定价页只给一个 $/秒,没说 4k 和 480p 同价
+(直觉上不可能)。现在 `qualityMultiplier` 一律按 1.0 算 —— **用户跑 4k 我们可能是亏的**。
+
+⚠️ 倍率(售价 ÷ 上游成本)现为视频 1.5× / 图片 2×。里面不只是利润:
+**失败重试 3 次上游按次收**、OSS 转存与存储、轮询与渲染都摊在这儿。
+
+**支付通道还没接**,积分只能在 `/pricing` 页手动发放(`POST /api/credits/grant`)。
+接了微信/支付宝之后,订单回调调同一个 `grantCredits()`,**订单号当幂等键**。
 
 ## Conventions & gotchas
 
