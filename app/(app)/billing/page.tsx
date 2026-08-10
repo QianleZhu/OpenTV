@@ -15,8 +15,7 @@
 // 那个 tab 自己会说清楚,不假装成功。
 
 import { useState } from "react"
-import Link from "next/link"
-import { ArrowRight, Gift, TrendingUp, Wallet } from "lucide-react"
+import { Gift, TrendingUp, Wallet } from "lucide-react"
 import { CreditLedger } from "@/components/app/credit-ledger"
 import { RechargePanel } from "@/components/app/recharge-panel"
 import { ModelPanel, OverviewPanel } from "@/components/app/usage-panels"
@@ -41,8 +40,6 @@ export default function BillingPage() {
   const [days, setDays] = useState<number>(30)
   const usage = useUsage(days)
 
-  const ownKey = state.kind === "own-key"
-
   return (
     <div className="mx-auto max-w-6xl">
       <div className="mb-6">
@@ -52,97 +49,77 @@ export default function BillingPage() {
         </p>
       </div>
 
-      {/* 自带密钥的人根本不走积分,给他一整套积分统计是误导 —— 直说 */}
-      {ownKey ? (
-        <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
-          <p className="text-lg text-ink">你在使用自有密钥</p>
-          <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
-            生成消耗的是你自己账户的服务额度,不扣平台积分,所以这里没有用量与账单。
-            余额与明细请到服务商控制台查看。
-          </p>
-          <Link
-            href="/settings"
-            className="mt-3 inline-flex items-center gap-1 text-sm text-vermilion"
-          >
-            去「设置 → AI 服务」
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <SummaryCard
+          icon={<Wallet className="h-4 w-4" />}
+          label="当前余额"
+          value={state.kind === "ok" ? fmtCredits(state.balance) : "—"}
+          sub={state.kind === "ok" ? `约 ¥${creditsToYuan(state.balance)}` : "读取中…"}
+          accent
+        />
+        <SummaryCard
+          icon={<TrendingUp className="h-4 w-4" />}
+          label={`近 ${days} 天消耗`}
+          value={usage.kind === "ok" ? usage.usage.spent.toLocaleString("zh-CN") : "—"}
+          sub={
+            usage.kind === "ok"
+              ? `约 ¥${(usage.usage.spent * 0.01).toFixed(2)}` +
+                // 退回是「花了又退回来的」,不写出来的话用户会觉得消耗对不上
+                (usage.usage.refunded > 0
+                  ? ` · 已退回 ${usage.usage.refunded.toLocaleString("zh-CN")}`
+                  : "")
+              : "统计中…"
+          }
+        />
+        <SummaryCard
+          icon={<Gift className="h-4 w-4" />}
+          label={`近 ${days} 天入账`}
+          value={usage.kind === "ok" ? usage.usage.granted.toLocaleString("zh-CN") : "—"}
+          sub="充值与赠送"
+        />
+      </div>
+
+      <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 rounded-full border border-border bg-card p-1">
+          {TABS.map((t) => (
+            <button
+              key={t.key}
+              onClick={() => setTab(t.key)}
+              className={cn(
+                "rounded-full px-4 py-1.5 text-sm transition-colors",
+                tab === t.key ? "bg-ink text-paper" : "text-muted-foreground hover:text-ink",
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
-      ) : (
-        <>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <SummaryCard
-              icon={<Wallet className="h-4 w-4" />}
-              label="当前余额"
-              value={state.kind === "ok" ? fmtCredits(state.balance) : "—"}
-              sub={state.kind === "ok" ? `约 ¥${creditsToYuan(state.balance)}` : "读取中…"}
-              accent
-            />
-            <SummaryCard
-              icon={<TrendingUp className="h-4 w-4" />}
-              label={`近 ${days} 天消耗`}
-              value={usage.kind === "ok" ? usage.usage.spent.toLocaleString("zh-CN") : "—"}
-              sub={
-                usage.kind === "ok"
-                  ? `约 ¥${(usage.usage.spent * 0.01).toFixed(2)}` +
-                    // 退回是「花了又退回来的」,不写出来的话用户会觉得消耗对不上
-                    (usage.usage.refunded > 0
-                      ? ` · 已退回 ${usage.usage.refunded.toLocaleString("zh-CN")}`
-                      : "")
-                  : "统计中…"
-              }
-            />
-            <SummaryCard
-              icon={<Gift className="h-4 w-4" />}
-              label={`近 ${days} 天入账`}
-              value={usage.kind === "ok" ? usage.usage.granted.toLocaleString("zh-CN") : "—"}
-              sub="充值与赠送"
-            />
+        {/* 区间只对统计类 tab 有意义:流水是游标分页的,充值更无关 */}
+        {(tab === "overview" || tab === "model") && (
+          <div className="flex items-center gap-1 rounded-full border border-border bg-card p-1">
+            {RANGES.map((d) => (
+              <button
+                key={d}
+                onClick={() => setDays(d)}
+                className={cn(
+                  "rounded-full px-3 py-1.5 text-sm transition-colors",
+                  days === d ? "bg-accent text-ink" : "text-muted-foreground hover:text-ink",
+                )}
+              >
+                {d} 天
+              </button>
+            ))}
           </div>
+        )}
+      </div>
 
-          <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-1 rounded-full border border-border bg-card p-1">
-              {TABS.map((t) => (
-                <button
-                  key={t.key}
-                  onClick={() => setTab(t.key)}
-                  className={cn(
-                    "rounded-full px-4 py-1.5 text-sm transition-colors",
-                    tab === t.key ? "bg-ink text-paper" : "text-muted-foreground hover:text-ink",
-                  )}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-            {/* 区间只对统计类 tab 有意义:流水是游标分页的,充值更无关 */}
-            {(tab === "overview" || tab === "model") && (
-              <div className="flex items-center gap-1 rounded-full border border-border bg-card p-1">
-                {RANGES.map((d) => (
-                  <button
-                    key={d}
-                    onClick={() => setDays(d)}
-                    className={cn(
-                      "rounded-full px-3 py-1.5 text-sm transition-colors",
-                      days === d ? "bg-accent text-ink" : "text-muted-foreground hover:text-ink",
-                    )}
-                  >
-                    {d} 天
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="mt-5">
-            {tab === "overview" && <OverviewPanel state={usage} />}
-            {tab === "model" && <ModelPanel state={usage} />}
-            {tab === "logs" && <CreditLedger />}
-            {tab === "recharge" && <RechargePanel />}
-          </div>
-        </>
-      )}
-    </div>
+      <div className="mt-5">
+        {tab === "overview" && <OverviewPanel state={usage} />}
+        {tab === "model" && <ModelPanel state={usage} />}
+        {tab === "logs" && <CreditLedger />}
+        {tab === "recharge" && <RechargePanel />}
+      </div>
+</div>
   )
 }
 

@@ -43,6 +43,7 @@ export async function listPricingStatuses() {
   }))
 
   const globals = [
+    { key: CONFIG_KEYS.signupCredits, label: "新用户赠送积分" },
     { key: CONFIG_KEYS.usdToCny, label: "美元 → 人民币汇率" },
     { key: CONFIG_KEYS.markupVideo, label: "视频倍率" },
     { key: CONFIG_KEYS.markupImage, label: "图片倍率" },
@@ -51,9 +52,11 @@ export async function listPricingStatuses() {
     const override = byKey.get(g.key)
     const defaults = defaultResolvedPricing()
     const defaultValue =
-      g.key === CONFIG_KEYS.usdToCny
-        ? defaults.usdToCny
-        : defaults.markup[g.key.slice("markup.".length) as "video" | "image" | "text"]
+      g.key === CONFIG_KEYS.signupCredits
+        ? defaults.signupCredits
+        : g.key === CONFIG_KEYS.usdToCny
+          ? defaults.usdToCny
+          : defaults.markup[g.key.slice("markup.".length) as "video" | "image" | "text"]
     return {
       ...g,
       defaultValue,

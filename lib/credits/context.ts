@@ -9,11 +9,12 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 
-export type BillingContext =
-  /// 用户绑了自己的密钥 —— 烧他自己账户的额度,我们不收积分
-  | { mode: "own-key" }
-  /// 走平台密钥 —— 按积分扣费
-  | { mode: "credits"; userId: string; projectId?: string }
+/// 这次生成算谁的钱。
+///
+/// 2026-08-10 之前这里是个联合类型,还有一支 "own-key"(用户自带密钥、不计积分)。
+/// 现在**全站一把平台密钥、所有人一律走积分**,所以只剩一种形态 ——
+/// 「不在计费上下文里」(脚本、集成测试)用 undefined 表达,不用再单独一支。
+export type BillingContext = { userId: string; projectId?: string }
 
 const storage = new AsyncLocalStorage<BillingContext>()
 

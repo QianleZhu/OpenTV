@@ -1,12 +1,15 @@
 "use client"
 
-// 设置页的「AI 服务」卡片:填自己的 API Key。
-// 密钥**挂在个人名下**、加密落库,不随工作区共享 —— 加入别人的工作区共享的是资产
-// (项目、技巧库、素材),不是花钱的能力。切换工作区不会换掉这把密钥。
-// **永不回显明文**——输入框里默认显示的是服务端拼好的掩码(sk-xxxxxxxx + 尾 4 位),
-// 用户一动手才切成真正的输入。
+// 管理页的「AI 服务」卡片:填**平台那一把** API Key。
 //
-// 用户可见的文案里不提供应商名字(那是我们的供货渠道,不是用户要关心的事)。
+// 2026-08-10 之前这张卡在用户设置页里,每人填自己的。改成全站一把之后它搬到了
+// /admin/ai —— 配 key 是运维的事,不是创作者的事;而且用户花的是积分,
+// 让他再配一把 key 就变成两套计费同时存在,谁也说不清。
+//
+// **永不回显明文**——输入框里默认显示的是服务端拼好的掩码(sk-xxxxxxxx + 尾 4 位),
+// 管理员一动手才切成真正的输入。
+//
+// 用户可见的文案里不提供应商名字(那是我们的供货渠道)。
 // 代码里照旧叫 evolink——provider 标识、适配器、注释都保留真名,那是给开发看的。
 
 import { useCallback, useEffect, useState } from "react"
@@ -14,9 +17,7 @@ import { Check, Eye, EyeOff, Loader2, Trash2, TriangleAlert } from "lucide-react
 import { useToast } from "@/components/ui/toast"
 
 type CredentialView = {
-  provider: string
   configured: boolean
-  apiKeyHint: string
   /// 服务端拼好的掩码(sk-xxxxxxxx + 尾 4 位),直接展示,前端不做密钥格式判断
   apiKeyMasked: string
   baseUrl: string
@@ -28,9 +29,7 @@ type CredentialView = {
 /// 成功/失败都交给 toast,这里只管按钮的忙碌态
 type Status = { kind: "idle" } | { kind: "busy"; label: string }
 
-const PROVIDER = "evolink"
-
-export function AiCredentialsCard() {
+export function PlatformAiCard() {
   const toast = useToast()
   const [loading, setLoading] = useState(true)
   const [view, setView] = useState<CredentialView | null>(null)
@@ -46,17 +45,17 @@ export function AiCredentialsCard() {
   const [status, setStatus] = useState<Status>({ kind: "idle" })
 
   const load = useCallback(async () => {
-    const res = await fetch("/api/credentials")
+    const res = await fetch("/api/admin/ai")
     if (!res.ok) {
       setLoading(false)
       return
     }
-    const data = (await res.json()) as { credentials: CredentialView[] }
-    const found = data.credentials.find((c) => c.provider === PROVIDER) ?? null
+    // 接口直接回这一把的状态(全站只有一把,不再是数组)
+    const found = (await res.json()) as CredentialView
     setView(found)
-    setBaseUrl(found?.baseUrl ?? "")
-    setChatBaseUrl(found?.chatBaseUrl ?? "")
-    setChatModel(found?.chatModel ?? "")
+    setBaseUrl(found.baseUrl)
+    setChatBaseUrl(found.chatBaseUrl)
+    setChatModel(found.chatModel)
     setLoading(false)
   }, [])
 
@@ -72,12 +71,11 @@ export function AiCredentialsCard() {
       return
     }
     setStatus({ kind: "busy", label: "保存中" })
-    const res = await fetch("/api/credentials", {
+    const res = await fetch("/api/admin/ai", {
       method: "PUT",
       headers: { "content-type": "application/json" },
       // 没动过输入框就不发 apiKey:那是「只改高级项、保留现有密钥」
       body: JSON.stringify({
-        provider: PROVIDER,
         apiKey: keyTouched ? apiKey : "",
         baseUrl,
         chatBaseUrl,
@@ -99,12 +97,11 @@ export function AiCredentialsCard() {
 
   async function test() {
     setStatus({ kind: "busy", label: "测试中" })
-    const res = await fetch("/api/credentials/test", {
+    const res = await fetch("/api/admin/ai/test", {
       method: "POST",
       headers: { "content-type": "application/json" },
       // 动过就测这把新的(还没保存也能先验);没动就测库里已存的
       body: JSON.stringify({
-        provider: PROVIDER,
         apiKey: keyTouched ? apiKey : "",
         baseUrl,
         chatBaseUrl,
@@ -124,7 +121,7 @@ export function AiCredentialsCard() {
 
   async function remove() {
     setStatus({ kind: "busy", label: "删除中" })
-    const res = await fetch(`/api/credentials?provider=${PROVIDER}`, { method: "DELETE" })
+    const res = await fetch("/api/admin/ai", { method: "DELETE" })
     if (!res.ok) {
       setStatus({ kind: "idle" })
       toast("删除失败,请重试", "error")
@@ -157,7 +154,7 @@ export function AiCredentialsCard() {
             {view?.configured ? (
               <>
                 <Check className="h-3 w-3" />
-                已配置 · sk-…{view.apiKeyHint}
+                已配置 · sk-…{view.apiKeyMasked.slice(-4)}
               </>
             ) : (
               <>

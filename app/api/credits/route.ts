@@ -1,24 +1,20 @@
 // GET = 「我还剩多少积分」。
 //
-// ⚠️ 2026-08-10 起**不再查供应商的额度接口**。以前这里会去问 Evolink 的 /v1/credits,
-// 然后前端要同时表达「供应商额度」和「我们的积分」两种钱 —— 单位不同、归属不同,
-// 混在一起谁也说不清。现在三类调用(视频/图片/文本)全部走我们自己的积分,
-// 余额就是 credit_account 里那一个整数,没有第二个数字要解释。
+// 2026-08-10 起这里只回**我们自己的**积分余额:
+//   · 不再查供应商额度接口(以前要同时表达两种钱,单位与归属都不同,谁也说不清);
+//   · 不再有「用户自带密钥」这一支 —— 密钥全站一把、由管理员配,所有人一律走积分。
 //
-// 三种状态:
-//   mode="credits"  走平台密钥 → 返回积分余额(绝大多数人)
-//   mode="own-key"  绑了自己的密钥 → 烧他自己账户的额度,我们不计积分,也不显示余额
-//                   (要看额度请去供应商控制台 —— 那是他的账,不是我们的)
-//   configured=false 两条路都不通 → 前端提示去「设置 → AI 服务」
+// 两种状态:
+//   configured=true  → balance 就是余额
+//   configured=false → **平台**没配密钥(不是用户少填了什么)。前端据此提示联系管理员,
+//                      别显示 0 让人以为是自己花光了
 //
-// 不缓存:余额是**秒级敏感**的(刚生成完就想看到少了多少)。以前那 60 秒缓存是为了
-// 少打供应商接口,现在读的是自己的库,一次主键查询,没有缓存的必要。
+// 不缓存:余额是秒级敏感的(刚生成完就想看到少了多少),而且读的是自己库里一行主键查询。
 
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { jsonError } from "@/lib/http"
-import { platformKeyAvailable } from "@/lib/credentials/store"
-import { resolveAiCredentials } from "@/lib/credentials/store"
+import { platformKeyConfigured } from "@/lib/credentials/platform"
 import { getBalance } from "@/lib/credits/store"
 
 export const runtime = "nodejs"
@@ -29,15 +25,11 @@ export async function GET(request: NextRequest) {
   const session = await auth.api.getSession({ headers: request.headers })
   if (!session) return jsonError("未登录", 401)
 
-  const own = await resolveAiCredentials(session.user.id)
-  if (own) {
-    return NextResponse.json({ configured: true, mode: "own-key" }, NO_STORE)
-  }
-  if (!platformKeyAvailable()) {
-    return NextResponse.json({ configured: false, mode: "none" }, NO_STORE)
+  if (!(await platformKeyConfigured())) {
+    return NextResponse.json({ configured: false }, NO_STORE)
   }
   return NextResponse.json(
-    { configured: true, mode: "credits", balance: await getBalance(session.user.id) },
+    { configured: true, balance: await getBalance(session.user.id) },
     NO_STORE,
   )
 }

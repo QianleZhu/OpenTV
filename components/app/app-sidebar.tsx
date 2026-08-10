@@ -15,6 +15,7 @@ import {
   Users,
   BookOpen,
   Coins,
+  KeyRound,
 } from "lucide-react"
 import { useSession } from "@/lib/auth-client"
 import { UserAvatar } from "@/components/auth/user-avatar"
@@ -25,11 +26,19 @@ import { OrgSwitcher } from "@/components/app/org-switcher"
 const nav = [
   { href: "/workspace", label: "工作台", icon: LayoutGrid, hint: "你的所有创作" },
   { href: "/skills", label: "技巧库", icon: Wand2, hint: "Agent 的提示词手艺库(工作区共享)" },
-  { href: "/prompts", label: "提示词", icon: Braces, hint: "系统提示词管理(平台级,改完即生效)" },
-  { href: "/pricing", label: "定价", icon: Coins, hint: "积分定价(平台级,改完即生效)" },
   { href: "/knowledge", label: "资料库", icon: BookOpen, hint: "视听语言、布光、剪辑——给人读的手艺资料" },
   { href: "/market", label: "市场", icon: Compass, hint: "发现与 fork 别人的创作" },
   { href: "/billing", label: "积分与账单", icon: Wallet, hint: "用量、明细与充值" },
+]
+
+// 管理区。**只有 ADMIN_EMAILS 名单内的账号能看见**,普通用户连入口都没有。
+// 判断由服务端做(见 app/(app)/layout.tsx 传下来的 isAdmin)——
+// 客户端读不到 ADMIN_EMAILS,也不该由客户端说自己是不是管理员。
+// 真正的权限在 /admin 的 layout 和各个 API 里,这里只是「要不要显示」。
+const adminNav = [
+  { href: "/admin/ai", label: "AI 服务", icon: KeyRound, hint: "平台密钥(全站一把,所有人的生成都用它)" },
+  { href: "/admin/pricing", label: "定价", icon: Coins, hint: "积分定价与新用户赠送(改完即生效)" },
+  { href: "/admin/prompts", label: "提示词", icon: Braces, hint: "系统提示词(平台级,改完即生效)" },
 ]
 
 const accountNav = [
@@ -38,7 +47,7 @@ const accountNav = [
   { href: "/settings", label: "设置", icon: Settings },
 ]
 
-export function AppSidebar() {
+export function AppSidebar({ isAdmin = false }: { isAdmin?: boolean }) {
   const pathname = usePathname()
   const { data: session } = useSession()
   const user = session?.user
@@ -70,6 +79,17 @@ export function AppSidebar() {
           />
         ))}
 
+        {isAdmin && (
+          <>
+            <p className="px-3 pb-1 pt-5 text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
+              管理
+            </p>
+            {adminNav.map((item) => (
+              <NavItem key={item.href} {...item} active={pathname.startsWith(item.href)} />
+            ))}
+          </>
+        )}
+
         <p className="px-3 pb-1 pt-5 text-[11px] uppercase tracking-[0.2em] text-muted-foreground">账户</p>
         {accountNav.map((item) => (
           <NavItem key={item.href} {...item} active={pathname.startsWith(item.href)} />
@@ -77,7 +97,7 @@ export function AppSidebar() {
 
         <div className="mt-auto" />
 
-        {/* 额度卡片:真查供应商(GET /v1/credits),不再用 mock */}
+        {/* 积分余额(我们自己的账,不再查供应商额度) */}
         <CreditsCard />
 
         <a

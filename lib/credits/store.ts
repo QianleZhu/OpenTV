@@ -215,6 +215,20 @@ export async function settleTextUsage(input: {
   })
 }
 
+/// 新用户的赠送积分,只发一次。
+///
+/// 为什么需要它:密钥改成全站一把之后,新注册的人余额是 0 —— 一次生成都跑不了,
+/// 连产品长什么样都看不到。所以第一次真要花钱之前先发一笔。
+/// 额度在 /admin/pricing 上调(键 signup.credits,0 = 不送,那就只能等管理员手动发)。
+/// 幂等键 `signup:<userId>`,所以重复调用不会重复发。
+export async function ensureSignupGrant(userId: string): Promise<void> {
+  // 已经有钱包就说明发过或充过,直接跳过 —— 免得每次请求都查一遍配置
+  if (await prisma.creditAccount.findUnique({ where: { userId }, select: { userId: true } })) return
+  const amount = Math.floor((await resolvePricing()).signupCredits)
+  if (!(amount > 0)) return
+  await grantCredits({ userId, amount, note: "新用户赠送", requestId: `signup:${userId}` })
+}
+
 /// 对话的**入门闸**:余额为 0 就别让这一轮开始。
 ///
 /// 为什么不冻结一个预估额:预估文本花费要猜输出长度,猜低了等于没挡、猜高了会把

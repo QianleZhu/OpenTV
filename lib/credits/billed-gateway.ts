@@ -44,8 +44,8 @@ export function withBilling(inner: AiGateway): AiGateway {
 
     async createImageTask(params) {
       const billing = currentBilling()
-      // 不在计费上下文里(脚本/集成测试),或用户用自己的密钥 —— 都不扣积分
-      if (!billing || billing.mode === "own-key") return inner.createImageTask(params)
+      // 不在计费上下文里(脚本/集成测试)才放行;正常请求一律计费
+      if (!billing) return inner.createImageTask(params)
 
       // 网关收到的是**供应商** ID,价目表按规范 ID 建索引,得换回来
       const modelId = canonicalFromProviderId("image", params.model ?? "")
@@ -71,7 +71,7 @@ export function withBilling(inner: AiGateway): AiGateway {
 
     async createVideoTask(params) {
       const billing = currentBilling()
-      if (!billing || billing.mode === "own-key") return inner.createVideoTask(params)
+      if (!billing) return inner.createVideoTask(params)
 
       const modelId = canonicalFromProviderId("video", params.model ?? "")
       if (!modelId) throw new UnpricedModelError(params.model ?? "(未指定)")

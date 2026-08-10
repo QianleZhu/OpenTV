@@ -68,6 +68,11 @@ export const CREDIT_CNY = 0.01
 
 /// 全局旋钮。都能被 PricingOverride 覆盖(键见 CONFIG_KEYS)
 export const PRICING_CONFIG = {
+  /// 新用户赠送多少积分(第一次要花钱之前自动发一次)。
+  /// 密钥改成全站一把之后余额从 0 开始,不送的话新人一次生成都跑不了。
+  /// 2000 分 = ¥20 ≈ 90 张图,或者半条 15 秒 720p 视频 —— 够看清产品长什么样。
+  /// 设 0 = 不送,只能等管理员手动发。
+  signupCredits: 2000,
   /// 美元兑人民币。**往保守了设**:汇率反向跑动会直接吃掉毛利
   usdToCny: 7.2,
   /// 售价 ÷ 我们的上游成本。倍率里包含的不只是利润:
@@ -236,6 +241,7 @@ export function pricingEntry(modelId: string): PricingEntry | undefined {
 // 和 PromptOverride 一样是「一个字符串键 → 一个值」,管理页照着注册表渲染。
 
 export const CONFIG_KEYS = {
+  signupCredits: "signup.credits",
   usdToCny: "fx.usdToCny",
   markupVideo: "markup.video",
   markupImage: "markup.image",

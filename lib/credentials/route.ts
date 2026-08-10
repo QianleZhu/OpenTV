@@ -3,10 +3,10 @@ import "server-only"
 import type { NextRequest } from "next/server"
 import { runWithAiCredentials } from "@/lib/ai/credentials"
 import { runWithBilling, type BillingContext } from "@/lib/credits/context"
-import { assertCanSpendText } from "@/lib/credits/store"
+import { assertCanSpendText, ensureSignupGrant } from "@/lib/credits/store"
 import { jsonError } from "@/lib/http"
 import { requireProjectAccess } from "@/lib/projects/access"
-import { resolveBillableCredentials } from "./store"
+import { resolvePlatformCredentials } from "./platform"
 
 // 会调 AI 的项目级路由,统一用这个包一层:项目权限 + **操作者本人**的服务密钥 + 凭证作用域。
 //
@@ -44,36 +44,31 @@ export function withProjectAi(
     const gate = await requireProjectAccess(request, projectId)
     if (!gate.ok) return gate.response
 
-    // 「用谁的密钥」和「算谁的钱」是同一个决定,所以在同一处解析:
-    // 绑了自己的密钥 → 烧他自己的额度,不扣积分;没绑 → 走平台密钥,按积分扣费。
-    const billable = await resolveBillableCredentials(gate.session.user.id)
-    if (!billable) {
-      return jsonError(
-        "你还没有配置 AI 服务密钥,请到「设置 → AI 服务」填写自己的 API Key",
-        400,
-      )
+    // 密钥是**全站一把**(管理员在 /admin/ai 配),所有人一律走积分。
+    // 没配就如实说是**平台**没配 —— 别让用户以为是自己少填了什么
+    const credentials = await resolvePlatformCredentials()
+    if (!credentials) {
+      return jsonError("平台还没有配置 AI 服务密钥,请联系管理员在「管理 → AI 服务」填写", 503)
     }
-    const billing: BillingContext =
-      billable.mode === "own-key"
-        ? { mode: "own-key" }
-        : { mode: "credits", userId: gate.session.user.id, projectId }
+    const billing: BillingContext = { userId: gate.session.user.id, projectId }
+
+    // 新用户先发一次赠送积分(幂等),否则注册完一次都跑不了
+    await ensureSignupGrant(billing.userId)
 
     // 余额为 0 就别让这一轮开始。**这道闸主要是为文本加的**:文本按实际 token
     // 后置结算,拦不住一个已经生成完的回复,只能在入口挡一次。
     // 图片/视频本来就会在扣费时精确报「还差多少」,这里提前失败只是更友好。
     // 判断收敛在 assertCanSpendText 一处 —— 它认 markup.text,所以把文本倍率调回 0
     //(「文本免费」)时,余额为 0 的人照样能聊天,只是不能出图。
-    if (billing.mode === "credits") {
-      try {
-        await assertCanSpendText(billing.userId)
-      } catch {
-        return jsonError("积分已用完,请先充值后再继续", 402)
-      }
+    try {
+      await assertCanSpendText(billing.userId)
+    } catch {
+      return jsonError("积分已用完,请先充值后再继续", 402)
     }
 
     // 两层作用域都要从 handler 的头覆盖到尾:扣费点(网关装饰器)埋在 LangGraph 节点和
     // 后台任务里,和凭证同一个理由——包起来就漏不掉
-    return runWithAiCredentials(billable.credentials, () =>
+    return runWithAiCredentials(credentials, () =>
       runWithBilling(billing, () => handler(request, { projectId, session: gate.session })),
     )
   }

@@ -247,6 +247,48 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
     await expect(assertCanSpendText(userId)).resolves.toBeUndefined() // 有 1 分就放行
   })
 
+  it("新用户赠送:只发一次,且只在还没钱包时发", async () => {
+    const { ensureSignupGrant, getBalance, listLedger } = await import("./store")
+    const { defaultResolvedPricing } = await import("@/lib/pricing/quote")
+    const expected = defaultResolvedPricing().signupCredits
+    const userId = await makeUser("signup")
+
+    await ensureSignupGrant(userId)
+    expect(await getBalance(userId)).toBe(expected)
+
+    // 再调不重复发(幂等键 signup:<userId>,而且有钱包就直接跳过)
+    await ensureSignupGrant(userId)
+    await ensureSignupGrant(userId)
+    expect(await getBalance(userId)).toBe(expected)
+    const { rows } = await listLedger({ userId })
+    expect(rows.filter((r) => r.kind === "grant")).toHaveLength(1)
+  })
+
+  it("赠送额度设成 0 = 不送(那就只能管理员手动发)", async () => {
+    const prisma = await db()
+    const { ensureSignupGrant, getBalance } = await import("./store")
+    const userId = await makeUser("nosignup")
+    await prisma.pricingOverride.upsert({
+      where: { key: "signup.credits" },
+      create: { key: "signup.credits", value: 0 },
+      update: { value: 0 },
+    })
+    try {
+      await ensureSignupGrant(userId)
+      expect(await getBalance(userId)).toBe(0)
+    } finally {
+      await prisma.pricingOverride.deleteMany({ where: { key: "signup.credits" } })
+    }
+  })
+
+  it("已经充过/发过的人不会再拿到赠送", async () => {
+    const { ensureSignupGrant, grantCredits, getBalance } = await import("./store")
+    const userId = await makeUser("paid")
+    await grantCredits({ userId, amount: 500, note: "手动发放" })
+    await ensureSignupGrant(userId)
+    expect(await getBalance(userId)).toBe(500) // 没有额外多出赠送
+  })
+
   it("用量聚合:按天 × 按模型汇总(原生 SQL,列名/时区最容易静默出错)", async () => {
     const { grantCredits, chargeForVideo, chargeForImage, settleTextUsage, refundCredits } =
       await import("./store")

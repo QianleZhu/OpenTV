@@ -239,6 +239,10 @@ model Organization {
 /// **挂在人身上,不挂在组织上** —— 密钥是私人的:加入别人的工作区共享的是资产
 /// (项目、技巧库、素材),不是花钱的能力。谁跑生成就烧谁的额度。
 /// 2026-08-07 从组织级改成用户级,历史行按「最后填写者」归属。
+/// ⚠️ **已停用**(2026-08-10):AI 密钥改成「全站一把、管理员在 /admin/ai 配」,见
+/// PlatformCredential。所有人一律走积分,个人密钥这条路没有了 ——
+/// 代码里已经不再读这张表,设置页那张卡也拆了。
+/// 表本身先留着(里面有真实密文,删表值得单独一次有意的迁移),将来清理时一并 drop。
 model ProviderCredential {
   /// CUID 主键
   id String @id @default(cuid())
@@ -1116,4 +1120,37 @@ model PricingOverride {
   updatedAt DateTime @updatedAt
 
   @@map("pricing_override")
+}
+
+/// 平台的 AI 服务密钥 —— **全站唯一一把**,管理员在 /admin/ai 配。
+///
+/// 为什么从「每人一把」改成「全站一把」(2026-08-10):
+/// 三类调用全部接入积分之后,用户花的是积分,不是自己的服务额度。让他再配一把 key
+/// 就变成两套计费同时存在、谁也说不清;而「配 key」本来就是运维的事,不是创作者的事。
+///
+/// 为什么存 DB 而不是 .env:改 .env 要重新部署,而这把 key 会换(轮换、额度用尽、换供应商)。
+/// 存 DB + 管理页 = 改完立即生效,和 PromptOverride / PricingOverride 同一套路子。
+///
+/// 密钥加密后落库(lib/crypto/secret.ts),页面只回尾 4 位。
+model PlatformCredential {
+  /// 供应商标识,一家一行(目前只有 evolink)
+  provider String @id
+
+  /// 加密后的 API key,格式 v1.<iv>.<tag>.<密文>
+  apiKeyCipher String
+
+  /// 明文尾 4 位,仅用于页面回显「sk-…AB12」
+  apiKeyHint String @default("")
+
+  /// 可选覆盖:图像/视频/任务基址、文本模型基址、默认文本模型
+  baseUrl     String?
+  chatBaseUrl String?
+  chatModel   String?
+
+  /// 最后修改人(展示用)
+  updatedById String?
+
+  updatedAt DateTime @updatedAt
+
+  @@map("platform_credential")
 }

@@ -34,18 +34,12 @@ const OUT_DIR = process.env.OUT_DIR || tmpdir()
 describe.skipIf(!enabled)("视频拆解 · 真实调用(计费,需 RUN_VIDEO_SCRIPT_IT=1)", () => {
   async function withCredentials<T>(fn: () => Promise<T>): Promise<T> {
     const { prisma } = await import("@/lib/db")
-    const { resolveAiCredentials } = await import("@/lib/credentials/store")
+    const { resolvePlatformCredentials } = await import("@/lib/credentials/platform")
     const { runWithAiCredentials } = await import("@/lib/ai/credentials")
 
-    // 密钥挂在人身上不挂在项目上:用项目创建者的那把(线上跑时可用 IT_USER_ID 指定)
-    const project = await prisma.project.findUnique({
-      where: { id: projectId },
-      select: { createdById: true },
-    })
-    if (!project) throw new Error(`项目 ${projectId} 不存在`)
-    const userId = process.env.IT_USER_ID || project.createdById
-    const credentials = await resolveAiCredentials(userId)
-    if (!credentials) throw new Error("这个人还没配 AI 服务密钥(设置 → AI 服务)")
+    // 密钥是**全站一把**(2026-08-10 起),不再挂在人身上,所以和项目/用户都无关
+    const credentials = await resolvePlatformCredentials()
+    if (!credentials) throw new Error("平台还没配 AI 服务密钥(管理 → AI 服务)")
     try {
       return await runWithAiCredentials(credentials, fn)
     } finally {

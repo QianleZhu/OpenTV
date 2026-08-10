@@ -2,17 +2,16 @@
 
 // 积分余额的共享取数(侧边栏卡片与充值页都要用,别各写一份 fetch)。
 //
-// ⚠️ 2026-08-10 大改:**不再有「供应商额度」这个概念**。
-// 以前这里要同时表达两种钱——Evolink 那把密钥的额度(token/user 两级、还有个
-// 「哪一头先卡住你」的判断)和我们的积分。三类调用全部接进积分之后,那一整套
-// 都没有意义了:余额就是一个整数。删掉的东西不必找了:Credits 类型、spendableCredits、
-// usedCredits、bindingSide、keyUsedPercent。
+// ⚠️ 2026-08-10 大改:**不再有「供应商额度」和「自带密钥」这两个概念**。
+// 以前这里要同时表达两种钱(供应商那把密钥的 token/user 两级额度 + 我们的积分),
+// 还要区分「用自己的 key」和「用平台的 key」。现在密钥全站一把、所有人一律走积分,
+// 余额就是一个整数。删掉的东西不必找了:Credits 类型、spendableCredits、usedCredits、
+// bindingSide、keyUsedPercent、own-key 状态。
 //
-// 四种状态,一个都不能糊:
+// 三种状态,一个都不能糊:
 //   loading      取数中
-//   unconfigured 两条路都不通(自己的密钥没配、平台密钥也没开)→ 提示去设置页
-//   own-key      绑了自己的密钥 → 烧他自己的额度,我们不计积分,也不显示余额
-//   ok           走平台密钥 → 显示积分
+//   unconfigured **平台**没配密钥(不是用户的问题)→ 提示联系管理员
+//   ok           显示积分余额
 //   error        取数失败(**不是**余额为 0,别混)
 
 import { useEffect, useState } from "react"
@@ -20,7 +19,6 @@ import { useEffect, useState } from "react"
 export type CreditsState =
   | { kind: "loading" }
   | { kind: "unconfigured" }
-  | { kind: "own-key" }
   | { kind: "ok"; balance: number }
   | { kind: "error"; message: string }
 
@@ -46,11 +44,10 @@ export function useCredits() {
           body,
         }: {
           ok: boolean
-          body: { configured?: boolean; mode?: string; balance?: number; error?: string } | null
+          body: { configured?: boolean; balance?: number; error?: string } | null
         }) => {
           if (!ok) return setState({ kind: "error", message: body?.error ?? "余额获取失败" })
           if (body?.configured === false) return setState({ kind: "unconfigured" })
-          if (body?.mode === "own-key") return setState({ kind: "own-key" })
           setState({ kind: "ok", balance: body?.balance ?? 0 })
         },
       )

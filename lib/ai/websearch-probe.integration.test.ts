@@ -41,16 +41,16 @@ const QUERY =
   "请先用联网搜索工具查一下网站 opentv.fans 是做什么的,然后用一句话总结,并附上你检索到的链接。如果你没有联网能力,直接说「我无法联网」。"
 
 async function loadDeps() {
-  const [{ resolveAiCredentials }, { runWithAiCredentials }, ai, { prisma }] = await Promise.all([
-    import("@/lib/credentials/store"),
-    import("@/lib/ai/credentials"),
-    import("ai"),
-    import("@/lib/db"),
-  ])
-  const row = await prisma.providerCredential.findFirst({ select: { userId: true } })
-  if (!row) throw new Error("库里没有任何 provider_credential,先在「设置 → AI 服务」填一个")
-  const credentials = await resolveAiCredentials(row.userId)
-  if (!credentials) throw new Error("取不到可用凭证")
+  const [{ resolvePlatformCredentials }, { runWithAiCredentials }, ai, { prisma }] =
+    await Promise.all([
+      import("@/lib/credentials/platform"),
+      import("@/lib/ai/credentials"),
+      import("ai"),
+      import("@/lib/db"),
+    ])
+  // 密钥全站一把(2026-08-10 起),在「管理 → AI 服务」配
+  const credentials = await resolvePlatformCredentials()
+  if (!credentials) throw new Error("平台还没配 AI 服务密钥,先到「管理 → AI 服务」填一个")
   return { credentials, runWithAiCredentials, ai, prisma }
 }
 

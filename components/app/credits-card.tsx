@@ -3,12 +3,13 @@
 // 侧边栏的积分卡片。取数逻辑在 use-credits.ts。
 //
 // ⚠️ 2026-08-10 大改:以前这里显示的是**供应商额度**(min(密钥剩余, 账户余额)、
-// 消耗进度条、「受账户余额限制」的说明……)。三类调用全部接进我们自己的积分之后,
-// 那一整套都没了——余额就是一个整数,没有第二个数字要解释,也没有分母可以画进度条
+// 消耗进度条、「受账户余额限制」的说明……),还有一支「使用自有密钥」。
+// 现在密钥全站一把、所有人一律走积分,那一整套都没了 ——
+// 余额就是一个整数,没有第二个数字要解释,也没有分母可以画进度条
 // (积分没有「总量」这个概念,充多少是多少)。
 
 import Link from "next/link"
-import { ChevronRight, KeyRound, Loader2, Wallet } from "lucide-react"
+import { ChevronRight, KeyRound, Loader2 } from "lucide-react"
 import { creditsToYuan, fmtCredits, useCredits } from "./use-credits"
 
 const SHELL =
@@ -29,51 +30,31 @@ export function CreditsCard() {
     )
   }
 
-  // 两条路都不通:直接给去处,别显示 0 让人以为余额用光了
+  // **平台**没配密钥。别显示 0 —— 那会让用户以为是自己花光了,
+  // 而这跟他没关系,他也没法自己解决
   if (state.kind === "unconfigured") {
     return (
-      <Link href="/settings" className={SHELL}>
+      <div className={SHELL}>
         <div className="flex items-center justify-between">
           <span className="text-xs text-muted-foreground">积分余额</span>
-          <ChevronRight className="h-3.5 w-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-        </div>
-        <p className="mt-1.5 flex items-center gap-1.5 text-[13px] text-ink">
-          <Wallet className="h-3.5 w-3.5 text-muted-foreground" />
-          还不能生成
-        </p>
-        <p className="mt-1 text-[11px] text-muted-foreground">去「设置 → AI 服务」填自己的 API Key</p>
-      </Link>
-    )
-  }
-
-  // 自带密钥:烧的是他自己账户的额度,我们不计积分。**不显示任何数字** ——
-  // 那个数在供应商控制台里,不在我们这儿,编一个出来只会误导
-  if (state.kind === "own-key") {
-    return (
-      <Link href="/settings" className={SHELL}>
-        <div className="flex items-center justify-between">
-          <span className="text-xs text-muted-foreground">计费方式</span>
-          <ChevronRight className="h-3.5 w-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
         </div>
         <p className="mt-1.5 flex items-center gap-1.5 text-[13px] text-ink">
           <KeyRound className="h-3.5 w-3.5 text-muted-foreground" />
-          使用自有密钥
+          暂不可用
         </p>
-        <p className="mt-1 text-[11px] text-muted-foreground">消耗你自己的服务额度,不扣平台积分</p>
-      </Link>
+        <p className="mt-1 text-[11px] text-muted-foreground">平台还没配置 AI 服务,请联系管理员</p>
+      </div>
     )
   }
 
   if (state.kind === "error") {
     return (
-      <Link href="/settings" className={SHELL}>
+      <div className={SHELL}>
         <div className="flex items-center justify-between">
           <span className="text-xs text-muted-foreground">积分余额</span>
-          <ChevronRight className="h-3.5 w-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
         </div>
         <p className="mt-1.5 text-[13px] text-destructive">{state.message}</p>
-        <p className="mt-1 text-[11px] text-muted-foreground">点此检查配置</p>
-      </Link>
+      </div>
     )
   }
 

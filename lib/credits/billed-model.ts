@@ -81,7 +81,7 @@ export function withTextBilling(model: LanguageModel, providerModelId: string): 
 /// 真正落账。失败只记日志:回复已经给出去了,这时候抛错除了刷屏没有任何用
 async function charge(providerModelId: string, usage: unknown): Promise<void> {
   const billing = currentBilling()
-  if (!billing || billing.mode === "own-key") return
+  if (!billing) return
 
   const modelId = canonicalFromProviderId("chat", providerModelId)
   if (!modelId) {

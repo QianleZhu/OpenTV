@@ -17,6 +17,8 @@ import {
 
 /// 已解析的价目表:代码默认值叠加线上覆盖之后的样子。客户端拿到的就是它
 export type ResolvedPricing = {
+  /// 新用户赠送积分(不是价格,但同属「线上可调的钱相关配置」,放一起省一张表)
+  signupCredits: number
   usdToCny: number
   markup: { video: number; image: number; text: number }
   models: Record<string, ModelPricing>
@@ -36,6 +38,7 @@ export function defaultResolvedPricing(): ResolvedPricing {
   const models: Record<string, ModelPricing> = {}
   for (const entry of PRICING_REGISTRY) models[entry.modelId] = entry.pricing
   return {
+    signupCredits: PRICING_CONFIG.signupCredits,
     usdToCny: PRICING_CONFIG.usdToCny,
     markup: { ...PRICING_CONFIG.markup },
     models,
@@ -56,12 +59,17 @@ export function applyOverrides(
   overrides: Record<string, number>,
 ): ResolvedPricing {
   const out: ResolvedPricing = {
+    signupCredits: base.signupCredits,
     usdToCny: base.usdToCny,
     markup: { ...base.markup },
     models: { ...base.models },
   }
   for (const [key, value] of Object.entries(overrides)) {
     if (!Number.isFinite(value) || value < 0) continue // 负价 / NaN 一律当没写
+    if (key === "signup.credits") {
+      out.signupCredits = value
+      continue
+    }
     if (key === "fx.usdToCny") {
       out.usdToCny = value
       continue
