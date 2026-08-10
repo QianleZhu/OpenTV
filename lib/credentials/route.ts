@@ -2,9 +2,10 @@ import "server-only"
 
 import type { NextRequest } from "next/server"
 import { runWithAiCredentials } from "@/lib/ai/credentials"
+import { runWithBilling, type BillingContext } from "@/lib/credits/context"
 import { jsonError } from "@/lib/http"
 import { requireProjectAccess } from "@/lib/projects/access"
-import { resolveAiCredentials } from "./store"
+import { resolveBillableCredentials } from "./store"
 
 // 会调 AI 的项目级路由,统一用这个包一层:项目权限 + **操作者本人**的服务密钥 + 凭证作用域。
 //
@@ -42,15 +43,24 @@ export function withProjectAi(
     const gate = await requireProjectAccess(request, projectId)
     if (!gate.ok) return gate.response
 
-    const credentials = await resolveAiCredentials(gate.session.user.id)
-    if (!credentials) {
+    // 「用谁的密钥」和「算谁的钱」是同一个决定,所以在同一处解析:
+    // 绑了自己的密钥 → 烧他自己的额度,不扣积分;没绑 → 走平台密钥,按积分扣费。
+    const billable = await resolveBillableCredentials(gate.session.user.id)
+    if (!billable) {
       return jsonError(
         "你还没有配置 AI 服务密钥,请到「设置 → AI 服务」填写自己的 API Key",
         400,
       )
     }
-    return runWithAiCredentials(credentials, () =>
-      handler(request, { projectId, session: gate.session }),
+    const billing: BillingContext =
+      billable.mode === "own-key"
+        ? { mode: "own-key" }
+        : { mode: "credits", userId: gate.session.user.id, projectId }
+
+    // 两层作用域都要从 handler 的头覆盖到尾:扣费点(网关装饰器)埋在 LangGraph 节点和
+    // 后台任务里,和凭证同一个理由——包起来就漏不掉
+    return runWithAiCredentials(billable.credentials, () =>
+      runWithBilling(billing, () => handler(request, { projectId, session: gate.session })),
     )
   }
 }

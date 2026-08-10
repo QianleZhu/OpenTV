@@ -196,3 +196,47 @@ export async function resolveAiCredentials(
     ...(row.chatModel ? { chatModel: row.chatModel } : {}),
   }
 }
+
+
+// ── 平台密钥与计费模式 ──
+//
+// 两个世界并存(2026-08-10 加的积分计费):
+//   绑了自己的密钥 → 烧他自己账户的额度,我们不收积分(今天所有人都在这条分支上)
+//   没绑           → 走平台密钥,按积分扣费
+// 加的是一条分支,不是改现状 —— 已经绑了密钥的人行为完全不变。
+
+/// 平台自己那把密钥。没配 = 没开放「不带密钥也能用」,不是错误
+function platformCredentials(): AiCredentials | null {
+  const apiKey = process.env.PLATFORM_AI_API_KEY?.trim()
+  if (!apiKey) return null
+  return {
+    apiKey,
+    ...(process.env.PLATFORM_AI_BASE_URL ? { baseUrl: process.env.PLATFORM_AI_BASE_URL } : {}),
+    ...(process.env.PLATFORM_AI_CHAT_BASE_URL
+      ? { chatBaseUrl: process.env.PLATFORM_AI_CHAT_BASE_URL }
+      : {}),
+  }
+}
+
+export type BillableCredentials = {
+  credentials: AiCredentials
+  /// own-key = 烧用户自己的额度;credits = 走平台密钥、扣我们的积分
+  mode: "own-key" | "credits"
+}
+
+/// 解析「这次生成用谁的密钥、算谁的钱」。两条路都不通就返回 null(前端提示去设置里填)
+export async function resolveBillableCredentials(
+  userId: string,
+  provider: ProviderName = "evolink",
+): Promise<BillableCredentials | null> {
+  const own = await resolveAiCredentials(userId, provider)
+  if (own) return { credentials: own, mode: "own-key" }
+  const platform = platformCredentials()
+  if (platform) return { credentials: platform, mode: "credits" }
+  return null
+}
+
+/// 平台密钥有没有配好(设置页据此说明「不填密钥会怎样」)
+export function platformKeyAvailable(): boolean {
+  return platformCredentials() !== null
+}
