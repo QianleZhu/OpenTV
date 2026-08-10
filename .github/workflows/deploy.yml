@@ -140,32 +140,51 @@ jobs:
               > deploy.log 2>&1 < /dev/null &
             echo "已在后台启动部署,日志 ${{ secrets.DEPLOY_DIR }}/deploy.log"
 
-      - name: 轮询部署结果
+      - name: 跟随部署日志(一次部署只登录一次)
         env:
           HOST: ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}
           PORT: ${{ secrets.SSH_PORT || 22 }}
           DIR: ${{ secrets.DEPLOY_DIR }}
         run: |
-          SSH="ssh -i ~/.ssh/deploy_key -p $PORT -o ConnectTimeout=15 -o BatchMode=yes"
-          shown=0
-          # 最多等 35 分钟(首次冷构建约 19 分钟,留足余量)
-          for i in $(seq 1 210); do
-            # 单次连接失败不算部署失败——网络抖动而已,下一轮再试
-            deploy_status=$($SSH "$HOST" "cat $DIR/.deploy-status 2>/dev/null" 2>/dev/null || echo "")
-            log=$($SSH "$HOST" "cat $DIR/deploy.log 2>/dev/null" 2>/dev/null || echo "")
-            if [ -n "$log" ]; then
-              # 只打印上次之后新增的行,别把整份日志重复刷出来
-              total=$(printf '%s\n' "$log" | wc -l)
-              if [ "$total" -gt "$shown" ]; then
-                printf '%s\n' "$log" | tail -n +$((shown + 1))
-                shown=$total
-              fi
+          # 一条**常驻** ssh 把日志实时流过来,读到 deploy.sh 打的 __DEPLOY_DONE__ 哨兵就收工。
+          #
+          # 为什么不再轮询:原来每 10 秒开两条 ssh(cat 状态 + cat 日志),35 分钟最多 420 次
+          # 登录。云上主机安全把每次都记成「异常登录·高危」(境外 IP + ubuntu),
+          # 攒到 153 条 —— 那个列表就废了,真有人进来根本看不出来。
+          # GitHub Actions 的 runner 在 Azure 上,IP 每次都不同,没法加白名单,只能减少登录次数。
+          #
+          # tail -F(大写):部署脚本是 setsid 丢到后台的,我们连上来时 deploy.log 可能还没创建;
+          #   -F 会等它出现,也扛得住轮转。
+          # ServerAlive*:docker build 有好几分钟不出一行字,不发保活包会被中间设备掐断。
+          # awk 而不是 grep/sed:它一边原样打印(fflush 保证实时)、一边把哨兵里的退出码
+          #   变成自己的退出码,一趟搞定,不用落临时文件。
+          # END 里那个 90:**流到头却没见过哨兵**说明连接断了或脚本被强杀 ——
+          #   这种情况绝不能当成功,否则部署失败会被报成绿的。
+          set +e
+          timeout 2400 ssh -i ~/.ssh/deploy_key -p "$PORT" \
+            -o ConnectTimeout=15 -o BatchMode=yes \
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=8 \
+            "$HOST" "tail -n +1 -F '$DIR/deploy.log' 2>/dev/null" \
+            | awk '
+                { print; fflush() }
+                /^__DEPLOY_DONE__ exit=/ {
+                  code = $0; sub(/.*exit=/, "", code); seen = 1; exit (code + 0)
+                }
+                END { if (!seen) exit 90 }
+              '
+          rc=$?
+          set -e
+
+          if [ "$rc" = "90" ]; then
+            echo "!! 日志流中断且没读到结束标记,补问一次最终状态"
+            # 这是唯一会出现第二次登录的路径,而且只在异常时走到
+            rc=$(ssh -i ~/.ssh/deploy_key -p "$PORT" -o ConnectTimeout=15 -o BatchMode=yes \
+                  "$HOST" "cat '$DIR/.deploy-status' 2>/dev/null" 2>/dev/null || echo "")
+            if [ -z "$rc" ]; then
+              echo "✗ 部署状态未知(可能仍在服务器上跑)。去看 $DIR/deploy.log"
+              exit 1
             fi
-            if [ -n "$deploy_status" ]; then
-              echo "── 部署脚本退出码 $deploy_status ──"
-              exit "$deploy_status"
-            fi
-            sleep 10
-          done
-          echo "✗ 35 分钟还没结束,放弃等待(部署可能仍在服务器上跑,去看 $DIR/deploy.log)"
-          exit 1
+          fi
+
+          echo "── 部署脚本退出码 $rc ──"
+          exit "$rc"
