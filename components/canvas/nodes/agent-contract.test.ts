@@ -61,6 +61,38 @@ describe("node agent contracts", () => {
     expect(writes).toContainEqual({ duration: 15 })
   })
 
+  it("video(绑定分镜):把 @资产名 引用全丢的改写被拒绝,保留引用的照常写入", async () => {
+    // Agent 真踩过:重写视频提示词只剩裸描述,@ 引用全丢 → 参考图静默不下发、人物跑形
+    const record = {
+      assets: [{ id: "a1", kind: "character", name: "打工喵", imageUrl: "https://x/cat.png" }],
+      shots: [{ id: "s1", videoPrompt: "橘猫 @打工喵 坐在工位打字" }],
+    }
+    const origFetch = globalThis.fetch
+    globalThis.fetch = (async () => ({ ok: true, json: async () => record })) as unknown as typeof fetch
+    try {
+      const node = mkNode("video", { scriptNodeId: "sn1", shotId: "s1" })
+      const { rf } = fakeRf(node)
+      await expect(
+        NODE_AGENT_CONTRACTS.video.applyUpdate({
+          node,
+          rf,
+          projectId: "p1",
+          fields: { prompt: "一只成年短毛橘猫坐在固定工位,白下巴、琥珀色眼睛" },
+        }),
+      ).rejects.toThrow(/@打工喵/)
+
+      const applied = await NODE_AGENT_CONTRACTS.video.applyUpdate({
+        node,
+        rf,
+        projectId: "p1",
+        fields: { prompt: "橘猫 @打工喵 缓缓抬头,注视屏幕" },
+      })
+      expect(applied).toEqual(["prompt"])
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
+
   it("text:纯文本转 HTML 段落写入 content", async () => {
     const node = mkNode("text")
     const { rf, writes } = fakeRf(node)

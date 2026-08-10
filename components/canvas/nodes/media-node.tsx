@@ -374,12 +374,15 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   // 提示里带上模型名:让用户知道这是**这个模型**的要求,换个模型可能就不需要,
   // 而不是以为功能坏了
   const videoLabel = videoModelOptions("ref").find((o) => o.value === videoModel)?.label ?? "这个模型"
+  // 绑定分镜的参考图口径是 anchorRefs(提示词 @资产名 → 服务端按序下发),不是 edgeRefs:
+  // 连进来的资产图节点是绑定节点,图存在 Storyboard 记录里、node.data 没有 url,
+  // 按 edgeRefs 判会把「资产图锚定齐全」的分镜误报成缺参考图
   const refsMissing =
     kind === "video" &&
     mode !== "t2v" &&
     (needsVideo
       ? videoRefs.length === 0
-      : videoNeedsReference(videoModel) && edgeRefs.length === 0)
+      : videoNeedsReference(videoModel) && (bound ? anchorRefs.length === 0 : edgeRefs.length === 0))
   const duration = Math.min(maxDur, Math.max(minDur, d.duration ?? (shot?.duration ?? 8)))
   const imageModel = d.model && IMAGE_MODELS.some((m) => m.value === d.model) ? d.model : IMAGE_MODELS[0]?.value
 
@@ -1280,7 +1283,9 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                     refsMissing
                       ? needsVideo
                         ? `${videoLabel} 需要一段参考视频 — 连一个视频节点进来,或换个模型`
-                        : `${videoLabel} 需要参考图 — 连一张图片节点进来,或换成「文生视频」模式`
+                        : bound
+                          ? `${videoLabel} 需要参考图 — 在提示词里用 @资产名 引用已有设定图的资产`
+                          : `${videoLabel} 需要参考图 — 连一张图片节点进来,或换成「文生视频」模式`
                       : url
                         ? `重新生成${cfg.label}`
                         : `生成${cfg.label}`

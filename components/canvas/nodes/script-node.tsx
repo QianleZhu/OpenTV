@@ -803,6 +803,10 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
           onAddAsset={addAssetHandler}
           onDeleteAsset={deleteAssetHandler}
           onComposeShot={composeShot}
+          onBatchVideo={() => {
+            setOpen(false)
+            spawnGroup("shotGroup", "videos")
+          }}
         />
       )}
     </div>

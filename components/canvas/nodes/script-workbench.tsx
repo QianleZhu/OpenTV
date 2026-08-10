@@ -4,7 +4,7 @@
 //   ① 确认镜头(分镜表,每项可编辑)  ② 准备资产(人物/场景/道具)  ③ 合成提示词
 // 逐段确认推进(← 上一步 / → 下一步)。人物·场景·道具在画面描述里高亮。
 // 数据来自 data(脚本节点提交后由 AI 生成);编辑经 onChange({shots|assets|stage}) 落库。
-// 待接:资产逐个生成图(阶段2)、最终提示词合成(阶段3)、批量生视频——现均为占位。
+// 三段全部完成后「批量生视频」可点:经 onBatchVideo 关掉工作台、在画布上拉出分镜视频组。
 
 import { Fragment, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
@@ -82,12 +82,14 @@ export function ScriptWorkbench({
   onAddAsset,
   onDeleteAsset,
   onComposeShot,
+  onBatchVideo,
 }: {
   projectId: string
   data: ScriptData
   onClose: () => void
   onChange: (patch: Partial<ScriptData>) => void
   onComposeShot: (shotId: string, model?: string) => Promise<void>
+  onBatchVideo: () => void
 } & AssetActions) {
   const stage = data.stage ?? 1
   const shots = data.shots ?? []
@@ -96,6 +98,13 @@ export function ScriptWorkbench({
   const characterNames = assets.filter((a) => a.kind === "character").map((a) => a.name)
   const generated = assets.filter((a) => a.imageUrl).length
   const composed = shots.filter((s) => s.videoPrompt).length
+  // 各阶段真实完成态:顶栏 ✓ 与「批量生视频」可点性都按它判定(和节点卡片状态线同一套口径),
+  // 只看 stage 大小会让第 3 步永远打不上勾。
+  const stageDone: Record<1 | 2 | 3, boolean> = {
+    1: shots.length > 0,
+    2: assets.length > 0 && generated === assets.length,
+    3: shots.length > 0 && composed === shots.length,
+  }
 
   const editShot = (shotId: string, patch: Partial<Shot>) =>
     onChange({ shots: shots.map((s) => (s.id === shotId ? { ...s, ...patch } : s)) })
@@ -180,7 +189,7 @@ export function ScriptWorkbench({
         <nav className="mx-auto flex items-center">
           {STAGES.map((s, i) => {
             const active = s.n === stage
-            const done = s.n < stage
+            const done = s.n < stage || stageDone[s.n]
             return (
               <div key={s.n} className="flex items-center">
                 <button
@@ -193,10 +202,10 @@ export function ScriptWorkbench({
                   <span
                     className={cn(
                       "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
-                      active
-                        ? "bg-ink text-paper"
-                        : done
-                          ? "bg-vermilion text-paper"
+                      done
+                        ? "bg-vermilion text-paper"
+                        : active
+                          ? "bg-ink text-paper"
                           : "border border-border text-muted-foreground",
                     )}
                   >
@@ -351,9 +360,10 @@ export function ScriptWorkbench({
             </button>
           ) : (
             <button
-              disabled
-              className="flex cursor-not-allowed items-center gap-2 rounded-full bg-ink/40 px-4 py-2 text-sm font-medium text-paper"
-              title="即将开放"
+              onClick={onBatchVideo}
+              disabled={!stageDone[3] || composeBusy.size > 0}
+              title={stageDone[3] ? "在画布上拉出分镜视频组,逐镜或整组生成视频" : "全部分镜合成完毕后可用"}
+              className="flex items-center gap-2 rounded-full bg-ink px-4 py-2 text-sm font-medium text-paper shadow-sm transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Sparkles className="h-4 w-4" />
               批量生视频

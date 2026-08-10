@@ -5,6 +5,7 @@
 // 用同一套 spinner。useSyncExternalStore 订阅。
 
 import { useCallback, useSyncExternalStore } from "react"
+import { generatingKeys } from "@/lib/script/generating"
 import type { Shot, StoryboardRecord } from "@/lib/script/types"
 
 type Entry = {
@@ -17,6 +18,14 @@ type Entry = {
 }
 
 const entries = new Map<string, Entry>()
+
+// 生效的 busy = 本地内存(本会话刚发起的请求,即时反馈)∪ 记录里的持久标记(服务端在
+// 生成路由开头写入,刷新页面后靠轮询找回 spinner —— 否则用户以为任务丢了会重复点、重复扣钱)
+function effectiveBusy(e: Entry): Set<string> {
+  const merged = generatingKeys(e.record)
+  for (const k of e.busy) merged.add(k)
+  return merged
+}
 
 function getEntry(projectId: string, scriptNodeId: string): Entry {
   let e = entries.get(scriptNodeId)
@@ -40,8 +49,40 @@ async function refresh(scriptNodeId: string): Promise<void> {
     if (!res.ok) return
     e.record = (await res.json()) as StoryboardRecord | null
     notify(e)
+    reconcile(e, scriptNodeId)
   } catch {
     /* 网络抖动:下轮轮询再试 */
+  }
+}
+
+// 悬挂任务对账:记录里有「生成中」标记、但本会话没有请求在等它(刷新过页面/别的会话
+// 提交的),打 /storyboard/resolve 问任务的真实状态 —— 完成收结果、失败清标记,
+// 不用干等过期窗口。每格同时只发一个对账请求;对完账有变化就再拉一次记录。
+const resolving = new Set<string>()
+
+function reconcile(e: Entry, scriptNodeId: string): void {
+  for (const key of generatingKeys(e.record)) {
+    if (e.busy.has(key)) continue // 本会话自己在等的,由那个请求收尾
+    const guard = `${scriptNodeId}|${key}`
+    if (resolving.has(guard)) continue
+    const [kind, id] = key.split(":") // asset:{id} / frame:{id} / video:{id}
+    resolving.add(guard)
+    void fetch(`/api/projects/${e.projectId}/storyboard/resolve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nodeId: scriptNodeId, kind, id }),
+    })
+      .then(async (res) => {
+        const j = (await res.json().catch(() => null)) as { status?: string } | null
+        // done/failed/idle 都意味着标记或结果变了 → 立刻拉最新记录,别等下一轮 12s
+        if (res.ok && j?.status && j.status !== "running") await refresh(scriptNodeId)
+      })
+      .catch(() => {
+        /* 对账失败(离线/没密钥):下轮轮询再试 */
+      })
+      .finally(() => {
+        resolving.delete(guard)
+      })
   }
 }
 
@@ -73,11 +114,12 @@ export function useStoryboard(projectId: string | undefined, scriptNodeId: strin
     () => 0,
   )
   const e = scriptNodeId ? entries.get(scriptNodeId) : undefined
-  return { record: e?.record ?? null, busy: e?.busy ?? new Set<string>() }
+  return { record: e?.record ?? null, busy: e ? effectiveBusy(e) : new Set<string>() }
 }
 
 export function isBusy(scriptNodeId: string, kind: string, shotId: string): boolean {
-  return entries.get(scriptNodeId)?.busy.has(`${kind}:${shotId}`) ?? false
+  const e = entries.get(scriptNodeId)
+  return e ? effectiveBusy(e).has(`${kind}:${shotId}`) : false
 }
 
 /// 生成分镜图/分镜视频(kind=frame|video):共享 busy + 成功后更新缓存记录。
@@ -91,7 +133,7 @@ export async function generateShotMedia(
   const e = entries.get(scriptNodeId)
   if (!e) return
   const key = `${kind}:${shotId}`
-  if (e.busy.has(key)) return
+  if (effectiveBusy(e).has(key)) return
   e.busy.add(key)
   notify(e)
   try {
@@ -107,7 +149,15 @@ export async function generateShotMedia(
       e.record = {
         ...e.record,
         shots: e.record.shots.map((s) =>
-          s.id === shotId ? { ...s, ...(kind === "frame" ? { frameUrl: url } : { videoUrl: url }) } : s,
+          s.id === shotId
+            ? {
+                ...s,
+                // 顺手清持久标记:轮询可能在生成期间把 generatingAt 带进了缓存,不清会多转 12s
+                ...(kind === "frame"
+                  ? { frameUrl: url, frameGeneratingAt: null }
+                  : { videoUrl: url, videoGeneratingAt: null }),
+              }
+            : s,
         ),
       }
     }
@@ -126,7 +176,7 @@ export async function generateAssetMedia(
   const e = entries.get(scriptNodeId)
   if (!e) return
   const key = `asset:${assetId}`
-  if (e.busy.has(key)) return
+  if (effectiveBusy(e).has(key)) return
   e.busy.add(key)
   notify(e)
   try {
@@ -142,7 +192,9 @@ export async function generateAssetMedia(
     if (e.record && j?.imageUrl) {
       e.record = {
         ...e.record,
-        assets: e.record.assets.map((a) => (a.id === assetId ? { ...a, imageUrl: j.imageUrl } : a)),
+        assets: e.record.assets.map((a) =>
+          a.id === assetId ? { ...a, imageUrl: j.imageUrl, generatingAt: null } : a,
+        ),
       }
     }
   } finally {
