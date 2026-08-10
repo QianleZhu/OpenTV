@@ -20,13 +20,23 @@ import type { AiGateway } from "@/lib/ai/gateway"
 import { canonicalFromProviderId } from "@/lib/ai/model-registry"
 import { uid } from "@/lib/uid"
 import { currentBilling } from "./context"
-import { UnpricedModelError, chargeForImage, chargeForVideo, refundCredits } from "./store"
+import {
+  UnpricedModelError,
+  chargeForImage,
+  chargeForVideo,
+  linkTaskToCharge,
+  refundCredits,
+} from "./store"
 
 /// 本次扣费的凭据。调用方拿着 requestId,后续失败时可以退回
 export type BillingReceipt = { requestId: string; credits: number }
 
 /// 最近一次扣费的凭据(按 taskId 索引)。轮询失败时用 taskId 找回来退款 ——
-/// 调用点不用改签名就能退,代价是进程重启后丢失(丢了就是不退,不会错退)
+/// 调用点不用改签名就能退。
+///
+/// ⚠️ 这只是**同一进程内的快捷路径**。真正的凭据落在流水的 detail.taskId 上
+/// (见 linkTaskToCharge),因为退款可能发生在进程重启之后 ——
+/// 孤儿任务对账存在的理由就是「那次请求死了」。跨进程退款走 refundByTaskId。
 const receipts = new Map<string, BillingReceipt>()
 
 export function receiptForTask(taskId: string): BillingReceipt | undefined {
@@ -52,7 +62,7 @@ export function withBilling(inner: AiGateway): AiGateway {
       if (!modelId) throw new UnpricedModelError(params.model ?? "(未指定)")
 
       const requestId = `img_${uid()}`
-      const { quote } = await chargeForImage({
+      const { quote, ledgerId } = await chargeForImage({
         userId: billing.userId,
         projectId: billing.projectId,
         modelId,
@@ -62,6 +72,10 @@ export function withBilling(inner: AiGateway): AiGateway {
       try {
         const taskId = await inner.createImageTask(params)
         receipts.set(taskId, { requestId, credits: quote.credits })
+        // 凭据落库,才能在进程重启后仍退得掉(失败不影响出图,只记日志)
+        await linkTaskToCharge(ledgerId, taskId).catch((e) =>
+          console.error("[credits] 记录 taskId 失败,该任务失败后可能退不了款", e),
+        )
         return taskId
       } catch (e) {
         await refundCredits(requestId) // 任务都没提交出去,这笔必须退
@@ -77,7 +91,7 @@ export function withBilling(inner: AiGateway): AiGateway {
       if (!modelId) throw new UnpricedModelError(params.model ?? "(未指定)")
 
       const requestId = `vid_${uid()}`
-      const { quote } = await chargeForVideo({
+      const { quote, ledgerId } = await chargeForVideo({
         userId: billing.userId,
         projectId: billing.projectId,
         modelId,
@@ -89,6 +103,9 @@ export function withBilling(inner: AiGateway): AiGateway {
       try {
         const taskId = await inner.createVideoTask(params)
         receipts.set(taskId, { requestId, credits: quote.credits })
+        await linkTaskToCharge(ledgerId, taskId).catch((e) =>
+          console.error("[credits] 记录 taskId 失败,该任务失败后可能退不了款", e),
+        )
         return taskId
       } catch (e) {
         await refundCredits(requestId)

@@ -12,8 +12,8 @@
 import { NextResponse } from "next/server"
 import { getConfiguredProvider } from "@/lib/ai/providers/registry"
 import { withProjectAi } from "@/lib/credentials/route"
-import { dropReceipt, receiptForTask } from "@/lib/credits/billed-gateway"
-import { refundCredits } from "@/lib/credits/store"
+import { dropReceipt } from "@/lib/credits/billed-gateway"
+import { refundByTaskId } from "@/lib/credits/store"
 import { persistToOss } from "@/lib/script/asset-image"
 import {
   IMAGE_GENERATING_WINDOW_MS,
@@ -119,13 +119,11 @@ export const POST = withProjectAi(async (request, { projectId }) => {
 
   if (task.status === "failed") {
     await clear()
-    // 提交时扣过积分的话退回(镜像计费装饰器里 pollTask 失败的处理;
-    // 凭据在进程内存,丢了就是不退,不会错退)
-    const receipt = receiptForTask(entity.taskId)
-    if (receipt) {
-      await refundCredits(receipt.requestId).catch((e) => console.error("[resolve] 退积分失败", e))
-      dropReceipt(entity.taskId)
-    }
+    // 提交时扣过积分的话退回(镜像计费装饰器里 pollTask 失败的处理)。
+    // **按 taskId 从流水里找**,不靠进程内存 —— 这条对账路径存在的理由就是
+    // 「那次请求死了」,那时候内存里的凭据一定没了
+    await refundByTaskId(entity.taskId).catch((e) => console.error("[resolve] 退积分失败", e))
+    dropReceipt(entity.taskId)
     return ok({ status: "failed", error: task.error?.message ?? "生成任务失败" })
   }
 

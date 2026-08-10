@@ -247,6 +247,33 @@ export async function assertCanSpendText(userId: string): Promise<void> {
   if (balance <= 0) throw new InsufficientCreditsError(1, balance)
 }
 
+/// 把供应商的 taskId 记到那笔扣费上,**让退款凭据能活过进程重启**。
+///
+/// 为什么必须落库:扣费发生在「提交任务」时,而失败可能在几十分钟后才被发现,
+/// 中间进程可能已经重启(热重载、部署、崩溃)。孤儿任务对账
+/// (storyboard/resolve)存在的理由就是「那次请求死了」—— 那时候内存里的
+/// 凭据一定没了,只靠内存就等于**失败的生成不退钱**。
+export async function linkTaskToCharge(ledgerId: string, taskId: string): Promise<void> {
+  const row = await prisma.creditLedger.findUnique({ where: { id: ledgerId } })
+  if (!row) return
+  const detail = (row.detail ?? {}) as Record<string, unknown>
+  await prisma.creditLedger.update({
+    where: { id: ledgerId },
+    data: { detail: { ...detail, taskId } as Prisma.InputJsonValue },
+  })
+}
+
+/// 按供应商 taskId 退款。找不到对应扣费就什么都不做(返回 false)——
+/// 可能是自有密钥时代的老任务、也可能是不计费的路径,都不该报错
+export async function refundByTaskId(taskId: string): Promise<boolean> {
+  const row = await prisma.creditLedger.findFirst({
+    where: { kind: "spend", detail: { path: ["taskId"], equals: taskId } },
+    select: { requestId: true },
+  })
+  if (!row?.requestId) return false
+  return refundCredits(row.requestId)
+}
+
 /// 退回。生成失败/超时时调用,把这笔原样退回去。
 /// 幂等键是「原键:refund」——重试退款不会退两次;原单不存在就什么都不做
 export async function refundCredits(requestId: string): Promise<boolean> {

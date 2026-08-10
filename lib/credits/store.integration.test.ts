@@ -247,6 +247,38 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
     await expect(assertCanSpendText(userId)).resolves.toBeUndefined() // 有 1 分就放行
   })
 
+  it("**按 taskId 退款要能活过进程重启** —— 孤儿任务对账就是在重启之后跑的", async () => {
+    const { grantCredits, chargeForVideo, linkTaskToCharge, refundByTaskId, getBalance } =
+      await import("./store")
+    const userId = await makeUser("bytask")
+    await grantCredits({ userId, amount: 100_000 })
+
+    const requestId = `it-${userId}-task`
+    const { quote, ledgerId } = await chargeForVideo({
+      userId,
+      modelId: "seedance-ref",
+      durationSec: 10,
+      quality: "480p",
+      requestId,
+    })
+    const taskId = `task-${userId}-abc`
+    await linkTaskToCharge(ledgerId, taskId)
+
+    // 这里**完全不碰进程内存里的那张 Map** —— 模拟的就是重启后的样子
+    expect(await refundByTaskId(taskId)).toBe(true)
+    expect(await getBalance(userId)).toBe(100_000)
+
+    // 幂等:再退一次不会多退
+    expect(await refundByTaskId(taskId)).toBe(false)
+    expect(await getBalance(userId)).toBe(100_000)
+    expect(quote.credits).toBeGreaterThan(0)
+  })
+
+  it("认不出的 taskId 退款 → false,不报错(自有密钥时代的老任务/不计费路径)", async () => {
+    const { refundByTaskId } = await import("./store")
+    expect(await refundByTaskId("task-does-not-exist")).toBe(false)
+  })
+
   it("新用户赠送:只发一次,且只在还没钱包时发", async () => {
     const { ensureSignupGrant, getBalance, listLedger } = await import("./store")
     const { defaultResolvedPricing } = await import("@/lib/pricing/quote")
