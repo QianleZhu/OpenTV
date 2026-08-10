@@ -14,6 +14,7 @@ import {
   Braces,
   Users,
   BookOpen,
+  Coins,
 } from "lucide-react"
 import { useSession } from "@/lib/auth-client"
 import { UserAvatar } from "@/components/auth/user-avatar"
@@ -25,6 +26,7 @@ const nav = [
   { href: "/workspace", label: "工作台", icon: LayoutGrid, hint: "你的所有创作" },
   { href: "/skills", label: "技巧库", icon: Wand2, hint: "Agent 的提示词手艺库(工作区共享)" },
   { href: "/prompts", label: "提示词", icon: Braces, hint: "系统提示词管理(平台级,改完即生效)" },
+  { href: "/pricing", label: "定价", icon: Coins, hint: "积分定价(平台级,改完即生效)" },
   { href: "/knowledge", label: "资料库", icon: BookOpen, hint: "视听语言、布光、剪辑——给人读的手艺资料" },
   { href: "/market", label: "市场", icon: Compass, hint: "发现与 fork 别人的创作" },
   { href: "/billing", label: "充值", icon: Wallet, hint: "余额与充值" },

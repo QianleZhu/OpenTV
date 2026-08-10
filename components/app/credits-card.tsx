@@ -46,6 +46,30 @@ export function CreditsCard() {
     )
   }
 
+  // 走平台密钥:显示的是**我们的积分**,点进去是充值页。
+  // 和下面「自己密钥」那一支刻意长得不一样 —— 两种钱混淆了比不显示更糟
+  if (state.kind === "platform") {
+    return (
+      <Link href="/billing" className={SHELL}>
+        <div className="flex items-center justify-between">
+          <span className="text-xs text-muted-foreground">积分余额</span>
+          <ChevronRight className="h-3.5 w-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+        </div>
+        <p className="mt-1.5 flex items-baseline gap-1.5">
+          <span className="text-lg font-semibold tabular-nums text-ink">
+            {state.balance.toLocaleString("zh-CN")}
+          </span>
+          <span className="text-[11px] text-muted-foreground">
+            ≈ ¥{(state.balance * 0.01).toFixed(2)}
+          </span>
+        </p>
+        {state.balance <= 0 && (
+          <p className="mt-1 text-[11px] text-destructive">积分已用完,无法继续生成</p>
+        )}
+      </Link>
+    )
+  }
+
   if (state.kind === "error") {
     return (
       <Link href="/settings" className={SHELL}>

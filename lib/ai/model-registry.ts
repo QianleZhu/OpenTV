@@ -205,6 +205,14 @@ export function chatModelLabel(canonicalId: unknown): string {
   return entry?.label ?? (typeof canonicalId === "string" ? canonicalId : "未知模型")
 }
 
+/// 任意能力的模型显示名(规范 ID → 中文标签)。流水、账单这些跨能力的地方用它,
+/// 别用 chatModelLabel —— 那个只认 chat,拿它渲染视频模型会原样吐出 id
+export function modelLabel(canonicalId: unknown): string {
+  const entry =
+    typeof canonicalId === "string" ? MODEL_REGISTRY.find((m) => m.id === canonicalId) : undefined
+  return entry?.label ?? (typeof canonicalId === "string" ? canonicalId : "未知模型")
+}
+
 /// 某聊天模型的思考能力(规范 ID → optional/none);未知/非 chat 一律 none
 export function chatModelReasoning(canonicalId: unknown): ChatReasoning {
   const entry =

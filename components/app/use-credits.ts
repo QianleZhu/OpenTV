@@ -2,8 +2,13 @@
 
 // 额度状态的共享取数(侧边栏卡片与充值页都要用,别各写一份 fetch)。
 //
-// 四种状态都得能表达,一个都不能糊:加载中 / 没配密钥 / 查询失败 / 正常。
-// 「没配密钥」不是错误,是正常状态——调用方据此提示去「设置 → AI 服务」,而不是显示 0。
+// 五种状态都得能表达,一个都不能糊:
+//   loading / unconfigured(两条路都不通)/ platform(走平台密钥,看我们的积分)
+//   / error / ok(用自己的密钥,看供应商额度)
+// 「没配密钥」不是错误,是正常状态——调用方据此提示,而不是显示 0。
+//
+// **platform 和 ok 是两种不同的钱,别糊成一个数字**:前者是我们的积分(1 分 = ¥0.01),
+// 后者是用户自己账户在供应商那儿的额度。单位和归属都不同。
 
 import { useEffect, useState } from "react"
 
@@ -15,7 +20,10 @@ export type Credits = {
 export type CreditsState =
   | { kind: "loading" }
   | { kind: "unconfigured" }
+  /// 走平台密钥:花的是我们的积分
+  | { kind: "platform"; balance: number }
   | { kind: "error"; message: string }
+  /// 用自己的密钥:花的是他自己在供应商那儿的额度,我们不收积分
   | { kind: "ok"; credits: Credits }
 
 // ── 口径:一切以 **apikey(token)维度** 为准 ──
@@ -64,8 +72,11 @@ export function useCredits() {
     const ac = new AbortController()
     fetch("/api/credits", { cache: "no-store", signal: ac.signal })
       .then(async (r) => ({ ok: r.ok, body: await r.json().catch(() => null) }))
-      .then(({ ok, body }: { ok: boolean; body: { configured?: boolean; credits?: Credits; error?: string } | null }) => {
+      .then(({ ok, body }: { ok: boolean; body: { configured?: boolean; mode?: string; balance?: number; credits?: Credits; error?: string } | null }) => {
         if (body?.configured === false) return setState({ kind: "unconfigured" })
+        if (body?.mode === "credits") {
+          return setState({ kind: "platform", balance: body.balance ?? 0 })
+        }
         if (!ok || !body?.credits) {
           return setState({ kind: "error", message: body?.error ?? "额度获取失败" })
         }

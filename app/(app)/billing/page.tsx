@@ -12,6 +12,7 @@ import { useState } from "react"
 import Link from "next/link"
 import { AlertCircle, ArrowRight, Check, Loader2, Receipt, Sparkles, Wallet } from "lucide-react"
 import { RECHARGE_PACKAGES } from "@/lib/mock/app-data"
+import { CreditLedger } from "@/components/app/credit-ledger"
 import {
   bindingSide,
   fmtCredits,
@@ -93,10 +94,23 @@ export default function BillingPage() {
                   重试
                 </button>
               </>
+            ) : state.kind === "platform" ? (
+              // 走平台密钥:这是**我们的积分**,和下面那一支(供应商额度)是两种钱
+              <>
+                <p className="mt-3 font-heading text-4xl font-semibold tracking-tight text-ink tabular-nums">
+                  {state.balance.toLocaleString("zh-CN")}
+                </p>
+                <p className="mt-1.5 text-xs text-muted-foreground">
+                  积分 · 约 ¥{(state.balance * 0.01).toFixed(2)}(1 积分 = ¥0.01)
+                </p>
+              </>
             ) : (
               <>
                 <p className="mt-3 font-heading text-4xl font-semibold tracking-tight text-ink tabular-nums">
                   {fmtCredits(spendableCredits(state.credits))}
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  你用的是自己的 API Key,消耗的是自己账户的额度,不扣平台积分
                 </p>
                 <p className="mt-1.5 text-xs text-muted-foreground">
                   {/* 「已用」是 apikey 维度(这把密钥的消耗),不是账号历史累计 */}
@@ -110,6 +124,9 @@ export default function BillingPage() {
               </>
             )}
           </section>
+
+          {/* 流水:真数据。积分是我们自己记的账,所以这里分得出模型和项目 */}
+          <CreditLedger />
 
           {/* 套餐 */}
           <section>
