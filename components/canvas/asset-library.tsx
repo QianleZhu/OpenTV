@@ -21,14 +21,19 @@ export function AssetLibrary({
   projectId,
   onClose,
   onAdd,
+  pick,
 }: {
   projectId: string
   onClose: () => void
   /// 把某资产加入画布(建对应展示节点)
   onAdd: (item: { kind: string; url: string }) => void
+  /// 「挑一张用」模式(如剧本节点第 2 步给某个资产选定妆图)。
+  /// 传了就只显示 kind 允许的页签、按钮文案换成 label,点了回调后自己关闭。
+  /// 复用同一个库而不是另写一个选择器 —— 两套的话筛选/分页/空态迟早会长歪
+  pick?: { kinds: Tab[]; label: string; onPick: (url: string) => void }
 }) {
   const [items, setItems] = useState<AssetItem[] | null>(null)
-  const [tab, setTab] = useState<Tab>("image")
+  const [tab, setTab] = useState<Tab>(pick?.kinds[0] ?? "image")
 
   const load = useCallback(async () => {
     try {
@@ -64,7 +69,7 @@ export function AssetLibrary({
         className="flex h-[82vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-xl"
       >
         <header className="flex shrink-0 items-center justify-between border-b border-border px-5 py-3.5">
-          <span className="text-sm font-semibold text-ink">资产库</span>
+          <span className="text-sm font-semibold text-ink">{pick ? "从资产库选择" : "资产库"}</span>
           <button
             onClick={onClose}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
@@ -75,7 +80,7 @@ export function AssetLibrary({
 
         {/* tab */}
         <div className="flex shrink-0 items-center gap-1 border-b border-border px-4 py-2">
-          {TABS.map((t) => (
+          {(pick ? TABS.filter((t) => pick.kinds.includes(t.key)) : TABS).map((t) => (
             <button
               key={t.key}
               onClick={() => setTab(t.key)}
@@ -124,13 +129,20 @@ export function AssetLibrary({
                     )}
                   </div>
                   {it.kind === "audio" && <audio src={it.url!} controls className="w-full p-1.5" />}
-                  {/* 悬停:加入画布 */}
+                  {/* 悬停:加入画布 / 选它 */}
                   <button
-                    onClick={() => onAdd({ kind: it.kind, url: it.url! })}
+                    onClick={() => {
+                      if (pick) {
+                        pick.onPick(it.url!)
+                        onClose() // 选完就走,不用再点一次关闭
+                        return
+                      }
+                      onAdd({ kind: it.kind, url: it.url! })
+                    }}
                     className="absolute right-2 top-2 flex items-center gap-1 rounded-lg bg-foreground/60 px-2 py-1 text-xs text-paper opacity-0 backdrop-blur-sm transition-opacity hover:bg-foreground/80 group-hover:opacity-100"
                   >
                     <Plus className="h-3 w-3" />
-                    加入画布
+                    {pick?.label ?? "加入画布"}
                   </button>
                 </div>
               ))}

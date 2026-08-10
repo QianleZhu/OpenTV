@@ -27,6 +27,13 @@ export type ScriptAsset = {
   description?: string
   imagePrompt?: string // 生图提示词(LangGraph 生成,阶段2 用它 AI 生图)
   imageUrl?: string // 阶段2 生成/上传的定妆/场景图
+  /// 生成中标记(ISO 时间,服务端在生成路由开头写入、结束清除)。
+  /// 生成状态必须持久化:客户端内存的 busy 一刷新就没,用户会误以为丢了再点一次(重复扣钱)。
+  /// 判「是否还在生成」用 lib/script/generating.ts 的 isGenerating(带过期窗口,防服务端崩溃后卡死)。
+  generatingAt?: string | null
+  /// 供应商任务 ID(任务创建后立刻持久化)。有它,提交请求死了(热重载/断连)也能
+  /// 走 /storyboard/resolve 问到任务真实状态 —— 完成收结果、失败清标记,不用干等窗口过期。
+  generatingTaskId?: string | null
 }
 
 /// 分镜:一条镜头(与工作台表格列对应)。最终提示词在阶段3 合成(两段:分镜图 + 视频运动)。
@@ -46,6 +53,12 @@ export type Shot = {
   videoPrompt?: string // 视频运动提示词(出场/背景 + 参考图规则 + 时间分段描述)
   frameUrl?: string // 生成的分镜图(阶段3 后,分镜图组)
   videoUrl?: string // 生成的分镜视频(Seedance,分镜视频组)
+  /// 生成中标记(同 ScriptAsset.generatingAt 的约定;图和视频各一份,可同时在跑)
+  frameGeneratingAt?: string | null
+  videoGeneratingAt?: string | null
+  /// 供应商任务 ID(同 ScriptAsset.generatingTaskId 的约定)
+  frameTaskId?: string | null
+  videoTaskId?: string | null
 }
 
 /// 脚本节点的内部状态(存进 node.data)。

@@ -11,6 +11,7 @@
 import type { Edge, Node } from "@xyflow/react"
 import type { ScriptAsset, Shot, StoryboardRecord } from "@/lib/script/types"
 import { findNodePreset } from "@/lib/canvas/node-presets"
+import { collectAssetRefs } from "@/lib/script/refs"
 import { isTextSource } from "./text-source"
 import { patchAssetData, patchShotPrompt } from "./storyboard-store"
 
@@ -158,6 +159,18 @@ async function mediaContext(kind: "image" | "video", { node, rf, projectId }: No
         )
         prompt = (kind === "image" ? s.imagePrompt : s.videoPrompt) ?? ""
         output = (kind === "image" ? s.frameUrl : s.videoUrl) ?? ""
+        // 绑定节点的资产图节点 data 里没有 title/url,靠连线(inputsOf)看不到引用名 ——
+        // 必须从记录里点出来,否则 Agent 不知道 @资产名 的存在,改写提示词时会把引用全丢掉
+        const referencable = rec.assets.filter((a) => a.imageUrl && a.name)
+        if (referencable.length) {
+          lines.push(
+            `可引用的资产设定图(**参考图完全由提示词里的 @资产名 决定**,画布上的连线只是可视化):` +
+              referencable.map((a) => `@${a.name}`).join("、"),
+            `改写提示词必须保留这些 @引用,且**每次提到该素材都要带 @名字**(只在开头声明一次不算)。` +
+              `引用全丢的话参考图一张都不会下发,人物/场景会跑形。也不要自己写 @imageN / @图片N —— ` +
+              `那是系统按模型语法从 @资产名 转出来的产物,手写会让引用全部失效。`,
+          )
+        }
       }
     }
   }
@@ -245,11 +258,27 @@ function mediaInputs({ node, rf }: NodeAgentArgs): { url: string; label: string 
 }
 
 /// prompt 写回:独立节点 → node.data;绑定 → Storyboard(store 有缓存走 store,兜底直连 API)
-function applyMediaPrompt(kind: "image" | "video", args: NodeAgentArgs, prompt: string) {
+async function applyMediaPrompt(kind: "image" | "video", args: NodeAgentArgs, prompt: string): Promise<void> {
   const d = (args.node.data ?? {}) as MediaData
   if (d.scriptNodeId && d.assetId) {
     patchAssetData(d.scriptNodeId, d.assetId, { imagePrompt: prompt })
   } else if (d.scriptNodeId && d.shotId) {
+    // 闸门:改写不能把 @资产名 引用全抹掉。绑定分镜的参考图完全由提示词里的 @ 决定,
+    // 全丢 = 参考图静默不下发、人物跑形(Agent 真踩过:重写后只剩裸描述)。
+    // 抛错会以 {ok:false, error} 回给 Agent,它会带着可用名单重写。
+    const rec = await fetchRecord(args.projectId, d.scriptNodeId)
+    if (rec) {
+      const s = rec.shots.find((x) => x.id === d.shotId)
+      const oldPrompt = (kind === "image" ? s?.imagePrompt : s?.videoPrompt) ?? ""
+      const oldRefs = collectAssetRefs(oldPrompt, rec.assets)
+      if (oldRefs.length > 0 && collectAssetRefs(prompt, rec.assets).length === 0) {
+        throw new Error(
+          `拒绝写入:新提示词把 @资产名 引用全丢了(原有 ${oldRefs.map((r) => `@${r.asset.name}`).join("、")})。` +
+            `参考图完全由提示词里的 @资产名 决定,全部去掉后参考图不会下发、人物/场景会跑形。` +
+            `请保留引用重写:每次提到该素材都写「好读的称呼 + @真名」,不要自己写 @imageN。`,
+        )
+      }
+    }
     patchShotPrompt(d.scriptNodeId, d.shotId, kind === "image" ? { imagePrompt: prompt } : { videoPrompt: prompt })
   } else {
     args.rf.updateNodeData(args.node.id, { prompt })
@@ -261,15 +290,16 @@ const imageContract: NodeAgentContract = {
   buildContext: (args) => mediaContext("image", args),
   getOutput: (args) => mediaOutput("image", args),
   getInputs: async (args) => mediaInputs(args),
-  updateSpec: `- prompt?: string —— 生图提示词全文(整体替换;绑定资产/分镜图时写回对应记录)
+  updateSpec: `- prompt?: string —— 生图提示词全文(整体替换;绑定资产/分镜图时写回对应记录。
+  绑定分镜图的参考图完全由提示词里的 @资产名 决定 —— 改写必须保留这些引用,全丢会被拒绝写入)
 - title?: string —— 节点标题
 - aspectRatio?: "16:9" | "9:16" | "1:1" —— 画幅
 - resolution?: "1K" | "2K" | "4K" —— 画质`,
-  applyUpdate: (args) => {
+  applyUpdate: async (args) => {
     const { fields, rf, node } = args
     const applied: string[] = []
     if (typeof fields.prompt === "string") {
-      applyMediaPrompt("image", args, fields.prompt)
+      await applyMediaPrompt("image", args, fields.prompt)
       applied.push("prompt")
     }
     if (typeof fields.title === "string") {
@@ -295,18 +325,19 @@ const videoContract: NodeAgentContract = {
   buildContext: (args) => mediaContext("video", args),
   getOutput: (args) => mediaOutput("video", args),
   getInputs: async (args) => mediaInputs(args),
-  updateSpec: `- prompt?: string —— 视频运动提示词全文(整体替换;绑定分镜时写回分镜记录)
+  updateSpec: `- prompt?: string —— 视频运动提示词全文(整体替换;绑定分镜时写回分镜记录。
+  绑定分镜的参考图完全由提示词里的 @资产名 决定 —— 改写必须保留这些引用,全丢会被拒绝写入)
 - title?: string —— 节点标题
 - duration?: number —— 时长(4–15 秒整数)
 - aspectRatio?: "16:9" | "9:16" | "1:1" —— 画幅
 - quality?: "480p" | "720p" | "1080p" —— 分辨率
 - audio?: boolean —— 是否生成音频`,
-  applyUpdate: (args) => {
+  applyUpdate: async (args) => {
     const { fields, rf, node } = args
     const d = (node.data ?? {}) as MediaData
     const applied: string[] = []
     if (typeof fields.prompt === "string") {
-      applyMediaPrompt("video", args, fields.prompt)
+      await applyMediaPrompt("video", args, fields.prompt)
       applied.push("prompt")
     }
     if (typeof fields.title === "string") {

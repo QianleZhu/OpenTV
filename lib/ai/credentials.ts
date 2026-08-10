@@ -9,7 +9,8 @@ import { AsyncLocalStorage } from "node:async_hooks"
 // 里面无论多深、包括 fire-and-forget 的后台任务(只要在 run 内启动)都能拿到同一份。
 //
 // 铁律:凭证只从这里来。lib/ai 内部不再读 process.env.EVOLINK_*——
-// 每个**人**用自己的 key(见 lib/credentials/store.ts + 设置页),不是每个组织。
+// 全站一把平台 key(见 lib/credentials/platform.ts + /admin/ai),由管理员配;
+// 用户侧花的是积分,不是自己的服务额度。
 
 export type AiCredentials = {
   /// 供应商 API key(明文,只在服务端内存里)

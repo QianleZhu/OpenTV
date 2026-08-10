@@ -2,7 +2,6 @@
 
 import { useState } from "react"
 import { AlertTriangle } from "lucide-react"
-import { AiCredentialsCard } from "@/components/app/ai-credentials-card"
 
 export default function SettingsPage() {
   return (
@@ -12,9 +11,10 @@ export default function SettingsPage() {
         <p className="mt-1 text-sm text-muted-foreground">偏好、通知与账户管理。</p>
       </div>
 
-      {/* 真实功能:自己的 AI 服务密钥(下面几张卡还是占位) */}
-      <AiCredentialsCard />
-
+      {/* 注:这里原来有一张「AI 服务」卡(填自己的 API Key)。2026-08-10 改成
+          「全站一把平台密钥 + 所有人走积分」之后搬去了 /admin/ai —— 配 key 是运维的事,
+          而用户花的是积分,让他再配一把 key 就变成两套计费同时存在。
+          下面这些卡目前还是占位。 */}
       <Section title="偏好">
         <SelectRow label="界面语言" options={["简体中文", "English"]} />
         <SelectRow label="主题" options={["跟随系统", "浅色", "深色"]} />

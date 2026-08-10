@@ -6,7 +6,8 @@
 
 import { memo, useState } from "react"
 import { NodeToolbar, Position, type NodeProps } from "@xyflow/react"
-import { Clapperboard, Images, Loader2, Sparkles } from "lucide-react"
+import { Clapperboard, Download, Images, Loader2, Sparkles } from "lucide-react"
+import { useToast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
 import { useCanvas } from "../canvas-context"
 import { NodePorts } from "./node-ports"
@@ -17,9 +18,11 @@ type ShellData = { scriptNodeId?: string; kind?: "frames" | "videos"; title?: st
 function GroupShellInner({ data, selected }: NodeProps) {
   const d = (data ?? {}) as ShellData
   const { projectId } = useCanvas()
+  const toast = useToast()
   const { record, busy } = useStoryboard(projectId, d.scriptNodeId)
   const kind = d.kind // frames | videos | undefined(资产组)
   const [batching, setBatching] = useState(false)
+  const [downloading, setDownloading] = useState(false)
 
   const shots = record?.shots ?? []
   const missing =
@@ -52,6 +55,37 @@ function GroupShellInner({ data, selected }: NodeProps) {
     }
   }
 
+  // 打包下载:按分镜顺序命名的 zip(01.mp4、02.mp4…),给剪辑用。
+  // 不用 <a download> 裸链接:打包要几十秒且出错时浏览器装死(同工作流侧 export-button 的教训)
+  const downloadAll = async () => {
+    if (!d.scriptNodeId || !kind || downloading) return
+    setDownloading(true)
+    try {
+      const res = await fetch(`/api/projects/${projectId}/storyboard/export?nodeId=${d.scriptNodeId}&kind=${kind}`)
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error ?? `HTTP ${res.status}`)
+      }
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement("a")
+      a.href = url
+      a.download = kind === "videos" ? "分镜视频包.zip" : "分镜图包.zip"
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      // 撤销要等下载真正开始,立刻 revoke 会把大文件掐断
+      setTimeout(() => URL.revokeObjectURL(url), 30_000)
+      toast("素材包已开始下载", "success", {
+        description: `${(blob.size / 1024 / 1024).toFixed(0)}MB —— 按分镜顺序命名(01、02…),含分镜对照.txt`,
+      })
+    } catch (e) {
+      toast("打包下载失败", "error", { description: e instanceof Error ? e.message : "请稍后重试" })
+    } finally {
+      setDownloading(false)
+    }
+  }
+
   const Icon = kind === "videos" ? Clapperboard : Images
   return (
     <div
@@ -71,6 +105,17 @@ function GroupShellInner({ data, selected }: NodeProps) {
               {batching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
               {batching ? "整组生成中…" : `整组生成(${missing.length})`}
             </button>
+            {done > 0 && (
+              <button
+                onClick={() => void downloadAll()}
+                disabled={downloading}
+                title={`按分镜顺序命名打包(01、02…),缺的序号跳过,方便剪辑对位`}
+                className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-ink transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {downloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                {downloading ? "打包中…(视频多要等一会)" : `打包下载(${done})`}
+              </button>
+            )}
           </div>
         </NodeToolbar>
       )}

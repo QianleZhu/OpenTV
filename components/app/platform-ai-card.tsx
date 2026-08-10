@@ -1,36 +1,39 @@
 "use client"
 
-// 设置页的「AI 服务」卡片:填自己的 API Key。
-// 密钥**挂在个人名下**、加密落库,不随工作区共享 —— 加入别人的工作区共享的是资产
-// (项目、技巧库、素材),不是花钱的能力。切换工作区不会换掉这把密钥。
-// **永不回显明文**——输入框里默认显示的是服务端拼好的掩码(sk-xxxxxxxx + 尾 4 位),
-// 用户一动手才切成真正的输入。
+// 管理页的「AI 服务」卡片:填**平台那一把** API Key。
 //
-// 用户可见的文案里不提供应商名字(那是我们的供货渠道,不是用户要关心的事)。
+// 2026-08-10 之前这张卡在用户设置页里,每人填自己的。改成全站一把之后它搬到了
+// /admin/ai —— 配 key 是运维的事,不是创作者的事;而且用户花的是积分,
+// 让他再配一把 key 就变成两套计费同时存在,谁也说不清。
+//
+// **永不回显明文**——输入框里默认显示的是服务端拼好的掩码(sk-xxxxxxxx + 尾 4 位),
+// 管理员一动手才切成真正的输入。
+//
+// 用户可见的文案里不提供应商名字(那是我们的供货渠道)。
 // 代码里照旧叫 evolink——provider 标识、适配器、注释都保留真名,那是给开发看的。
 
 import { useCallback, useEffect, useState } from "react"
 import { Check, Eye, EyeOff, Loader2, Trash2, TriangleAlert } from "lucide-react"
 import { useToast } from "@/components/ui/toast"
 
+type LegacyInfo = { available: boolean; email: string | null; hint: string }
+
 type CredentialView = {
-  provider: string
   configured: boolean
-  apiKeyHint: string
   /// 服务端拼好的掩码(sk-xxxxxxxx + 尾 4 位),直接展示,前端不做密钥格式判断
   apiKeyMasked: string
   baseUrl: string
   chatBaseUrl: string
   chatModel: string
   updatedAt: string | null
+  /// 停用的个人密钥(provider_credential 里的旧数据),可一键搬成平台密钥
+  legacy?: LegacyInfo
 }
 
 /// 成功/失败都交给 toast,这里只管按钮的忙碌态
 type Status = { kind: "idle" } | { kind: "busy"; label: string }
 
-const PROVIDER = "evolink"
-
-export function AiCredentialsCard() {
+export function PlatformAiCard() {
   const toast = useToast()
   const [loading, setLoading] = useState(true)
   const [view, setView] = useState<CredentialView | null>(null)
@@ -46,17 +49,17 @@ export function AiCredentialsCard() {
   const [status, setStatus] = useState<Status>({ kind: "idle" })
 
   const load = useCallback(async () => {
-    const res = await fetch("/api/credentials")
+    const res = await fetch("/api/admin/ai")
     if (!res.ok) {
       setLoading(false)
       return
     }
-    const data = (await res.json()) as { credentials: CredentialView[] }
-    const found = data.credentials.find((c) => c.provider === PROVIDER) ?? null
+    // 接口直接回这一把的状态(全站只有一把,不再是数组)
+    const found = (await res.json()) as CredentialView
     setView(found)
-    setBaseUrl(found?.baseUrl ?? "")
-    setChatBaseUrl(found?.chatBaseUrl ?? "")
-    setChatModel(found?.chatModel ?? "")
+    setBaseUrl(found.baseUrl)
+    setChatBaseUrl(found.chatBaseUrl)
+    setChatModel(found.chatModel)
     setLoading(false)
   }, [])
 
@@ -65,6 +68,23 @@ export function AiCredentialsCard() {
     return () => clearTimeout(t)
   }, [load])
 
+  async function importLegacy() {
+    setStatus({ kind: "busy", label: "导入中" })
+    try {
+      const res = await fetch("/api/admin/ai", { method: "POST" })
+      const body = (await res.json().catch(() => null)) as (CredentialView & { error?: string }) | null
+      if (!res.ok) throw new Error(body?.error ?? "导入失败")
+      setView(body ?? null)
+      setKeyTouched(false)
+      setApiKey("")
+      toast("已导入为平台密钥,建议点「测试连通」确认一下", "success")
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "导入失败", "error")
+    } finally {
+      setStatus({ kind: "idle" })
+    }
+  }
+
   async function save() {
     // 已配置时允许留空:那是「只改高级项、保留现有密钥」(服务端同样语义)
     if (!keyTouched && !view?.configured) {
@@ -72,12 +92,11 @@ export function AiCredentialsCard() {
       return
     }
     setStatus({ kind: "busy", label: "保存中" })
-    const res = await fetch("/api/credentials", {
+    const res = await fetch("/api/admin/ai", {
       method: "PUT",
       headers: { "content-type": "application/json" },
       // 没动过输入框就不发 apiKey:那是「只改高级项、保留现有密钥」
       body: JSON.stringify({
-        provider: PROVIDER,
         apiKey: keyTouched ? apiKey : "",
         baseUrl,
         chatBaseUrl,
@@ -99,12 +118,11 @@ export function AiCredentialsCard() {
 
   async function test() {
     setStatus({ kind: "busy", label: "测试中" })
-    const res = await fetch("/api/credentials/test", {
+    const res = await fetch("/api/admin/ai/test", {
       method: "POST",
       headers: { "content-type": "application/json" },
       // 动过就测这把新的(还没保存也能先验);没动就测库里已存的
       body: JSON.stringify({
-        provider: PROVIDER,
         apiKey: keyTouched ? apiKey : "",
         baseUrl,
         chatBaseUrl,
@@ -124,7 +142,7 @@ export function AiCredentialsCard() {
 
   async function remove() {
     setStatus({ kind: "busy", label: "删除中" })
-    const res = await fetch(`/api/credentials?provider=${PROVIDER}`, { method: "DELETE" })
+    const res = await fetch("/api/admin/ai", { method: "DELETE" })
     if (!res.ok) {
       setStatus({ kind: "idle" })
       toast("删除失败,请重试", "error")
@@ -157,7 +175,7 @@ export function AiCredentialsCard() {
             {view?.configured ? (
               <>
                 <Check className="h-3 w-3" />
-                已配置 · sk-…{view.apiKeyHint}
+                已配置 · sk-…{view.apiKeyMasked.slice(-4)}
               </>
             ) : (
               <>
@@ -240,6 +258,31 @@ export function AiCredentialsCard() {
               <Field label="图像/视频基址" value={baseUrl} onChange={setBaseUrl} placeholder="留空用默认" />
               <Field label="文本基址" value={chatBaseUrl} onChange={setChatBaseUrl} placeholder="留空用默认" />
               <Field label="默认文本模型" value={chatModel} onChange={setChatModel} placeholder="留空用默认" />
+            </div>
+          )}
+
+          {/* 从停用的个人密钥导入。**只在还没配平台密钥、且旧数据确实存在时出现** ——
+              配好之后这个入口就没意义了,留着只会让人误点覆盖掉现在这把。
+              不做自动迁移:那等于「升级一下,某人的私人密钥悄悄变成全站公用」,
+              这种事该由人点头 */}
+          {!view?.configured && view?.legacy?.available && (
+            <div className="rounded-lg border border-border bg-background p-3.5">
+              <p className="text-sm text-ink">可以从停用的个人密钥导入</p>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                旧版每人各配一把密钥,现在改成全站一把。检测到一把属于{" "}
+                <span className="text-ink">{view.legacy.email ?? "某个账号"}</span> 的旧密钥
+                {view.legacy.hint && `(sk-…${view.legacy.hint})`}。
+                明文连我们自己也看不到,所以这是**唯一**不用重新找一遍 key 的路。
+              </p>
+              <button
+                type="button"
+                onClick={importLegacy}
+                disabled={busy}
+                className="mt-3 inline-flex items-center gap-2 rounded-full border border-border px-3.5 py-1.5 text-sm text-ink transition-colors hover:border-foreground/30 disabled:opacity-60"
+              >
+                {busy && status.label === "导入中" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                导入为平台密钥
+              </button>
             </div>
           )}
 

@@ -205,6 +205,14 @@ export function chatModelLabel(canonicalId: unknown): string {
   return entry?.label ?? (typeof canonicalId === "string" ? canonicalId : "未知模型")
 }
 
+/// 任意能力的模型显示名(规范 ID → 中文标签)。流水、账单这些跨能力的地方用它,
+/// 别用 chatModelLabel —— 那个只认 chat,拿它渲染视频模型会原样吐出 id
+export function modelLabel(canonicalId: unknown): string {
+  const entry =
+    typeof canonicalId === "string" ? MODEL_REGISTRY.find((m) => m.id === canonicalId) : undefined
+  return entry?.label ?? (typeof canonicalId === "string" ? canonicalId : "未知模型")
+}
+
 /// 某聊天模型的思考能力(规范 ID → optional/none);未知/非 chat 一律 none
 export function chatModelReasoning(canonicalId: unknown): ChatReasoning {
   const entry =
@@ -305,6 +313,20 @@ export function videoMaxRefImages(canonicalId: unknown): number {
 /// 该视频模型支不支持生成音频(缺省支持)
 export function videoSupportsAudio(canonicalId: unknown): boolean {
   return videoEntry(canonicalId)?.videoAudio ?? true
+}
+
+/// 供应商真实模型 ID → 我们的规范 ID(resolveModelId 的反向)。
+/// 计费要用:网关拿到的是供应商 ID,而价目表按**规范 ID** 建索引 ——
+/// 定价是我们的商业事实,不能挂在会换的供应商 ID 上(Kling 那个换过两次)。
+/// 认不出就返回 undefined,让调用方显式处理(悄悄兜底成免费比报错难查得多)。
+export function canonicalFromProviderId(
+  capability: ModelCapability,
+  providerId: string,
+): string | undefined {
+  const provider = activeProvider()
+  return MODEL_REGISTRY.find(
+    (m) => m.capability === capability && m.providers[provider] === providerId,
+  )?.id
 }
 
 /// 规范 ID → 当前供应商的真实模型 ID;未知/为空回落该能力的默认模型

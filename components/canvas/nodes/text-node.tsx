@@ -56,6 +56,21 @@ function Tb({
   )
 }
 
+/// 外部传来的正文该不该灌进编辑器。抽成纯函数是为了能单测 ——
+/// 「编辑器不跟着外部数据变」这类 bug 从界面上看是「AI 说写了但没写」,极难归因。
+///
+/// 两道闸:
+///   ① 正在编辑就不灌 —— 那多半是自己刚敲的字通过 onUpdate 绕回来了,灌回去会打断输入
+///   ② 和编辑器现有 HTML 一致就不灌 —— 否则每次回流都重设文档,光标被踢到末尾
+export function shouldAdoptExternalContent(
+  incoming: string,
+  current: string,
+  isFocused: boolean,
+): boolean {
+  if (isFocused) return false
+  return incoming !== current
+}
+
 export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps) {
   const { updateNodeData } = useReactFlow()
   const d = (data ?? {}) as TextNodeData
@@ -77,6 +92,24 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
       editor.off("transaction", fn)
     }
   }, [editor])
+
+  // 外部改了正文(侧边 Agent 的 update_node、撤销、多端同步)→ 灌进编辑器。
+  //
+  // **必须有这一段**:useEditor 的 content 只在初始化时读一次,之后 data.content 再变
+  // 编辑器也不知道 —— 症状是「Agent 说写好了,标题变了、正文还是空的」(标题是直接
+  // 渲染 d.title,所以它看起来正常,更容易让人以为是模型没写)。
+  //
+  // 两道闸避免打断正在打字的人:
+  //   ① 正在编辑(focused)就不灌 —— 那多半是自己刚敲的字通过 onUpdate 绕回来了
+  //   ② 内容和编辑器现有 HTML 一致就不灌 —— 否则每次 onUpdate 回流都会重设文档,
+  //      光标被踢到末尾
+  const incoming = d.content ?? ""
+  useEffect(() => {
+    if (!editor) return
+    if (!shouldAdoptExternalContent(incoming, editor.getHTML(), editor.isFocused)) return
+    // emitUpdate:false —— 灌回来的内容不该再触发 onUpdate 写一次库(会绕成环)
+    editor.commands.setContent(incoming, { emitUpdate: false })
+  }, [editor, incoming])
 
   return (
     // 外层容器不裁剪:让连接端点圆球能露在节点外;缩放手柄/工具栏也定位在这一层

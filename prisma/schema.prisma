@@ -59,6 +59,10 @@ model User {
 
   createdAssets Asset[]
 
+  /// 积分钱包(一人一个,懒创建)与流水
+  creditAccount CreditAccount?
+  creditLedger  CreditLedger[]
+
   @@map("user")
 }
 
@@ -235,6 +239,10 @@ model Organization {
 /// **挂在人身上,不挂在组织上** —— 密钥是私人的:加入别人的工作区共享的是资产
 /// (项目、技巧库、素材),不是花钱的能力。谁跑生成就烧谁的额度。
 /// 2026-08-07 从组织级改成用户级,历史行按「最后填写者」归属。
+/// ⚠️ **已停用**(2026-08-10):AI 密钥改成「全站一把、管理员在 /admin/ai 配」,见
+/// PlatformCredential。所有人一律走积分,个人密钥这条路没有了 ——
+/// 代码里已经不再读这张表,设置页那张卡也拆了。
+/// 表本身先留着(里面有真实密文,删表值得单独一次有意的迁移),将来清理时一并 drop。
 model ProviderCredential {
   /// CUID 主键
   id String @id @default(cuid())
@@ -1029,4 +1037,120 @@ model KnowledgeDoc {
   @@unique([organizationId, builtinKey])
   @@index([organizationId, category])
   @@map("knowledge_doc")
+}
+
+/// 积分钱包。**余额的事实源就是这一行**,不是流水求和。
+///
+/// 为什么不用「流水求和」当余额:每次扣费都要全表求和,而且并发下两笔扣费会读到同一个和,
+/// 双双通过校验 → 透支。这里用「带条件的原子扣减」:
+///   UPDATE credit_account SET balance = balance - n WHERE "userId" = ? AND balance >= n
+/// 影响行数为 0 就是余额不足,数据库层面不可能透支 —— 和邀请链接「并发抢次数」同一个套路。
+///
+/// 钱包**按人**,不按组织:和 AI 密钥同一条理由(2026-08-07 定的)——
+/// 加入工作区共享的是资产,不是花钱的能力。
+model CreditAccount {
+  /// 就是 userId,一人一个钱包
+  userId String @id
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// 当前可用积分。1 积分 = ¥0.01。**不允许为负**(靠上面那条 SQL 保证)
+  balance Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("credit_account")
+}
+
+/// 积分流水。**只追加**,不改不删。
+///
+/// 为什么必须有:用户问「我那 2000 积分哪去了」,只有余额数字是答不上来的。
+/// 每一笔都留当时的计价明细快照(detail)—— 半年后价目表早改了,不留快照就复原不出这笔怎么算的。
+model CreditLedger {
+  /// CUID 主键
+  id String @id @default(cuid())
+
+  userId String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// 变动量。正 = 进账(发放 / 退回),负 = 扣费
+  delta Int
+
+  /// 变动后余额。展示与对账用,**不是事实源**(事实源是 credit_account.balance)
+  balanceAfter Int
+
+  /// grant(发放) | spend(扣费) | refund(退回) | adjust(人工调整)
+  kind String
+
+  /// 花在哪个模型上(规范 id,如 seedance-2.5-ref)。发放类为空
+  modelId String?
+
+  /// 计价明细快照:时长/画质/张数,以及**当时**的单价、汇率、倍率
+  detail Json?
+
+  /// 幂等键。同一次生成重试不能扣两次;退款用 "<原键>:refund"
+  requestId String? @unique
+
+  /// 归集用:这笔花在哪个项目上(账单页按项目分组)
+  projectId String?
+
+  /// 人工发放时的备注
+  note String?
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@map("credit_ledger")
+}
+
+/// 线上改价。代码默认值在 lib/pricing/registry.ts,这张表覆盖它 ——
+/// 和 PromptOverride 同一套路:改完立即生效,不用发版。
+model PricingOverride {
+  /// 键的形状:model.<规范模型id>.<字段> / fx.usdToCny / markup.<video|image|text>
+  key String @id
+
+  /// 覆盖值。认不出的键与非法值在 applyOverrides 里被忽略,不会让整张表崩掉
+  value Float
+
+  /// 最后修改人(展示用)
+  updatedById String?
+
+  updatedAt DateTime @updatedAt
+
+  @@map("pricing_override")
+}
+
+/// 平台的 AI 服务密钥 —— **全站唯一一把**,管理员在 /admin/ai 配。
+///
+/// 为什么从「每人一把」改成「全站一把」(2026-08-10):
+/// 三类调用全部接入积分之后,用户花的是积分,不是自己的服务额度。让他再配一把 key
+/// 就变成两套计费同时存在、谁也说不清;而「配 key」本来就是运维的事,不是创作者的事。
+///
+/// 为什么存 DB 而不是 .env:改 .env 要重新部署,而这把 key 会换(轮换、额度用尽、换供应商)。
+/// 存 DB + 管理页 = 改完立即生效,和 PromptOverride / PricingOverride 同一套路子。
+///
+/// 密钥加密后落库(lib/crypto/secret.ts),页面只回尾 4 位。
+model PlatformCredential {
+  /// 供应商标识,一家一行(目前只有 evolink)
+  provider String @id
+
+  /// 加密后的 API key,格式 v1.<iv>.<tag>.<密文>
+  apiKeyCipher String
+
+  /// 明文尾 4 位,仅用于页面回显「sk-…AB12」
+  apiKeyHint String @default("")
+
+  /// 可选覆盖:图像/视频/任务基址、文本模型基址、默认文本模型
+  baseUrl     String?
+  chatBaseUrl String?
+  chatModel   String?
+
+  /// 最后修改人(展示用)
+  updatedById String?
+
+  updatedAt DateTime @updatedAt
+
+  @@map("platform_credential")
 }

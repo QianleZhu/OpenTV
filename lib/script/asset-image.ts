@@ -6,9 +6,11 @@ import { resolveModelId } from "@/lib/ai/model-registry"
 import { storageKeys } from "@/lib/storage/keys"
 
 /// 生成一张资产图,返回可长期访问的 URL(配了 OSS 则转存 public-read,否则回落临时 URL)。
+/// onTask:任务创建成功即回调(拿 taskId 落库,提交请求死了也能事后对账,见 video.ts 同款注释)。
 export async function generateAssetImage(
   projectId: string,
   input: { prompt: string; model?: string; imageUrls?: string[]; size?: string; resolution?: string },
+  onTask?: (taskId: string) => Promise<void>,
 ): Promise<string> {
   const gateway = getConfiguredProvider()?.gateway()
   if (!gateway) throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 API Key")
@@ -22,13 +24,15 @@ export async function generateAssetImage(
     ...(input.resolution ? { resolution: input.resolution } : {}), // 画质档 1K / 2K / 4K
     ...(refs.length > 0 ? { imageUrls: refs } : {}), // 传参考图 → img2img/多参考,锁形象
   })
+  await onTask?.(taskId)
   const [url] = await gateway.pollTask(taskId, { timeoutMs: 180_000 })
   if (!url) throw new Error("生图未返回结果")
 
   return persistToOss(projectId, url)
 }
 
-async function persistToOss(projectId: string, url: string): Promise<string> {
+/// 供应商临时 URL → 转存自己的 OSS(resolve 对账收结果时也要用,故导出)
+export async function persistToOss(projectId: string, url: string): Promise<string> {
   if (!process.env.OSS_BUCKET) return url // 未配 OSS(如本地)直接用临时 URL 兜底
   try {
     const res = await fetch(url)

@@ -4,14 +4,15 @@
 //   ① 确认镜头(分镜表,每项可编辑)  ② 准备资产(人物/场景/道具)  ③ 合成提示词
 // 逐段确认推进(← 上一步 / → 下一步)。人物·场景·道具在画面描述里高亮。
 // 数据来自 data(脚本节点提交后由 AI 生成);编辑经 onChange({shots|assets|stage}) 落库。
-// 待接:资产逐个生成图(阶段2)、最终提示词合成(阶段3)、批量生视频——现均为占位。
+// 三段全部完成后「批量生视频」可点:经 onBatchVideo 关掉工作台、在画布上拉出分镜视频组。
 
 import { Fragment, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { ArrowRight, Check, ChevronLeft, Image as ImageIcon, Loader2, Plus, Sparkles, Trash2, Upload, X, ZoomIn } from "lucide-react"
+import { ArrowRight, Check, ChevronLeft, FolderOpen, Image as ImageIcon, Loader2, Plus, Sparkles, Trash2, Upload, X, ZoomIn } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
 import { SHOT_SIZES, type AssetKind, type ScriptAsset, type ScriptData, type Shot } from "@/lib/script/types"
+import { AssetLibrary } from "../asset-library"
 import { HighlightArea } from "./highlight-area"
 import { Dropdown } from "./dropdown"
 
@@ -61,27 +62,34 @@ export type AssetActions = {
   onPatchAsset: (assetId: string, patch: Partial<ScriptAsset>) => void
   onGenerateAsset: (assetId: string, opts?: { model?: string; prompt?: string; refImages?: string[] }) => Promise<void>
   onUploadAsset: (assetId: string, file: File) => Promise<void>
+  /// 从资产库挑一张已有的图当形象(不重新生成、不上传)
+  onPickAssetImage: (assetId: string, url: string) => Promise<void>
   onUploadRef: (file: File) => Promise<string>
   onAddAsset: (kind: AssetKind) => Promise<string>
   onDeleteAsset: (assetId: string) => Promise<void>
 }
 
 export function ScriptWorkbench({
+  projectId,
   data,
   onClose,
   onChange,
   onPatchAsset,
   onGenerateAsset,
   onUploadAsset,
+  onPickAssetImage,
   onUploadRef,
   onAddAsset,
   onDeleteAsset,
   onComposeShot,
+  onBatchVideo,
 }: {
+  projectId: string
   data: ScriptData
   onClose: () => void
   onChange: (patch: Partial<ScriptData>) => void
   onComposeShot: (shotId: string, model?: string) => Promise<void>
+  onBatchVideo: () => void
 } & AssetActions) {
   const stage = data.stage ?? 1
   const shots = data.shots ?? []
@@ -90,6 +98,13 @@ export function ScriptWorkbench({
   const characterNames = assets.filter((a) => a.kind === "character").map((a) => a.name)
   const generated = assets.filter((a) => a.imageUrl).length
   const composed = shots.filter((s) => s.videoPrompt).length
+  // 各阶段真实完成态:顶栏 ✓ 与「批量生视频」可点性都按它判定(和节点卡片状态线同一套口径),
+  // 只看 stage 大小会让第 3 步永远打不上勾。
+  const stageDone: Record<1 | 2 | 3, boolean> = {
+    1: shots.length > 0,
+    2: assets.length > 0 && generated === assets.length,
+    3: shots.length > 0 && composed === shots.length,
+  }
 
   const editShot = (shotId: string, patch: Partial<Shot>) =>
     onChange({ shots: shots.map((s) => (s.id === shotId ? { ...s, ...patch } : s)) })
@@ -174,7 +189,7 @@ export function ScriptWorkbench({
         <nav className="mx-auto flex items-center">
           {STAGES.map((s, i) => {
             const active = s.n === stage
-            const done = s.n < stage
+            const done = s.n < stage || stageDone[s.n]
             return (
               <div key={s.n} className="flex items-center">
                 <button
@@ -187,10 +202,10 @@ export function ScriptWorkbench({
                   <span
                     className={cn(
                       "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
-                      active
-                        ? "bg-ink text-paper"
-                        : done
-                          ? "bg-vermilion text-paper"
+                      done
+                        ? "bg-vermilion text-paper"
+                        : active
+                          ? "bg-ink text-paper"
                           : "border border-border text-muted-foreground",
                     )}
                   >
@@ -234,6 +249,7 @@ export function ScriptWorkbench({
         )}
         {stage === 2 && (
           <AssetGrid
+            projectId={projectId}
             assets={assets}
             shots={shots}
             busy={assetBusy}
@@ -252,6 +268,7 @@ export function ScriptWorkbench({
             onPatchAsset={onPatchAsset}
             onGenerateAsset={onGenerateAsset}
             onUploadAsset={onUploadAsset}
+            onPickAssetImage={onPickAssetImage}
             onUploadRef={onUploadRef}
             onAddAsset={onAddAsset}
             onDeleteAsset={onDeleteAsset}
@@ -343,9 +360,10 @@ export function ScriptWorkbench({
             </button>
           ) : (
             <button
-              disabled
-              className="flex cursor-not-allowed items-center gap-2 rounded-full bg-ink/40 px-4 py-2 text-sm font-medium text-paper"
-              title="即将开放"
+              onClick={onBatchVideo}
+              disabled={!stageDone[3] || composeBusy.size > 0}
+              title={stageDone[3] ? "在画布上拉出分镜视频组,逐镜或整组生成视频" : "全部分镜合成完毕后可用"}
+              className="flex items-center gap-2 rounded-full bg-ink px-4 py-2 text-sm font-medium text-paper shadow-sm transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Sparkles className="h-4 w-4" />
               批量生视频
@@ -759,6 +777,7 @@ function DialogueEditor({
 
 /* ── 阶段2:资产(人物/场景/道具)—— 卡片选中 → 抽屉(AI 生图 / 上传 / 编辑) ── */
 function AssetGrid({
+  projectId,
   assets,
   shots,
   busy,
@@ -769,10 +788,12 @@ function AssetGrid({
   onPatchAsset,
   onGenerateAsset,
   onUploadAsset,
+  onPickAssetImage,
   onUploadRef,
   onAddAsset,
   onDeleteAsset,
 }: {
+  projectId: string
   assets: ScriptAsset[]
   shots: Shot[]
   busy: Set<string>
@@ -856,6 +877,10 @@ function AssetGrid({
           onPatch={(p) => saveAsset(editingAsset.id, p)}
           onGenerate={(opts) => runAsset(editingAsset.id, () => onGenerateAsset(editingAsset.id, opts))}
           onUpload={(f) => runAsset(editingAsset.id, () => onUploadAsset(editingAsset.id, f))}
+          onPickFromLibrary={(url) =>
+            runAsset(editingAsset.id, () => onPickAssetImage(editingAsset.id, url))
+          }
+          projectId={projectId}
           onUploadRef={onUploadRef}
           onError={setErr}
         />
@@ -1265,21 +1290,25 @@ function AssetCard({
 
 /* 编辑抽屉:形象(生成/上传)+ 模型(组件下拉)+ 参考图(img2img)+ 名称 + 生图提示词 */
 function AssetDrawer({
+  projectId,
   asset,
   busy,
   onClose,
   onPatch,
   onGenerate,
   onUpload,
+  onPickFromLibrary,
   onUploadRef,
   onError,
 }: {
+  projectId: string
   asset: ScriptAsset
   busy: boolean
   onClose: () => void
   onPatch: (patch: Partial<ScriptAsset>) => void
   onGenerate: (opts: { model?: string; prompt?: string; refImages?: string[] }) => void
   onUpload: (f: File) => void
+  onPickFromLibrary: (url: string) => void
   onUploadRef: (f: File) => Promise<string>
   onError: (msg: string) => void
 }) {
@@ -1289,6 +1318,7 @@ function AssetDrawer({
   const [model, setModel] = useState(IMAGE_MODELS[0]?.value)
   const [refs, setRefs] = useState<string[]>([])
   const [refBusy, setRefBusy] = useState(false)
+  const [library, setLibrary] = useState(false)
   const dirty = name !== asset.name || prompt !== (asset.imagePrompt ?? "")
 
   const addRef = async (f: File) => {
@@ -1352,6 +1382,14 @@ function AssetDrawer({
                 {asset.imageUrl ? "重新生成" : "生成图片"}
               </button>
               <Dropdown value={model} options={IMAGE_MODELS} disabled={busy} onChange={setModel} />
+              <button
+                onClick={() => setLibrary(true)}
+                disabled={busy}
+                className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-ink disabled:opacity-40"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                资产库
+              </button>
               <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-ink">
                 <Upload className="h-3.5 w-3.5" />
                 上传
@@ -1441,6 +1479,15 @@ function AssetDrawer({
 
       {zoom && asset.imageUrl && (
         <Lightbox src={asset.imageUrl} alt={asset.name} onClose={() => setZoom(false)} />
+      )}
+
+      {library && (
+        <AssetLibrary
+          projectId={projectId}
+          onClose={() => setLibrary(false)}
+          onAdd={() => {}} // pick 模式下走不到
+          pick={{ kinds: ["image"], label: "用它", onPick: onPickFromLibrary }}
+        />
       )}
     </>
   )
