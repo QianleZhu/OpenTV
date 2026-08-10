@@ -61,13 +61,13 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
       quality: "720p",
       requestId: `it-${userId}-1`,
     })
-    expect(quote.credits).toBe(3224) // 和单测里钉的是同一个数
-    expect(await getBalance(userId)).toBe(5000 - 3224)
+    expect(quote.credits).toBe(2625) // 和单测里钉的是同一个数
+    expect(await getBalance(userId)).toBe(5000 - 2625)
 
     const { rows } = await listLedger({ userId })
     expect(rows.map((r) => r.kind)).toEqual(["spend", "grant"]) // 倒序
-    expect(rows[0].balanceAfter).toBe(5000 - 3224)
-    // 计价明细快照留住了,半年后还能解释这 3224 是怎么来的
+    expect(rows[0].balanceAfter).toBe(5000 - 2625)
+    // 计价明细快照留住了,半年后还能解释这 2625 是怎么来的
     expect(rows[0].detail).toMatchObject({ kind: "video", durationSec: 15, quality: "720p" })
   })
 
@@ -77,7 +77,7 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
     const userId = await makeUser("race")
 
     // 正好够一笔 15 秒 720p 的 Seedance 2.0
-    await grantCredits({ userId, amount: 3224 })
+    await grantCredits({ userId, amount: 2625 })
 
     const results = await Promise.allSettled(
       Array.from({ length: 10 }, (_, i) =>
@@ -148,7 +148,7 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
         quality: "720p",
         requestId: `it-${userId}-broke`,
       }),
-    ).rejects.toMatchObject({ needed: 3224, balance: 0 })
+    ).rejects.toMatchObject({ needed: 2625, balance: 0 })
 
     await expect(
       chargeForVideo({
@@ -186,8 +186,8 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
     const key = "model.seedance-ref.usdPerSecond.720p"
     await prisma.pricingOverride.upsert({
       where: { key },
-      create: { key, value: 0.398 }, // 翻倍
-      update: { value: 0.398 },
+      create: { key, value: 0.324 }, // 翻倍
+      update: { value: 0.324 },
     })
     try {
       const { quote } = await chargeForVideo({
@@ -197,8 +197,10 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
         quality: "720p",
         requestId: `it-${userId}-ov`,
       })
-      expect(quote.credits).toBe(6448) // 3224 的两倍(这次正好整除,没有进位差)
-      expect(await getBalance(userId)).toBe(100_000 - 6448)
+      // 2624.4 分进位成 2625;翻倍后 5248.8 进位成 5249 —— **不是 2625×2**,
+      // 每一单各自向上取整,差 1 是对的
+      expect(quote.credits).toBe(5249)
+      expect(await getBalance(userId)).toBe(100_000 - 5249)
     } finally {
       await prisma.pricingOverride.deleteMany({ where: { key } })
     }

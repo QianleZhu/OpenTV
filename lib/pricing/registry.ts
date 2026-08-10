@@ -15,23 +15,26 @@
 // 而文本占总成本不到 1%。所以文本单价照记(内部成本核算、防滥用),但 markup.text = 0,
 // 扣费恒为 0。
 //
-// ## ⚠️ 画质档必须逐档列价,不能用「均价 × 系数」
-// 2026-08-10 逐个点开费率卡核对过,教训很硬:
-//   · Seedance 2.0 参考图生视频:480p $0.092 → 4K $1.012,**差 11 倍**
-//   · Kling O3:720p $0.080 → 4K $0.398,差 5 倍
-// 一开始我按定价页首屏那个数字(Seedance 2.0 = $0.057/秒)建的表 —— 那是「from」价,
-// 是**最便宜那档**(480p、而且是视频参考的 input+output 口径),不是我们实际用的那档。
-// 按它收费,一条 15 秒 4K 我们要倒贴一百块。
+// ## ⚠️ 取价踩过两次坑,都是「拿错了那一行」
+// 一张费率卡上有 **MODE 页签(T2V / I2V / R2V / Video Edit)× 画质档 × 有无视频输入**,
+// 十几行价格。取错行不会报错,只会安静地算错钱。已经错过两次:
+//   ① 拿了定价页首屏那个「from $0.057」—— 那是**最便宜那一行**(480p + 视频输入口径),
+//      不是我们用的那行。按它收,一条 15 秒 4K 要倒贴一百块。
+//   ② 换成费率卡之后又拿了 **T2V/I2V** 那张表($0.199/秒)—— 我们走的是 **R2V**,
+//      真实是 $0.162/秒,把每档都标高了约 21%。
 //
-// ## 我们实际用哪一档
-// 四个视频模型在产品里都是**参考图生视频**(Kling 走 image-to-video 端点),
-// 参考物是图片,所以计费口径是**输出秒数**。若将来接「参考视频」,口径会变成
-// input + output,单价也是另一行 —— 那时要在这里加一档,别直接套用。
+// **认准这一行**:MODE = 我们实际调的那个端点,且「**no video input**」(我们传的是参考图),
+// 计价口径 /output sec。四个视频模型在产品里都是参考图生视频
+// (Seedance/MiniMax 走 reference-to-video,Kling 走 image-to-video)。
+//
+// ## ⚠️ 画质档必须逐档列价,不能用「均价 × 系数」
+//   · Seedance 2.0 R2V:480p $0.076 → 4K $0.825,**差 11 倍**
+//   · Kling O3:720p $0.080 → 4K $0.398,差 5 倍
 //
 // ## 这些数字从哪来
 // 2026-08-10 抄自各模型的费率卡。**会漂**,所以线上真正生效的是 PricingOverride 表
 // (lib/pricing/store.ts),这里只是代码默认值 —— 和 PromptOverride 同一套路子:
-// 改价立即生效,不用发版。
+// 改价立即生效,不用发版。verified: false 的是还没在卡片上逐行核对过的,管理页会标红。
 
 import type { ModelCapability } from "@/lib/ai/model-registry"
 
@@ -57,8 +60,20 @@ export type PricingKind = Extract<ModelCapability, "chat" | "image" | "video">
 /// 视频:按输出秒计价,**每个画质档一个单价**
 export type VideoPricing = {
   kind: "video"
-  /// 画质档 → 每秒美元。键要和 model-registry 的 videoQualities 对得上
+  /// 画质档 → 每秒美元(**无视频参考**时,按输出秒计)。
+  /// 键要和 model-registry 的 videoQualities 对得上
   usdPerSecond: Record<string, number>
+  /// 画质档 → 每秒美元(**带视频参考**时)。⚠️ 这一档的口径是 **input + output 秒**,
+  /// 也就是参考视频本身的时长也要计费。
+  ///
+  /// **目前不用它扣费**,原因是扣费发生在提交任务时,那会儿我们不知道参考视频有多长
+  /// (只有 URL)。去量一次时长要多一次网络往返,而算下来不值:
+  ///   Seedance 2.0 720p、输出 15 秒 —— 按无视频参考价收 15×$0.162 = $2.43;
+  ///   实际若参考视频 R 秒,成本是 (15+R)×$0.099。R≈9.5 秒时正好打平,
+  ///   R 更短我们略赚、更长略亏,而产品把参考素材统一截到 15 秒(lib/media/trim.ts),
+  ///   最坏情况 (15+15)×$0.099 = $2.97,在一单 ¥26 的售价里差 $0.54。
+  /// 留着这份数据是为了将来真要精确计费时不用再查一遍卡片。
+  usdPerSecondWithVideoRef?: Record<string, number>
   /// 参考图超过 freeCount 张之后,每多一张加钱(目前只有 MiniMax H3 这样收)
   extraImage?: { freeCount: number; usdEach: number }
 }
@@ -98,10 +113,13 @@ export const PRICING_REGISTRY: PricingEntry[] = [
     modelId: "seedance-ref",
     pricing: {
       kind: "video",
-      usdPerSecond: { "480p": 0.092, "720p": 0.199, "1080p": 0.496, "4k": 1.012 },
+      // R2V 费率卡「无视频输入」那四行(2026-08-10 从卡片截图逐行核对)
+      usdPerSecond: { "480p": 0.076, "720p": 0.162, "1080p": 0.405, "4k": 0.825 },
+      // 同一张卡的「有视频输入」四行,口径是 input + output 秒。见下面 videoRefRates 的说明
+      usdPerSecondWithVideoRef: { "480p": 0.046, "720p": 0.099, "1080p": 0.246, "4k": 0.51 },
     },
     verified: true,
-    note: "费率卡 2026-08-10「Reference-to-Video · 图片/音频参考 · 输出秒」。音频不额外收费。4K 是 480p 的 11 倍",
+    note: "R2V 费率卡逐行核对(截图,2026-08-10)。⚠️ 别拿 T2V/I2V 那张表——它贵约 21%(720p $0.199 vs $0.162)",
   },
   {
     modelId: "seedance-2.5-ref",
@@ -109,8 +127,8 @@ export const PRICING_REGISTRY: PricingEntry[] = [
       kind: "video",
       usdPerSecond: { "480p": 0.136, "720p": 0.293 },
     },
-    verified: true,
-    note: "费率卡 2026-08-10「Reference-to-Video · 图片/音频参考 · 输出秒」。只有 480p/720p 两档,和注册表一致",
+    verified: false,
+    note: "**未在 R2V 卡片上逐行核对**——这两个数来自网页摘要,而同一条路把 Seedance 2.0 给错了(拿成了 T2V 表)。请点开 R2V 页签核对",
   },
   {
     modelId: "minimax-h3-ref",
@@ -120,8 +138,8 @@ export const PRICING_REGISTRY: PricingEntry[] = [
       // 前 5 张参考图含在里面,第 6 张起每张 $0.038。我们最多允许 9 张 → 最多多花 $0.152
       extraImage: { freeCount: 5, usdEach: 0.038 },
     },
-    verified: true,
-    note: "费率卡 2026-08-10「Reference-to-Video · 图片/音频参考 · 输出秒」,已含官方价 −5%",
+    verified: false,
+    note: "**未在 R2V 卡片上逐行核对**(同上,来自网页摘要)。超额参考图 $0.038/张 也一并待核",
   },
   {
     modelId: "kling-o3-ref",
