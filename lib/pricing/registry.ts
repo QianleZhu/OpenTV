@@ -9,11 +9,23 @@
 // 1 积分 = ¥0.01(1 分钱)。这个比例沿用 lib/mock/app-data.ts 里的充值档(10000 积分 / ¥100)。
 // 内部一律整数积分,扣费时**向上取整** —— 不留小数就不会有对不上的分币。
 //
-// ## 文本为什么不计费
+// ## 文本为什么不计费(以及这个决定的真实代价)
 // 产品的成本纪律是「剧本阶段免费,反复改到满意再往下走」(见 CLAUDE.md),
-// 闸门卡在「即将花更多钱」之前。对聊天计费 = 给我们最希望用户多做的那件事装计价器,
-// 而文本占总成本不到 1%。所以文本单价照记(内部成本核算、防滥用),但 markup.text = 0,
-// 扣费恒为 0。
+// 闸门卡在「即将花更多钱」之前。对聊天计费 = 给我们最希望用户多做的那件事装计价器。
+// 所以 markup.text = 0,扣费恒为 0。
+//
+// ⚠️ **但「文本只占总成本 1%」这个说法是错的**(2026-08-10 核实真实单价后修正)。
+// 按「一轮重度 Agent 会话累计 50 万输入 + 5 万输出」估算上游成本:
+//     gpt-5.6          $3.60      ← 比一条 15 秒 720p Seedance 2.0($2.99)还贵
+//     claude-opus-5    $3.56
+//     claude-sonnet-5  $1.35
+//     gemini-3.5-flash $1.08
+//     deepseek-v4-flash $0.09     ← 比 gpt-5.6 便宜 40 倍
+// (缓存命中会把实际值拉低,所以这是上界;但量级结论不变。)
+//
+// 也就是说:**免费的是文本,不是「便宜」。** 敞口集中在 gpt-5.6 / claude-opus-5 上,
+// 而工作流的文字模型是节目级设定(Workflow.chatModel),用户可以自己选贵的那个。
+// 平台密钥真开放之后,这里要么加一道滥用兜底,要么把默认模型指向便宜的那档。
 //
 // ## 口径:一律按**公开价**记成本,账号折扣留作毛利(产品决定,2026-08-10)
 // 同一个模型页,登录与否读到的价不一样 —— 底下那句 "Logged-in users can view grouped
@@ -187,13 +199,21 @@ export const PRICING_REGISTRY: PricingEntry[] = [
     note: "费率卡 2026-08-10:1K/2K $0.126、4K $0.224。参考图另计 $0.0011/张(太小,没建模)",
   },
 
-  // ── 文本 ──(markup.text = 0,这些数字只用于内部成本核算,不扣用户积分)
-  { modelId: "gpt-5.6", pricing: { kind: "chat", usdPerMTokIn: 1.25, usdPerMTokOut: 10 }, verified: false, note: "未核实(文本不计费,只影响内部成本核算)" },
-  { modelId: "claude-opus-5", pricing: { kind: "chat", usdPerMTokIn: 5, usdPerMTokOut: 25 }, verified: false, note: "未核实(文本不计费)" },
-  { modelId: "claude-sonnet-5", pricing: { kind: "chat", usdPerMTokIn: 3, usdPerMTokOut: 15 }, verified: false, note: "未核实(文本不计费)" },
-  { modelId: "gemini-3.1-pro", pricing: { kind: "chat", usdPerMTokIn: 1.25, usdPerMTokOut: 10 }, verified: false, note: "未核实(文本不计费)" },
-  { modelId: "gemini-3.5-flash", pricing: { kind: "chat", usdPerMTokIn: 0.3, usdPerMTokOut: 2.5 }, verified: false, note: "未核实(文本不计费)" },
-  { modelId: "deepseek-v4-flash", pricing: { kind: "chat", usdPerMTokIn: 0.28, usdPerMTokOut: 0.42 }, verified: false, note: "未核实(文本不计费)" },
+  // ── 文本 ──(markup.text = 0,不扣用户积分;这些数字用于成本核算与风险评估)
+  //
+  // ⚠️ 三件没建模的事,都会让实际成本**低于**这里算出来的:
+  //   ① **缓存命中价便宜约 10 倍**(如 Opus 5 输入 $4.75 → 命中 $0.475)。多轮对话
+  //      重发历史时命中率不低,所以这里按全价算是**保守上界**。
+  //   ② **长上下文阶梯**:超过阈值单价翻倍 —— gpt-5.6 >272K、gemini-3.1-pro >200K。
+  //      这里填的是基础档,长会话会低估。
+  //   ③ 缓存写入比普通输入贵 25%。
+  // 真要精确核算得从 AI SDK 的 usage 里取分项 token 数,现在没接。
+  { modelId: "gpt-5.6", pricing: { kind: "chat", usdPerMTokIn: 4.5, usdPerMTokOut: 27 }, verified: true, note: "≤272K 档(官方 $5/$30,此处 −10%)。>272K 档翻倍:$9/$40.5" },
+  { modelId: "claude-opus-5", pricing: { kind: "chat", usdPerMTokIn: 4.75, usdPerMTokOut: 23.75 }, verified: true, note: "官方 $5/$25,此处 −5%。缓存命中 $0.475(便宜 10 倍)" },
+  { modelId: "claude-sonnet-5", pricing: { kind: "chat", usdPerMTokIn: 1.8, usdPerMTokOut: 9 }, verified: true, note: "官方 $3/$15,此处 −40%(折扣力度最大的一个)" },
+  { modelId: "gemini-3.1-pro", pricing: { kind: "chat", usdPerMTokIn: 1.865, usdPerMTokOut: 11.183 }, verified: true, note: "≤200K 档(官方 $2/$12)。>200K 档翻倍:$3.73/$16.774。联网搜索另计 $0.014/次" },
+  { modelId: "gemini-3.5-flash", pricing: { kind: "chat", usdPerMTokIn: 1.35, usdPerMTokOut: 8.1 }, verified: true, note: "官方 $1.5/$9,此处 −10%。**没有想象中便宜**:输出只比 Opus 5 低 3 倍,不是数量级差距" },
+  { modelId: "deepseek-v4-flash", pricing: { kind: "chat", usdPerMTokIn: 0.148, usdPerMTokOut: 0.295 }, verified: true, note: "全场最便宜:输出比 gpt-5.6 便宜 **91 倍**。要控文本成本就是它" },
 ]
 
 const BY_ID = new Map(PRICING_REGISTRY.map((e) => [e.modelId, e]))
