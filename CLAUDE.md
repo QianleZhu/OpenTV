@@ -289,6 +289,12 @@ docs/specs/  设计演进(2026-07-29 生产管线 spec 已按部署事实修订�
   于是线上新工作区的技巧库空了一轮。资料库那边是对的写法:种入在 `listKnowledgeDocs` 里 —— **风格/few-shots 全来自 DB 技巧正文,不在代码里**。
 - `lib/agent/skills/` 里的旧蓝图(promo_shots/comic_episode)是**早期测试品**,
   别当可复用地基;其中 SPEC 提示词常量可参考。
+- **富文本节点要自己做「外部改动 → 编辑器」的同步**:TipTap `useEditor` 的 `content`
+  只在初始化读一次,之后 `node.data` 再变编辑器也不知道。症状很有迷惑性 ——
+  侧边 Agent 调 update_node 后**标题变了、正文没变**(标题是直接渲染 `d.title`),
+  看起来像「模型只写了一半」。同步要带两道闸:正在编辑不灌(打断打字)、
+  内容一致不灌(光标被踢到末尾),且 `setContent` 要 `emitUpdate: false` 否则绕成环。
+  判断抽成 `shouldAdoptExternalContent()` 便于单测。
 - **节点工具栏那排灰按钮是「该有哪些能力」的清单,不是装饰。** 做好一个功能 = 给
   `CONFIG[kind].tools` 里对应那条加 `action`,**不要在旁边另起一个按钮**——否则同一能力
   出现两次(「音频分离」占位旁边又冒出个「提取音频」)。只有一个预设时直接执行,别给单项下拉。
