@@ -283,6 +283,14 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     spawnGroup("assetGroup")
   }
 
+  // 从资产库挑一张已有的图当这个资产的形象(常见于人物:定妆图早就存过了,不必重生成)。
+  // 和上传走同一条路 —— 落 imageUrl + 拉出资产组,于是画布上自动出现这张图的节点
+  // 并连到本脚本节点(ensureAssetNodes 里每个资产节点都有 source→本节点 的边)
+  const pickAssetImage = async (assetId: string, url: string) => {
+    await patchAssetLocal(assetId, { imageUrl: url })
+    spawnGroup("assetGroup")
+  }
+
   // 上传参考图(img2img):只回 URL,不改 imageUrl
   const uploadRef = async (file: File) => {
     const r = await uploadMedia(projectId, file)
@@ -781,6 +789,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
 
       {open && (
         <ScriptWorkbench
+          projectId={projectId}
           data={wbData}
           onClose={() => setOpen(false)}
           onChange={(patch) =>
@@ -789,6 +798,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
           onPatchAsset={(assetId, patch) => void patchAssetLocal(assetId, patch)}
           onGenerateAsset={generateAsset}
           onUploadAsset={uploadAsset}
+          onPickAssetImage={pickAssetImage}
           onUploadRef={uploadRef}
           onAddAsset={addAssetHandler}
           onDeleteAsset={deleteAssetHandler}

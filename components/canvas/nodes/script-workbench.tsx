@@ -8,10 +8,11 @@
 
 import { Fragment, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { ArrowRight, Check, ChevronLeft, Image as ImageIcon, Loader2, Plus, Sparkles, Trash2, Upload, X, ZoomIn } from "lucide-react"
+import { ArrowRight, Check, ChevronLeft, FolderOpen, Image as ImageIcon, Loader2, Plus, Sparkles, Trash2, Upload, X, ZoomIn } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { modelOptions } from "@/lib/ai/model-registry"
 import { SHOT_SIZES, type AssetKind, type ScriptAsset, type ScriptData, type Shot } from "@/lib/script/types"
+import { AssetLibrary } from "../asset-library"
 import { HighlightArea } from "./highlight-area"
 import { Dropdown } from "./dropdown"
 
@@ -61,23 +62,28 @@ export type AssetActions = {
   onPatchAsset: (assetId: string, patch: Partial<ScriptAsset>) => void
   onGenerateAsset: (assetId: string, opts?: { model?: string; prompt?: string; refImages?: string[] }) => Promise<void>
   onUploadAsset: (assetId: string, file: File) => Promise<void>
+  /// 从资产库挑一张已有的图当形象(不重新生成、不上传)
+  onPickAssetImage: (assetId: string, url: string) => Promise<void>
   onUploadRef: (file: File) => Promise<string>
   onAddAsset: (kind: AssetKind) => Promise<string>
   onDeleteAsset: (assetId: string) => Promise<void>
 }
 
 export function ScriptWorkbench({
+  projectId,
   data,
   onClose,
   onChange,
   onPatchAsset,
   onGenerateAsset,
   onUploadAsset,
+  onPickAssetImage,
   onUploadRef,
   onAddAsset,
   onDeleteAsset,
   onComposeShot,
 }: {
+  projectId: string
   data: ScriptData
   onClose: () => void
   onChange: (patch: Partial<ScriptData>) => void
@@ -234,6 +240,7 @@ export function ScriptWorkbench({
         )}
         {stage === 2 && (
           <AssetGrid
+            projectId={projectId}
             assets={assets}
             shots={shots}
             busy={assetBusy}
@@ -252,6 +259,7 @@ export function ScriptWorkbench({
             onPatchAsset={onPatchAsset}
             onGenerateAsset={onGenerateAsset}
             onUploadAsset={onUploadAsset}
+            onPickAssetImage={onPickAssetImage}
             onUploadRef={onUploadRef}
             onAddAsset={onAddAsset}
             onDeleteAsset={onDeleteAsset}
@@ -759,6 +767,7 @@ function DialogueEditor({
 
 /* ── 阶段2:资产(人物/场景/道具)—— 卡片选中 → 抽屉(AI 生图 / 上传 / 编辑) ── */
 function AssetGrid({
+  projectId,
   assets,
   shots,
   busy,
@@ -769,10 +778,12 @@ function AssetGrid({
   onPatchAsset,
   onGenerateAsset,
   onUploadAsset,
+  onPickAssetImage,
   onUploadRef,
   onAddAsset,
   onDeleteAsset,
 }: {
+  projectId: string
   assets: ScriptAsset[]
   shots: Shot[]
   busy: Set<string>
@@ -856,6 +867,10 @@ function AssetGrid({
           onPatch={(p) => saveAsset(editingAsset.id, p)}
           onGenerate={(opts) => runAsset(editingAsset.id, () => onGenerateAsset(editingAsset.id, opts))}
           onUpload={(f) => runAsset(editingAsset.id, () => onUploadAsset(editingAsset.id, f))}
+          onPickFromLibrary={(url) =>
+            runAsset(editingAsset.id, () => onPickAssetImage(editingAsset.id, url))
+          }
+          projectId={projectId}
           onUploadRef={onUploadRef}
           onError={setErr}
         />
@@ -1265,21 +1280,25 @@ function AssetCard({
 
 /* 编辑抽屉:形象(生成/上传)+ 模型(组件下拉)+ 参考图(img2img)+ 名称 + 生图提示词 */
 function AssetDrawer({
+  projectId,
   asset,
   busy,
   onClose,
   onPatch,
   onGenerate,
   onUpload,
+  onPickFromLibrary,
   onUploadRef,
   onError,
 }: {
+  projectId: string
   asset: ScriptAsset
   busy: boolean
   onClose: () => void
   onPatch: (patch: Partial<ScriptAsset>) => void
   onGenerate: (opts: { model?: string; prompt?: string; refImages?: string[] }) => void
   onUpload: (f: File) => void
+  onPickFromLibrary: (url: string) => void
   onUploadRef: (f: File) => Promise<string>
   onError: (msg: string) => void
 }) {
@@ -1289,6 +1308,7 @@ function AssetDrawer({
   const [model, setModel] = useState(IMAGE_MODELS[0]?.value)
   const [refs, setRefs] = useState<string[]>([])
   const [refBusy, setRefBusy] = useState(false)
+  const [library, setLibrary] = useState(false)
   const dirty = name !== asset.name || prompt !== (asset.imagePrompt ?? "")
 
   const addRef = async (f: File) => {
@@ -1352,6 +1372,14 @@ function AssetDrawer({
                 {asset.imageUrl ? "重新生成" : "生成图片"}
               </button>
               <Dropdown value={model} options={IMAGE_MODELS} disabled={busy} onChange={setModel} />
+              <button
+                onClick={() => setLibrary(true)}
+                disabled={busy}
+                className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-ink disabled:opacity-40"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                资产库
+              </button>
               <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-ink">
                 <Upload className="h-3.5 w-3.5" />
                 上传
@@ -1441,6 +1469,15 @@ function AssetDrawer({
 
       {zoom && asset.imageUrl && (
         <Lightbox src={asset.imageUrl} alt={asset.name} onClose={() => setZoom(false)} />
+      )}
+
+      {library && (
+        <AssetLibrary
+          projectId={projectId}
+          onClose={() => setLibrary(false)}
+          onAdd={() => {}} // pick 模式下走不到
+          pick={{ kinds: ["image"], label: "用它", onPick: onPickFromLibrary }}
+        />
       )}
     </>
   )
