@@ -2,7 +2,14 @@
 // duration 直接下发 shot.duration(4–15,schema 已锁);服务端专用。
 
 import { getConfiguredProvider } from "@/lib/ai/providers/registry"
-import { resolveModelId } from "@/lib/ai/model-registry"
+import {
+  resolveVideoAspectRatio,
+  resolveVideoProviderId,
+  resolveVideoQuality,
+  resolveVideoSelection,
+  videoDurationRange,
+  videoReferenceLimits,
+} from "@/lib/ai/model-registry"
 import { storageKeys } from "@/lib/storage/keys"
 import { anchorPrompt, collectAssetRefs, refUrls } from "./refs"
 import type { ScriptAsset, Shot } from "./types"
@@ -10,7 +17,8 @@ import type { ScriptAsset, Shot } from "./types"
 /// 通用生视频参数(独立视频节点 / 分镜视频共用)
 export type VideoGenParams = {
   prompt: string
-  model?: string // 规范 ID(seedance-ref / seedance-i2v / kling-o3-ref)
+  model?: string
+  mode?: "t2v" | "ref"
   imageUrls?: string[]
   /// 参考视频(参考图生视频模型专属):运镜 / 动作 / 剪辑节奏的来源
   videoUrls?: string[]
@@ -32,18 +40,30 @@ export async function generateVideo(
 ): Promise<string> {
   const gateway = getConfiguredProvider()?.gateway()
   if (!gateway) throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 API Key")
-  const model = resolveModelId("video", params.model ?? "seedance-ref")
+  const modelId = resolveVideoSelection(params.model, params.quality)
+  const [minSec, maxSec] = videoDurationRange(modelId)
+  const textOnly = params.mode === "t2v"
+  const imageUrls = textOnly ? [] : (params.imageUrls ?? [])
+  const videoUrls = textOnly ? [] : (params.videoUrls ?? [])
+  const audioUrls = textOnly ? [] : (params.audioUrls ?? [])
+  const limits = videoReferenceLimits(modelId)
+  if (!textOnly && !imageUrls.length && !videoUrls.length && !(limits.audioOnly && audioUrls.length)) {
+    throw new Error(limits.audioOnly ? "请添加参考图片、视频或音频" : "请添加参考图片或视频")
+  }
+  if (imageUrls.length > limits.images || videoUrls.length > limits.videos || audioUrls.length > limits.audio) {
+    throw new Error(`所选模型最多支持 ${limits.images} 张参考图、${limits.videos} 段参考视频和 ${limits.audio} 段参考音频`)
+  }
+
+  // 服务端与画布共用模型约束，实际发送与积分报价使用同一分辨率和时长。
   const taskId = await gateway.createVideoTask({
     prompt: params.prompt,
-    imageUrls: params.imageUrls ?? [],
-    model,
-    // 参考视频/音频:网关早就支持(evolink.ts 会发 video_urls / audio_urls),
-    // 之前一直没有调用方传过——音频节点接进来后这条通路才真正被用上
-    ...(params.videoUrls?.length ? { videoUrls: params.videoUrls } : {}),
-    ...(params.audioUrls?.length ? { audioUrls: params.audioUrls } : {}),
-    durationSec: Math.min(15, Math.max(4, Math.round(params.durationSec ?? 5))),
-    aspectRatio: params.aspectRatio ?? "16:9",
-    ...(params.quality ? { quality: params.quality } : {}),
+    imageUrls,
+    model: resolveVideoProviderId(modelId, params.mode),
+    videoUrls,
+    audioUrls,
+    durationSec: Math.min(maxSec, Math.max(minSec, Math.round(params.durationSec ?? 5))),
+    aspectRatio: resolveVideoAspectRatio(modelId, params.aspectRatio),
+    quality: resolveVideoQuality(modelId, params.quality),
     generateAudio: params.generateAudio ?? true,
   })
   await onTask?.(taskId)
@@ -53,6 +73,7 @@ export async function generateVideo(
   return persistVideo(projectId, url)
 }
 
+/// 编译分镜中的资产引用，再用选定的视频模型提交生成。
 export async function generateShotVideo(
   projectId: string,
   input: {
@@ -69,14 +90,15 @@ export async function generateShotVideo(
   const prompt = input.shot.videoPrompt?.trim()
   if (!prompt) throw new Error("该分镜还没有视频运动提示词,请先在阶段3 合成")
 
-  // @资产名 → 按模型语法的引用 token(Seedance @imageN / Kling <<<image_N>>>),按出现顺序锚定参考图
+  // 先解析旧视频模型，确保提示词使用真正提交的模型的参考写法。
+  const model = resolveVideoSelection(input.model, input.quality)
   const refs = collectAssetRefs(prompt, input.assets)
   return generateVideo(
     projectId,
     {
-      prompt: anchorPrompt(prompt, refs, input.model ?? "seedance-ref"),
+      prompt: anchorPrompt(prompt, refs, model),
       imageUrls: refUrls(refs),
-      model: input.model,
+      model,
       durationSec: input.durationSec ?? input.shot.duration ?? 5,
       aspectRatio: input.aspectRatio,
       quality: input.quality,
@@ -95,7 +117,8 @@ export async function persistVideo(projectId: string, url: string): Promise<stri
     const body = new Uint8Array(await res.arrayBuffer())
     const { uploadBuffer } = await import("@/lib/storage/upload")
     const key = storageKeys.projectAsset(projectId, `shot-${crypto.randomUUID()}.mp4`)
-    return uploadBuffer(key, body, { contentType, acl: "public-read" })
+    // 等待 OSS 写入，让异步拒绝也能走下方的临时链接兜底。
+    return await uploadBuffer(key, body, { contentType, acl: "public-read" })
   } catch (e) {
     console.warn("[shot-video] 转存 OSS 失败,回落临时 URL", e)
     return url

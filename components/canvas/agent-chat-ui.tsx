@@ -365,7 +365,7 @@ function ReasoningBlock({ text, streaming }: { text: string; streaming: boolean 
 function ReasoningWithheld() {
   return (
     <div
-      title="模型已启用深度思考(思考签名可证),但当前供应商未返回思考正文。想查看完整思考过程,可切换到 DeepSeek V4 Pro 或 Gemini 3.1 Pro。"
+      title="模型已启用深度思考(思考签名可证),但当前供应商未返回思考正文。想查看完整思考过程,可切换到 DeepSeek V4.1 Flash 或 Gemini 3.8 Flash。"
       className="my-2 flex w-fit cursor-help items-center gap-2 py-1 text-[13px] font-medium text-muted-foreground transition-colors hover:text-ink"
     >
       <Brain className="h-4 w-4 shrink-0 opacity-80" />

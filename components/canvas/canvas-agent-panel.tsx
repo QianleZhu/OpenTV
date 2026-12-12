@@ -31,13 +31,12 @@ import {
 import { contractFor } from "./nodes/agent-contract"
 import { useToast } from "@/components/ui/toast"
 import { DEFAULT_AGENT_CONFIG, type AgentConfigData } from "@/lib/agent/config"
-import { chatModelLabel, chatModelVision } from "@/lib/ai/model-registry"
+import { chatModelLabel, chatModelVision, resolveCanonicalModel } from "@/lib/ai/model-registry"
 import { useSession } from "@/lib/auth-client"
 import { BrandMark } from "@/components/brand-mark"
 import { cn } from "@/lib/utils"
 import { skillCategoryLabel, skillCategoryOrder } from "@/lib/skills/categories"
 import {
-  CHAT_MODELS,
   useStickToBottom,
   MessageRow,
   ModelMenu,
@@ -96,7 +95,7 @@ export function CanvasAgentPanel({
 }) {
   const toast = useToast()
   const [input, setInput] = useState("")
-  const [model, setModel] = useState(CHAT_MODELS[0]?.value ?? "gpt-5.6")
+  const [model, setModel] = useState(() => resolveCanonicalModel("chat"))
   const [thinking, setThinking] = useState(true)
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [uploadError, setUploadError] = useState<string | null>(null)
@@ -333,7 +332,7 @@ export function CanvasAgentPanel({
       .then((p: { config: AgentConfigData }) => {
         if (!alive) return
         setAgentConfig(p.config)
-        if (p.config.model) setModel(p.config.model)
+        if (p.config.model) setModel(resolveCanonicalModel("chat", p.config.model))
         setThinking(p.config.thinking)
       })
       .catch(() => {})
@@ -757,7 +756,7 @@ export function CanvasAgentPanel({
               静默无反应比报错更糟:他会一直点 */}
           {visionBlocked && (
             <p className="mb-2 text-[10px] text-muted-foreground">
-              {chatModelLabel(model)} 看不到图片，换 Gemini / GPT / Claude
+              {chatModelLabel(model)} 看不到图片，请选择支持图片输入的模型
             </p>
           )}
 
@@ -952,7 +951,7 @@ function NodeRefChip({
           className="flex items-center justify-center transition-opacity hover:opacity-70 disabled:cursor-not-allowed disabled:opacity-40"
           title={
             !visionOk
-              ? "当前文字模型读不了图片,附画面这条路走不通 —— 换成 Gemini / GPT / Claude 系再试"
+              ? "请选择支持图片输入的模型来读取画面"
               : mediaOn
                 ? "画面附带:开——参考图 + 产出交给模型(视频抽关键帧)。发送后自动关闭"
                 : "画面附带:关(默认)——不传图。点击开启:把参考图和产出交给模型,会多花视觉 token"

@@ -132,7 +132,7 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
     nodeContext: typeof body?.nodeContext === "string" ? body.nodeContext.slice(0, 6000) : undefined,
   })
 
-  // 模型选择:前端传规范 ID(gpt-5.6/claude-opus-5/gemini-3.1-pro…);getAgentModel 内部
+  // 模型选择:前端传模型注册表中的规范 ID;getAgentModel 内部
   // 按模型族分派到对应原生 SDK。思考开关仅对 reasoning=optional 的模型下发 thinking;
   // 思考内容由各族 SDK 映射为 reasoning parts,下面 sendReasoning 随流下发,前端折叠展示。
   const thinking =
@@ -142,12 +142,11 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
         : "enabled"
       : undefined
 
-  // 温度仅在「非思考」时下发:思考型(尤其 Claude extended thinking)要求 temperature=1,下发自定义会 400
+  // 思考模式使用供应商默认采样参数。
   const useTemperature = config.temperature !== 1 && thinking !== "enabled"
 
   // 联网:两道门都要过 —— 用户在配置里开了「联网搜索」,且这个模型真支持
-  //(注册表的 webSearch 是实测填的)。搜索工具由供应商服务端执行,不是我们实现的 tool,
-  // 所以不在 buildAgentTools 里,而是在这里 merge 进去;OpenAI 族还要换到 Responses 口。
+  // 联网工具由 Gemini 原生端点执行，这里与项目自己的工具一并交给 SDK。
   const wantSearch = config.tools.includes("web_search")
   const searchTools = getAgentWebSearchTools(body?.model, wantSearch)
   const searchOn = Object.keys(searchTools).length > 0
@@ -162,7 +161,7 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
   //(Duplicate item found with id …)。踩过两种:推理项 rs_…、正文项 msg_…,
   // 都挂在 part 的 providerMetadata.openai.itemId 上。
   // 没有 id 的 item 不可能「重复」,所以剥掉是彻底的修法,而不是逐个 id 去重。
-  // 只对 Responses 这条路做 —— 别动 Claude 的签名思考块(工具循环里必须原样带回)。
+  // 历史消息可能来自旧协议，保留 SDK 在多轮工具调用中需要的非 OpenAI 元数据。
   const historyForModel = searchOn ? messages.map(stripProviderItemIds) : messages
   const modelMessages = await convertToModelMessages(historyForModel, {
     ignoreIncompleteToolCalls: true,

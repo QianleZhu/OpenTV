@@ -92,10 +92,14 @@ export function PricingManager({ initial }: { initial: Initial }) {
   function feelFor(m: ModelRow, f: Field): string | null {
     const tier = f.key.split(".").pop()
     if (m.kind === "video") {
-      const q = quoteVideo(table, { modelId: m.modelId, durationSec: 15, quality: tier })
-      return q ? `15 秒 = ${q.credits.toLocaleString("zh-CN")} 积分 ≈ ¥${(q.credits * 0.01).toFixed(2)}` : null
+      const hasVideoRef = f.key.includes(".usdPerSecondWithVideoRef.")
+      const q = quoteVideo(table, {
+        modelId: m.modelId, durationSec: 15, quality: tier, refVideoSeconds: hasVideoRef ? 15 : undefined,
+      })
+      const sample = hasVideoRef ? "输出 15 秒 + 参考 15 秒" : "15 秒"
+      return q ? `${sample} = ${q.credits.toLocaleString("zh-CN")} 积分 ≈ ¥${(q.credits * 0.01).toFixed(2)}` : null
     }
-    if (m.kind === "image") {
+    if (m.kind === "image" && tier !== "usdPerRefImage") {
       const q = quoteImage(table, { modelId: m.modelId, tier })
       return q ? `每张 = ${q.credits.toLocaleString("zh-CN")} 积分 ≈ ¥${(q.credits * 0.01).toFixed(2)}` : null
     }

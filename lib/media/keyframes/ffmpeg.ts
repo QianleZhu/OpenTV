@@ -76,18 +76,29 @@ export function ffmpegBinary(): string {
 }
 
 /// 跑一次 ffmpeg(失败时把 stderr 尾部带进错误信息,便于定位)
-export function runFfmpeg(args: string[]): Promise<void> {
-  return run(ffmpegBinary(), args)
+export async function runFfmpeg(args: string[]): Promise<void> {
+  await run(ffmpegBinary(), args)
 }
 
-function run(bin: string, args: string[]): Promise<void> {
+/// 只读容器元数据取得视频时长；不解码画面，也不使用客户端填报的秒数扣费。
+export async function readVideoDuration(videoPath: string): Promise<number> {
+  const info = await run(ffmpegBinary(), ["-hide_banner", "-i", videoPath, "-map", "0:v:0", "-t", "0", "-c", "copy", "-f", "null", "-"])
+  const duration = /Duration:\s*(\d+):(\d+):([\d.]+)/.exec(info)
+  if (!duration) throw new Error("无法读取参考视频时长")
+  const seconds = Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3])
+  if (!(seconds > 0)) throw new Error("参考视频时长必须大于 0")
+  return seconds
+}
+
+/// 运行 FFmpeg，并保留容器元数据和出错信息。
+function run(bin: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"] })
     let stderr = ""
     child.stderr.on("data", (d) => (stderr += String(d)))
     child.on("error", reject)
     child.on("close", (code) =>
-      code === 0 ? resolve() : reject(new Error(`ffmpeg 退出码 ${code}:${stderr.slice(-400)}`)),
+      code === 0 ? resolve(stderr) : reject(new Error(`ffmpeg 退出码 ${code}:${stderr.slice(-400)}`)),
     )
   })
 }

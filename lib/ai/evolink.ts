@@ -5,6 +5,7 @@
 
 import { currentAiCredentials, requireAiCredentials } from "./credentials"
 import type { AiGateway, ChatMessage } from "./gateway"
+import { canonicalFromProviderId, resolveImageResolution, resolveModelId } from "./model-registry"
 
 export type EvolinkFetch = (
   url: string,
@@ -17,7 +18,7 @@ export type EvolinkClientConfig = {
   apiKey: string
   /// 图像/视频/任务管理的基址(默认 https://api.evolink.ai)
   baseUrl?: string
-  /// 文本模型的基址(官方推荐 direct 直连,默认 https://direct.evolink.ai)
+  /// 同步 Chat Completions 的基址(默认 https://api.evolink.ai)
   chatBaseUrl?: string
   chatModel?: string
   fetchImpl?: EvolinkFetch
@@ -48,9 +49,8 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
   }
   // 用 || 而非 ??:.env.example 的占位是空字符串,必须一并回落默认值
   const baseUrl = (config.baseUrl || "https://api.evolink.ai").replace(/\/$/, "")
-  const chatBaseUrl = (config.chatBaseUrl || "https://direct.evolink.ai").replace(/\/$/, "")
-  // gpt-5.1 已下掉(被 5.6 取代),兜底跟着换 —— 留着旧 id 会在没配 chatModel 时打到不存在的模型
-  const chatModel = config.chatModel || "gpt-5.6-sol"
+  const chatBaseUrl = (config.chatBaseUrl || "https://api.evolink.ai").replace(/\/$/, "")
+  const chatModel = config.chatModel || resolveModelId("chat", undefined)
   const fetchImpl: EvolinkFetch = config.fetchImpl ?? fetch
   const pollIntervalMs = config.pollIntervalMs ?? 3000
 
@@ -93,7 +93,7 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
               : {}),
           }),
         },
-        chatBaseUrl, // 文本模型走 direct 直连(官方推荐)
+        chatBaseUrl,
       )) as { choices?: { message?: { content?: string } }[] }
 
       const content = body.choices?.[0]?.message?.content
@@ -103,7 +103,7 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
       return content
     },
 
-    /// 提交生图任务(model 可选:gpt-image-2 / nano banana / seedream 等),返回 taskId
+    /// 提交生图任务。启用的生图模型都用 quality 指定分辨率。
     async createImageTask(params: {
       prompt: string
       model?: string
@@ -112,24 +112,20 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
       resolution?: string // 输出分辨率:1K / 2K / 4K(仅 size 为比例时生效)
       imageUrls?: string[]
     }): Promise<string> {
-      const model = params.model ?? "gpt-image-2"
-      // 画质档(1K/2K/4K)的请求字段随模型不同:Gemini(nano-banana-pro)用 quality;
-      // gpt-image-2 用 resolution(其 quality 是 low/med/high,另一轴)。
-      const resIsGemini = model.includes("gemini")
+      const model = params.model ?? resolveModelId("image", undefined)
+      const canonicalId = canonicalFromProviderId("image", model)
+      const quality = canonicalId
+        ? resolveImageResolution(canonicalId, params.resolution ?? (canonicalId === "nano-banana-3" ? "1K" : "2K"))
+        : params.quality
       const body = (await request("/v1/images/generations", {
         method: "POST",
         body: JSON.stringify({
           model,
           prompt: params.prompt,
           ...(params.size ? { size: params.size } : {}),
-          ...(resIsGemini
-            ? params.resolution
-              ? { quality: params.resolution } // Gemini:画质档写入 quality
-              : {}
-            : {
-                ...(params.quality ? { quality: params.quality } : {}), // gpt-image-2 渲染质量
-                ...(params.resolution ? { resolution: params.resolution } : {}), // gpt-image-2 画质档
-              }),
+          ...(quality ? { quality } : {}),
+          // 调试脚本可直接传未登记的上游模型，继续使用该模型原本的字段。
+          ...(!canonicalId && params.resolution ? { resolution: params.resolution } : {}),
           // 图生图:传参考图 url(与参考图生视频同一约定的字段名 image_urls)
           ...(params.imageUrls && params.imageUrls.length > 0
             ? { image_urls: params.imageUrls }
@@ -186,7 +182,7 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
       // 同端点、靠 model 区分,但**各家吃的字段不一样**,差异收敛在这儿(和 createImageTask 同一做法)。
       // MiniMax H3:quality 只认 768p / 2k(UI 给的是 480p/720p/1080p,得映射),
       //             而且它的字段表里**没有 generate_audio** —— 硬塞会被拒。
-      const model = params.model ?? "seedance-2.0-image-to-video"
+      const model = params.model ?? resolveModelId("video", undefined)
       const isMiniMax = model.startsWith("minimax")
       const quality = isMiniMax
         ? params.quality === "1080p" || params.quality === "2k"
@@ -199,7 +195,7 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
         body: JSON.stringify({
           model,
           prompt: params.prompt,
-          image_urls: params.imageUrls,
+          ...(params.imageUrls.length ? { image_urls: params.imageUrls } : {}),
           ...(params.videoUrls && params.videoUrls.length > 0 ? { video_urls: params.videoUrls } : {}),
           ...(params.audioUrls && params.audioUrls.length > 0 ? { audio_urls: params.audioUrls } : {}),
           ...(params.durationSec !== undefined ? { duration: params.durationSec } : {}),

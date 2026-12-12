@@ -12,7 +12,7 @@ export const maxDuration = 300
 
 export const POST = withProjectAi(async (request, { projectId }) => {
   const body = (await request.json().catch(() => null)) as
-    | { nodeId?: string; assetId?: string; prompt?: string; model?: string; imageUrls?: string[] }
+    | { nodeId?: string; assetId?: string; prompt?: string; model?: string; imageUrls?: string[]; size?: string; resolution?: string }
     | null
   const nodeId = body?.nodeId?.trim()
   const assetId = body?.assetId?.trim()
@@ -34,6 +34,8 @@ export const POST = withProjectAi(async (request, { projectId }) => {
       {
         prompt,
         model: body?.model,
+        size: body?.size,
+        resolution: body?.resolution,
         imageUrls: Array.isArray(body?.imageUrls) ? body.imageUrls : undefined,
       },
       // 任务创建成功即持久化 taskId(resolve 对账用,约定见 video 路由)

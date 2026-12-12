@@ -10,7 +10,7 @@ import { ImageIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { ASPECT_SIZE, type ShowSettings, type VideoDoc } from "@/lib/video-dsl/schema"
 import { STYLE_PACK_SPECS } from "@/lib/video-dsl/style-packs"
-import { modelOptions } from "@/lib/ai/model-registry"
+import { modelOptions, resolveCanonicalModel } from "@/lib/ai/model-registry"
 import { ExportButton } from "./export-button"
 
 /// 文字模型选项来自注册表(和画布侧同一个来源)。规范 ID 存节目设定,运行时解析成供应商 ID。
@@ -84,7 +84,7 @@ export function ShowSettingsPanel({
           </Row>
           <Row label="文字模型(对话 + 剧本共用)">
             <select
-              value={show.chatModel || CHAT_MODELS[0]?.value || ""}
+              value={resolveCanonicalModel("chat", show.chatModel)}
               onChange={(e) => onShowChange({ chatModel: e.target.value })}
               className="w-full rounded-md border border-border bg-paper px-2 py-1.5 text-[11px] text-ink outline-none transition-colors focus:border-vermilion"
             >

@@ -16,7 +16,7 @@ import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { Check, Copy, Download, Loader2, RotateCcw, ScanText, Send, Video } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { videoInputModelOptions } from "@/lib/ai/model-registry"
+import { resolveCanonicalModel, videoInputModelOptions } from "@/lib/ai/model-registry"
 import {
   DEFAULT_TEMPLATE_KEY,
   findScriptTemplate,
@@ -70,7 +70,8 @@ export const VideoScriptNode = memo(function VideoScriptNode({ id, data, selecte
   const videoName = linked?.name ?? d.sourceName
 
   const models = videoInputModelOptions()
-  const model = models.some((m) => m.value === d.model) ? d.model! : models[0]?.value
+  const savedModel = resolveCanonicalModel("chat", d.model)
+  const model = models.some((m) => m.value === savedModel) ? savedModel : models[0]?.value
   const templates = scriptTemplateOptions()
   const templateKey = d.template ?? DEFAULT_TEMPLATE_KEY
   const template = findScriptTemplate(templateKey)

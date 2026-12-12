@@ -63,10 +63,10 @@ describe("createImageTask", () => {
       expect(url).toBe("https://api.test/v1/images/generations")
       const body = JSON.parse(String(init?.body))
       expect(body).toMatchObject({
-        model: "gpt-image-2",
+        model: "doubao-seedream-5.0-flash",
         prompt: "一只在下棋的猫",
         size: "720x1280",
-        quality: "high",
+        quality: "2K",
       })
       return jsonResponse({ id: "task-1", status: "pending" })
     })
@@ -74,7 +74,7 @@ describe("createImageTask", () => {
     const taskId = await client(fetchImpl).createImageTask({
       prompt: "一只在下棋的猫",
       size: "720x1280",
-      quality: "high",
+      resolution: "2K",
     })
     expect(taskId).toBe("task-1")
   })
@@ -122,7 +122,7 @@ describe("createVideoTask", () => {
       expect(url).toBe("https://api.test/v1/videos/generations")
       const body = JSON.parse(String(init?.body))
       expect(body).toMatchObject({
-        model: "seedance-2.0-image-to-video",
+        model: "seedance-2.0-mini-reference-to-video",
         prompt: "镜头缓慢推进",
         image_urls: ["https://oss.test/frame.png"],
         duration: 8,
@@ -192,9 +192,9 @@ describe("createEvolinkClient", () => {
 
   it("falls back to defaults when baseUrl/chatModel are empty strings (.env placeholders)", async () => {
     const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
-      // chat 默认走 direct 直连
-      expect(url).toBe("https://direct.evolink.ai/v1/chat/completions")
-      expect(JSON.parse(String(init?.body)).model).toBe("gpt-5.6-sol")
+      // 默认模型的 Chat Completions 使用文档中的网关基址
+      expect(url).toBe("https://api.evolink.ai/v1/chat/completions")
+      expect(JSON.parse(String(init?.body)).model).toBe("doubao-seed-2-1-lite")
       return jsonResponse({
         choices: [{ message: { role: "assistant", content: "ok" } }],
       })

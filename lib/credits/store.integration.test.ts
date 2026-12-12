@@ -56,18 +56,18 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
 
     const { quote } = await chargeForVideo({
       userId,
-      modelId: "seedance-ref",
+      modelId: "seedance-2.0-mini-ref",
       durationSec: 15,
       quality: "720p",
       requestId: `it-${userId}-1`,
     })
-    expect(quote.credits).toBe(3224) // 和单测里钉的是同一个数
-    expect(await getBalance(userId)).toBe(5000 - 3224)
+    expect(quote.credits).toBe(648) // 和单测里钉的是同一个数
+    expect(await getBalance(userId)).toBe(5000 - 648)
 
     const { rows } = await listLedger({ userId })
     expect(rows.map((r) => r.kind)).toEqual(["spend", "grant"]) // 倒序
-    expect(rows[0].balanceAfter).toBe(5000 - 3224)
-    // 计价明细快照留住了,半年后还能解释这 3224 是怎么来的
+    expect(rows[0].balanceAfter).toBe(5000 - 648)
+    // 计价明细快照留住了,半年后还能解释这 648 是怎么来的
     expect(rows[0].detail).toMatchObject({ kind: "video", durationSec: 15, quality: "720p" })
   })
 
@@ -77,13 +77,13 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
     const userId = await makeUser("race")
 
     // 正好够一笔 15 秒 720p 的 Seedance 2.0
-    await grantCredits({ userId, amount: 3224 })
+    await grantCredits({ userId, amount: 648 })
 
     const results = await Promise.allSettled(
       Array.from({ length: 10 }, (_, i) =>
         chargeForVideo({
           userId,
-          modelId: "seedance-ref",
+          modelId: "seedance-2.0-mini-ref",
           durationSec: 15,
           quality: "720p",
           requestId: `it-${userId}-race-${i}`, // 各自不同的幂等键,所以拦住它们的只能是余额
@@ -107,7 +107,7 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
     await grantCredits({ userId, amount: 5000 })
 
     const requestId = `it-${userId}-same`
-    const opts = { userId, modelId: "seedance-ref", durationSec: 10, quality: "480p", requestId }
+    const opts = { userId, modelId: "seedance-2.0-mini-ref", durationSec: 10, quality: "480p", requestId }
     const a = await chargeForVideo(opts)
     const b = await chargeForVideo(opts)
 
@@ -143,17 +143,17 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
     await expect(
       chargeForVideo({
         userId,
-        modelId: "seedance-ref",
+        modelId: "seedance-2.0-mini-ref",
         durationSec: 15,
         quality: "720p",
         requestId: `it-${userId}-broke`,
       }),
-    ).rejects.toMatchObject({ needed: 3224, balance: 0 })
+    ).rejects.toMatchObject({ needed: 648, balance: 0 })
 
     await expect(
       chargeForVideo({
         userId,
-        modelId: "seedance-ref",
+        modelId: "seedance-2.0-mini-ref",
         durationSec: 15,
         quality: "720p",
         requestId: `it-${userId}-broke2`,
@@ -182,15 +182,15 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
     const userId = await makeUser("text")
     await grantCredits({ userId, amount: 10_000 })
 
-    // 0.5×$4.5 + 0.05×$27 = $3.60 → ×7.2 = ¥25.92 → ×1.5 = ¥38.88 → 3888 积分
+    // 豆包输入与输出合计 $0.0709，积分按文本倍率向上取整。
     const r = await settleTextUsage({
       userId,
-      modelId: "gpt-5.6",
+      modelId: "doubao-seed-2-1-lite",
       tokensIn: 500_000,
       tokensOut: 50_000,
     })
-    expect(r).toMatchObject({ credits: 3888, shortfall: 0 })
-    expect(await getBalance(userId)).toBe(10_000 - 3888)
+    expect(r).toMatchObject({ credits: 77, shortfall: 0 })
+    expect(await getBalance(userId)).toBe(10_000 - 77)
 
     const { rows } = await listLedger({ userId })
     expect(rows[0].detail).toMatchObject({ kind: "text", tokensIn: 500_000, tokensOut: 50_000 })
@@ -199,21 +199,21 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
   it("**文本余额不够时扣到 0 为止,不抛错** —— 回复已经发出去了,报错没意义", async () => {
     const { grantCredits, settleTextUsage, getBalance, listLedger } = await import("./store")
     const userId = await makeUser("textshort")
-    await grantCredits({ userId, amount: 100 }) // 远不够
+    await grantCredits({ userId, amount: 10 }) // 余额不足
 
     const r = await settleTextUsage({
       userId,
-      modelId: "gpt-5.6",
+      modelId: "doubao-seed-2-1-lite",
       tokensIn: 500_000,
       tokensOut: 50_000,
     })
-    expect(r).toMatchObject({ credits: 100, shortfall: 3788 })
+    expect(r).toMatchObject({ credits: 10, shortfall: 67 })
     expect(await getBalance(userId)).toBe(0) // 扣干净,但不为负
 
     // 欠的那部分留了痕:将来要追回或做风控都有据可查
     const { rows } = await listLedger({ userId })
-    expect(rows[0].detail).toMatchObject({ shortfall: 3788 })
-    expect(rows[0].note).toContain("3788")
+    expect(rows[0].detail).toMatchObject({ shortfall: 67 })
+    expect(rows[0].note).toContain("67")
   })
 
   it("文本倍率为 0(回到「文本免费」)时不写流水", async () => {
@@ -228,7 +228,7 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
       update: { value: 0 },
     })
     try {
-      const r = await settleTextUsage({ userId, modelId: "gpt-5.6", tokensIn: 500_000, tokensOut: 50_000 })
+      const r = await settleTextUsage({ userId, modelId: "doubao-seed-2-1-lite", tokensIn: 500_000, tokensOut: 50_000 })
       expect(r).toBeNull()
       expect(await getBalance(userId)).toBe(10_000)
       const { rows } = await listLedger({ userId })
@@ -256,7 +256,7 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
     const requestId = `it-${userId}-task`
     const { quote, ledgerId } = await chargeForVideo({
       userId,
-      modelId: "seedance-ref",
+      modelId: "seedance-2.0-mini-ref",
       durationSec: 10,
       quality: "480p",
       requestId,
@@ -330,17 +330,17 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
 
     await chargeForVideo({
       userId,
-      modelId: "seedance-ref",
+      modelId: "seedance-2.0-mini-ref",
       durationSec: 15,
       quality: "720p",
       requestId: `it-${userId}-u1`,
     })
-    await chargeForImage({ userId, modelId: "gpt-image-2", requestId: `it-${userId}-u2` })
-    await settleTextUsage({ userId, modelId: "gpt-5.6", tokensIn: 500_000, tokensOut: 50_000 })
+    await chargeForImage({ userId, modelId: "seedream-5.0-flash", requestId: `it-${userId}-u2` })
+    await settleTextUsage({ userId, modelId: "doubao-seed-2-1-lite", tokensIn: 500_000, tokensOut: 50_000 })
     // 一笔退回:**不能**被算进消耗,否则图上会出现负柱子
     await chargeForVideo({
       userId,
-      modelId: "kling-o3-ref",
+      modelId: "wan-3.0-ref",
       durationSec: 10,
       quality: "720p",
       requestId: `it-${userId}-u3`,
@@ -349,25 +349,25 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
 
     const u = await getUsageSummary(userId, 30)
 
-    // **被全额退回的 kling-o3 不在里面** —— 它实际花了 0,算进消耗就答错了
-    expect(u.byModel.map((m) => m.modelId)).toEqual(["gpt-5.6", "seedance-ref", "gpt-image-2"])
-    expect(u.byModel[0].credits).toBe(3888)
-    expect(u.byModel[1].credits).toBe(3224)
+    // **被全额退回的 Wan 3.0 不在里面** —— 它实际花了 0,算进消耗就答错了
+    expect(u.byModel.map((m) => m.modelId)).toEqual(["seedance-2.0-mini-ref", "doubao-seed-2-1-lite", "seedream-5.0-flash"])
+    expect(u.byModel[0].credits).toBe(648)
+    expect(u.byModel[1].credits).toBe(77)
     expect(u.byModel[2].credits).toBe(22)
     // 标签是中文名不是 id —— 账单上给用户看 id 没有意义
-    expect(u.byModel[0].label).toBe("GPT-5.6")
+    expect(u.byModel[0].label).toBe("Seedance 2.0 Mini")
 
     // spent 是**净额**,和 byModel 之和一致(三处口径必须相同,否则用户以为哪里算错了)
-    expect(u.spent).toBe(3888 + 3224 + 22)
+    expect(u.spent).toBe(77 + 648 + 22)
     expect(u.spent).toBe(u.byModel.reduce((n, m) => n + m.credits, 0))
-    expect(u.refunded).toBe(864) // kling-o3 10 秒 720p:10×$0.08 → ¥5.76 → ×1.5 = ¥8.64
+    expect(u.refunded).toBe(810) // Wan 3.0 10 秒 720p
     expect(u.granted).toBe(200_000)
 
     // 每天一行,没消费的日子也要在(否则 x 轴会把空档压掉)
     expect(u.daily).toHaveLength(30)
     const today = u.daily.at(-1)!
-    expect(today["seedance-ref"]).toBe(3224)
-    expect(today["gpt-image-2"]).toBe(22)
+    expect(today["seedance-2.0-mini-ref"]).toBe(648)
+    expect(today["seedream-5.0-flash"]).toBe(22)
     // 前几天没有消费,应该只有 date 一个键
     expect(Object.keys(u.daily[0])).toEqual(["date"])
   })
@@ -378,7 +378,7 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
     const mine = await makeUser("usage-mine")
     const theirs = await makeUser("usage-theirs")
     await grantCredits({ userId: theirs, amount: 10_000 })
-    await chargeForImage({ userId: theirs, modelId: "gpt-image-2", requestId: `it-${theirs}-x` })
+    await chargeForImage({ userId: theirs, modelId: "seedream-5.0-flash", requestId: `it-${theirs}-x` })
 
     const u = await getUsageSummary(mine, 30)
     expect(u.byModel).toHaveLength(0)
@@ -391,22 +391,22 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
     const userId = await makeUser("override")
     await grantCredits({ userId, amount: 100_000 })
 
-    const key = "model.seedance-ref.usdPerSecond.720p"
+    const key = "model.seedance-2.0-mini-ref.usdPerSecond.720p"
     await prisma.pricingOverride.upsert({
       where: { key },
-      create: { key, value: 0.398 }, // 翻倍
-      update: { value: 0.398 },
+      create: { key, value: 0.08 }, // 翻倍
+      update: { value: 0.08 },
     })
     try {
       const { quote } = await chargeForVideo({
         userId,
-        modelId: "seedance-ref",
+        modelId: "seedance-2.0-mini-ref",
         durationSec: 15,
         quality: "720p",
         requestId: `it-${userId}-ov`,
       })
-      expect(quote.credits).toBe(6448) // 3224 的两倍(这次正好没有进位差)
-      expect(await getBalance(userId)).toBe(100_000 - 6448)
+      expect(quote.credits).toBe(1296) // 648 的两倍(这次正好没有进位差)
+      expect(await getBalance(userId)).toBe(100_000 - 1296)
     } finally {
       await prisma.pricingOverride.deleteMany({ where: { key } })
     }

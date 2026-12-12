@@ -79,6 +79,7 @@ export async function generateSceneImage(
   throw lastError instanceof Error ? lastError : new Error(String(lastError))
 }
 
+/// 转存已生成的图片；存储失败时使用供应商链接，避免重新发起生图。
 async function persistToOss(projectId: string, url: string): Promise<string> {
   // 本地没配 OSS 时回落临时 URL:开发期能看见图就行,不因此挡住整条流程
   if (!process.env.OSS_BUCKET) return url
@@ -93,7 +94,8 @@ async function persistToOss(projectId: string, url: string): Promise<string> {
     const body = new Uint8Array(await res.arrayBuffer())
     const { uploadBuffer } = await import("@/lib/storage/upload")
     const key = storageKeys.projectAsset(projectId, `wf-${crypto.randomUUID()}.${ext}`)
-    return uploadBuffer(key, body, { contentType, acl: "public-read" })
+    // 等待 OSS 写入，让异步拒绝也能走下方的临时链接兜底。
+    return await uploadBuffer(key, body, { contentType, acl: "public-read" })
   } catch (e) {
     console.warn("[workflow/image] 转存 OSS 失败,回落临时 URL", e)
     return url

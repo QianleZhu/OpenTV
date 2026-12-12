@@ -34,11 +34,11 @@ export function collectAssetRefs(prompt: string, assets: ScriptAsset[]): AssetRe
 ///                 手写的 @图片N 现在会被 handwrittenRefTokens 检出来提示。
 ///   Kling(kling-o3-image-to-video)= <<<image_N>>>
 ///             注意别照搬 reference-to-video 变体的 <<<element_N>>> —— 那是另一个端点
-///   MiniMax H3 = Image N —— 它**没有**锚定语法,官方文档明确说不支持 @image1 这类写法,
+///   Wan 3.0 / MiniMax H3 = Image N —— 它**没有**锚定语法,官方文档明确说不支持 @image1 这类写法,
 ///                靠的是正文里按数组顺序称呼「Image 1」「Image 2」(位置命名)
 export function refToken(slot: number, model?: string): string {
   if (model?.startsWith("kling")) return `<<<image_${slot}>>>`
-  if (model?.startsWith("minimax")) return `Image ${slot}`
+  if (model?.startsWith("minimax") || model?.startsWith("wan")) return `Image ${slot}`
   return `@image${slot}`
 }
 
@@ -65,11 +65,11 @@ export function refUrls(refs: AssetRef[]): string[] {
 /// 光把 audio_urls 传过去,模型不一定知道该拿它当 BGM 还是当音效参考——Seedance 的
 /// 官方用法是提示词里显式写「背景BGM参考 @audio1」(与 @imageN 同族)。
 ///
-/// 只对 Seedance 加这一句:@audioN 是它的语法,Kling 没有对应写法,硬写反而污染提示词
-/// (URL 照旧下发,模型自己怎么用是它的事)。
+/// Seedance 和 Wan 都支持音频参考，提示词里的编号按素材数组顺序生成。
 export function audioAnchor(count: number, model?: string): string {
-  if (count <= 0 || (model && !model.startsWith("seedance"))) return ""
-  const tokens = Array.from({ length: count }, (_, i) => `@audio${i + 1}`).join("、")
+  if (count <= 0 || (model && !model.startsWith("seedance") && !model.startsWith("wan"))) return ""
+  // Wan 以自然语言编号引用音频，Seedance 用专用 token。
+  const tokens = Array.from({ length: count }, (_, i) => model?.startsWith("wan") ? `Audio ${i + 1}` : `@audio${i + 1}`).join("、")
   return `背景BGM参考 ${tokens}(保持其节奏与情绪,不要另配音乐)`
 }
 

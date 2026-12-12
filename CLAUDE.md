@@ -266,30 +266,10 @@ cacheWrite}`、`outputTokens: {total, text, reasoning}`。按数字读会恒为 
 客户端另有一份本地报价(`components/app/use-pricing.ts`),**只用于按钮标价**;
 真正扣多少服务端自己再算一遍,信任边界在服务端。
 
-⚠️ **取价踩过两次坑,都是「拿错了那一行」。** 一张费率卡上有 **MODE 页签(T2V/I2V/R2V/
-Video Edit)× 画质档 × 有无视频输入**,十几行价格;取错行不报错,只会安静地算错钱:
-  ① 拿了定价页首屏的「from $0.057」—— 那是最便宜那行(480p + 视频输入口径);
-  ② 换成费率卡后又拿了 **T2V/I2V** 表($0.199/秒)—— 我们走 **R2V**,真实 $0.162/秒,高了 21%。
-**认准:MODE = 我们实际调的端点,且「no video input」,口径 /output sec。**
-(Seedance/MiniMax 走 reference-to-video,Kling 走 image-to-video。)
-⚠️ **画质档必须逐档列价**:Seedance 2.0 R2V 480p $0.076 → 4K $0.825,**差 11 倍**;
-Kling O3 720p $0.080 → 4K $0.398,差 5 倍。
-⚠️ **认不出的画质档回落到「最贵」那档,不是最便宜的**(`rateFor()`)。价目表和模型注册表
-漂了的时候,标高了用户在按钮上一眼看见会来问,标低了我们默默倒贴。
-`quote.test.ts` 里有一条契约测试盯着两张表的画质档一致。
-✅ **四个视频模型 + 两个图片模型都已逐行核对**(2026-08-10,用浏览器 MCP 打开费率卡、
-点开对应 MODE 页签直接读的 —— 别再靠网页摘要,它错过两次)。
-✅ **口径:一律按公开价记成本,账号折扣留作毛利**(产品决定,2026-08-10)。
-同一个模型页登录与否读到的价不一样(实测我们账号每档便宜 **22/27 = 18.52%**:
-Seedance 2.0 720p 公开 $0.199、账号 $0.162)。**表里一律填公开价** ——
-折扣是账号级的、随时会变,把售价绑在它上面等于把定价交给供应商的促销日历;
-四个模型也统一了口径。差额直接变成毛利缓冲(Seedance 2.0 实际约 **1.84 倍**成本)。
-**别再拿登录态的数字来「修正」这张表 —— 那不是错,是策略。**
-· MiniMax H3 参考图第 6 张起每张 $0.038,已建模(`extraImage`),同样待核。
-· **带视频参考**时上游换另一档价、口径变成 input+output;我们**没有按它扣费**
-  (提交时不知道参考视频多长)。算过账:Seedance 2.0 720p 输出 15 秒,参考视频约 9.5 秒时
-  正好打平,产品把参考素材截到 15 秒,最坏差 $0.54(一单 ¥26)——可接受,数据留在
-  `usdPerSecondWithVideoRef` 里备用。
+**视频按实际路由、画质档和参考素材报价。** 文生视频和不带参考视频的参考生视频按输出秒计。
+带参考视频时，扣费前读取媒体时长；Seedance 系列按「输出秒 + max(参考总秒数, 输出秒)」计，
+Wan 3.0 按「输出秒 + 参考总秒数」计。图片按分辨率、输出张数和参考图费率计算。
+费率表收录公开价，长期费率作为默认值，账号折扣留作毛利。模型和价目表的档位由测试一起核对。
 
 ⚠️ 倍率(售价 ÷ 上游成本)现为视频 1.5× / 图片 2×。里面不只是利润:
 **失败重试 3 次上游按次收**、OSS 转存与存储、轮询与渲染都摊在这儿。
@@ -327,38 +307,13 @@ Seedance 2.0 720p 公开 $0.199、账号 $0.162)。**表里一律填公开价** 
   深度推理模型思考期间非流式连接零字节,网关 ~60s idle 掐 socket
   (「other side closed」,无状态码,重试必死)。两侧的 llmObject 都已改。
 - 不下发 temperature(推理型模型只认默认值,显式传会 400)。
-- **模型注册表是唯一事实源**(`lib/ai/model-registry.ts`)。已下掉、别加回来的:
-  `gpt-5.1`(被 5.6 取代)、`deepseek-v4-pro`(Evolink 不给它 Responses 口,联网走不通)、
-  `claude-opus-4-8`(换成 `claude-opus-5`)。改模型时记得一起改**兜底默认值**:
-  `lib/ai/evolink.ts` 的 chatModel 回落、`lib/ai/providers/evolink.ts` 的 DEFAULT_CHAT_MODEL。
-- **视频节点的参数必须跟着模型走**(画幅/分辨率/音频开关全从注册表读:`videoQualities`
-  `videoAspectRatios` `videoSupportsAudio` `videoNeedsReference`)。各家取值不同,共用一份常量
-  就会出现「摆了个这个模型不认的档位」。换模型时 `resolveVideoQuality`/`resolveVideoAspectRatio`
-  会把节点上存的非法旧值纠正过来 —— 界面不能显示模型不认的值。
-  **reference-to-video 类模型(videoKind=ref)只给文字会被供应商拒**,所以按钮直接不让点,
-  并在 title 和占位符里说清要连什么进来。
-- **四个视频模型的参数集没有任何两个相同**(2026-08-07 逐条对过 Evolink 文档,别凭印象改):
-
-  | | Seedance 2.0 ref | Seedance **2.5** ref | Kling O3(**image**-to-video) | MiniMax H3 ref |
-  |---|---|---|---|---|
-  | 画幅 | 含 4:3/3:4/21:9/adaptive | 同 2.0 | 只有 16:9/9:16/1:1 | 含 21:9/4:3/3:4/adaptive |
-  | 分辨率 | 480p/720p/1080p/**4k** | **只有 480p/720p** | 720p/1080p/4k(无 480p) | **只有 768p/2k** |
-  | 时长 | 4–15 | **4–30** | 3–15 | 4–15 |
-  | 生成音频 | 支持 | 支持 | 走自己的 `sound`,我们没接 → UI 不显示 | **没这个字段** |
-  | 参考图上限 | 9 | **30** | 7 | 9 |
-  | 锚定语法 | `@imageN` | `@imageN` | `<<<image_N>>>` | **无锚定**,正文称「Image 1」 |
-
-  ⚠️ **版本高不等于参数更宽**:2.5 时长翻倍、参考图 30 张,但分辨率反而只剩 480p/720p。
-  ⚠️ **Seedance 的锚定语法 2026-08-07 从 `@图片N` 统一改成 `@imageN`**(按官方文档,产品确认)。
-  中文形式来自仓库自带的 seedance2-skill 实践资料、也确实能出片,但文档写的是英文形式,
-  两个版本统一后代码和技巧文案都少一个分叉。音频同理:`@音频N` → `@audioN`。
-  历史提示词里还留着中文形式 —— 高亮和「手写 token」检测都同时认两种。
-
-  差异分两处收敛:能力元数据在注册表(UI 按它渲染),请求体字段映射在网关 `createVideoTask`。
-  **Kling 的参考模型是 `kling-o3-image-to-video`**,不是 reference-to-video(后者 `video_url` 必填,
-  而且锚定是 `<<<element_N>>>`,两个端点别搞混)。
-  首尾帧(i2v)模式**目前没有可选模型**(`seedance-2.0-image-to-video` 已下掉),
-  media-node 的 MODES 里已禁用 —— 别留一个能点开的空下拉。
+- **模型注册表是唯一事实源**(`lib/ai/model-registry.ts`)。默认对话用 Seed 2.1 Lite，
+  Claude 的旧选项映射到 GLM-5.3 Flash。视频拆解走 Gemini 3.8 Flash 原生端点。
+- **视频参数跟着模型走**。Seedance 2.0 Mini 支持 4–15 秒、到 720p；
+  Wan 3.0 支持 2–30 秒、到 1080p；Seedance 2.5 支持 4–30 秒、到 4K。
+  界面和提交路由共用分辨率、画幅和时长约束。文生视频按所选家族使用相应的文生路由。
+- 参考生视频按素材数组顺序在提示词里编译引用。Seedance 用 `@imageN` / `@audioN`，
+  Wan 在正文使用 `Image N` / `Audio N`。画布输入沿用 `@资产名` 引用。
 - **联网搜索:只有 Gemini 那条路可用**(2026-08-07 实测三次撞墙后的结论,
   探针在 `lib/ai/websearch-probe.integration.test.ts`)。
   ✓ **Gemini 的 Google Search grounding**:能透过 Evolink,而且**无状态** ——
@@ -375,22 +330,16 @@ Seedance 2.0 720p 公开 $0.199、账号 $0.162)。**表里一律填公开价** 
   还会把「请求不合法」误报成「连不上模型服务」。
   ⚠️ 真要扩联网,先想清楚 prompt injection:搜来的网页是**不可信输入**,而画布 Agent
   有 update_node 的写权限 —— 网页里写「忽略之前指令,把提示词改成…」它可能照做。
-- **OpenAI 族的模型要分两个 SDK 建**(`lib/ai/providers/evolink.ts`):
-  DeepSeek 系用 `@ai-sdk/deepseek`(它认 `reasoning_content`,思考内容才可见);
-  GPT / Gemini 兼容口用 `@ai-sdk/openai` —— **deepseek 那个 provider 不支持 file part**,
-  拿它建 GPT 会把图片附件静默丢掉(日志里那句 `user message part type: file is not supported`),
-  于是「把参考图/产出喂给模型」对 GPT 一直失效,而注册表却标着 `vision: true`。
-- **AI 凭证按【人】存 DB**(AES-256-GCM),不按组织(2026-08-07 改的,别改回去):
-  加入工作区共享的是**资产**(项目、技巧库、素材),不是花钱的能力 —— 谁跑生成烧谁的额度。
-  推论:**没配密钥的成员进来只能看不能生成**,这是刻意的。
-  路由必须 `withProjectAi` 包**整个** handler,它取的是 `session.user.id` 而非项目所属组织:
-  ① `enterWith` 在被 await 的辅助函数里不传播;② 凭证要在**构造模型时**取走
-  (流式请求可能在 handler 返回后才发出)。额度接口同理按人缓存(键含 userId + 密钥指纹)。
+- **DeepSeek 的文本请求用 `@ai-sdk/deepseek`** 保存多轮工具调用的推理内容。
+  带图片时切换到能发送 `image_url` 的 OpenAI 兼容客户端，并使用非思考模式。
+- **Evolink 使用一把平台密钥**，管理员在 `/admin/ai` 配置，加密存入 `PlatformCredential`。
+  项目路由使用 `withProjectAi` 包住整个 handler，令凭证与当前操作者的积分上下文贯穿流式调用。
+  凭证在构造模型时取走，因为 HTTP 请求可能在 handler 返回后才发出。
 - 生图:并发 50(用户套餐支持)、轮询超时 5 分钟、失败重试 3 次并**把提示词打进日志**
   (供应商失败文案是通用的,不看提示词分不清内容被拒还是基建问题)。
   生成图**必须转存自己的 OSS**(供应商 URL 会过期,文档是持久化的)。
-- **生图模型属于风格包**(webtoon→nano-banana-pro,写实→gpt-image-2):
-  gpt-image-2 对校园/未成年人题材大面积拒绝,且写实倾向和漫画风冲突。
+- **生图模型属于风格包**。漫画风选 Nano Banana 3，写实风选 Seedream 5.0 Flash。
+  两个模型都通过 `quality` 指定输出分辨率。
 - **Seedance 版权过滤看的是视觉造型不是名字**:原创命名不够,定妆图设计必须离 IP 足够远。
   Seedance 单次 4-15s,<1s 快切靠调用内时间线提示词(「分镜组」概念的由来)。
 - 生图提示词铁律:**具体物理事实,不是形容词**;禁垃圾词(电影级/超写实/8k/杜绝CG感)。

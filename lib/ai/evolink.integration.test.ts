@@ -44,13 +44,13 @@ describe.skipIf(!enabled || !apiKey)("Evolink 真实 API(计费,需 RUN_EVOLINK_
     expect(text.length).toBeGreaterThan(4)
   }, 60_000)
 
-  it("gpt-image-2 能真实生图并返回可访问的 URL", async () => {
+  it("Seedream 5.0 Flash 能真实生图并返回可访问的 URL", async () => {
     const c = client()
     const taskId = await c.createImageTask({
       prompt: "深海中发光的水母群,幽蓝色调,电影感,竖屏构图",
-      model: "gpt-image-2",
+      model: "doubao-seedream-5.0-flash",
       size: "9:16",
-      quality: "medium",
+      resolution: "1K",
     })
     console.log("[任务 ID]", taskId)
     expect(taskId).toMatch(/^task-/)

@@ -2,34 +2,28 @@
 //   gateway()       复用已有 evolink 客户端(satisfies AiGateway)
 //   languageModel() 按模型族分派到对应原生 SDK,统一指向 Evolink 的原生端点(Bearer 鉴权):
 //     openai    → @ai-sdk/deepseek(OpenAI 兼容超集,认 reasoning_content)  /v1/chat/completions
-//     anthropic → @ai-sdk/anthropic(Claude extended thinking)               /v1/messages
 //     google    → @ai-sdk/google(Gemini thinkingConfig)                     /v1beta …:generateContent
 // 各族的思考差异都用「自定义 fetch 注入请求体」实现,保持 languageModel 返回统一的 LanguageModel:
-//   deepseek → thinking:{type};anthropic → thinking:{type,budget_tokens};google → thinkingConfig。
+//   DeepSeek、豆包走 thinking.type，Gemini 走 thinkingConfig.thinkingLevel。
 // 供应商私有差异(端点、鉴权头、默认模型、思考字段形状)全部收敛在这里。
 
 import { createDeepSeek } from "@ai-sdk/deepseek"
-import { createAnthropic } from "@ai-sdk/anthropic"
 import { createGoogleGenerativeAI } from "@ai-sdk/google"
 import { createOpenAI } from "@ai-sdk/openai"
 import { google } from "@ai-sdk/google"
-import type { LanguageModel, ToolSet } from "ai"
+import { wrapLanguageModel, type LanguageModel, type LanguageModelMiddleware, type ToolSet } from "ai"
 import { requireAiCredentials } from "../credentials"
 import { getEvolinkClient, isEvolinkConfigured } from "../evolink"
 import type { ChatModelSpec, ProviderAdapter } from "./types"
 
-// gpt-5.1 已下掉,兜底跟着换成 5.6(注册表里的 evolink id)
-const DEFAULT_CHAT_MODEL = "gpt-5.6-sol"
-const THINKING_BUDGET = 2048
-
 /// 凭证来自请求上下文(组织的配置表),不读 .env——见 lib/ai/credentials.ts。
 /// 【构造时就取走】:流式回复的 HTTP 请求可能在路由 handler 返回之后才真正发出,
 /// 那时请求上下文已经不在了。所以模型对象在创建时把 key/基址闭包持有,别在 fetch 里现取。
-function chatConfig() {
+function chatConfig(defaultBaseUrl = "https://api.evolink.ai") {
   const credentials = requireAiCredentials()
   return {
     apiKey: credentials.apiKey,
-    baseUrl: (credentials.chatBaseUrl || "https://direct.evolink.ai").replace(/\/$/, ""),
+    baseUrl: (credentials.chatBaseUrl || defaultBaseUrl).replace(/\/$/, ""),
   }
 }
 
@@ -73,43 +67,71 @@ function evolinkFetch(
 // 注册表里那两个 webSearch 已改回 false。Gemini 的 grounding 不受影响:
 // 它是**无状态**的 —— 搜索是普通 generateContent 上的一个工具,不回传 item id。
 
-/// OpenAI 族的 chat/completions 模型。
-/// **DeepSeek 系和其它分开建**:
-///   · DeepSeek 要 @ai-sdk/deepseek(它认 reasoning_content,思考内容才看得见)
-///   · GPT / Gemini 兼容口要 @ai-sdk/openai —— deepseek 那个 provider **不支持 file part**,
-///     用它建 GPT 会把图片附件静默丢掉(日志里那句
-///     「deepseek.chat / gpt-5.6-sol: user message part type: file is not supported」),
-///     于是「把参考图和产出喂给模型」对 GPT 一直是失效的。
-function openaiModel(id: string, thinking?: "enabled" | "disabled"): LanguageModel {
-  const { apiKey, baseUrl } = chatConfig()
-  const modelId = id || DEFAULT_CHAT_MODEL
-  if (modelId.startsWith("deepseek")) {
-    // DeepSeek 的 thinking 是顶层扩展字段
-    const merge = thinking ? (b: Record<string, unknown>) => ({ ...b, thinking: { type: thinking } }) : undefined
-    return createDeepSeek({ baseURL: `${baseUrl}/v1`, apiKey, fetch: evolinkFetch(apiKey, merge) })(modelId)
+/// 根据消息是否含附件选择 DeepSeek 的请求格式。
+function hasMedia(prompt: Parameters<NonNullable<LanguageModelMiddleware["wrapGenerate"]>>[0]["params"]["prompt"]): boolean {
+  return prompt.some((message) => message.role === "user" && message.content.some((part) => part.type === "file"))
+}
+
+/// GLM 走 JSON 对象模式。把 schema 写入系统提示词，返回后仍由 AI SDK 按 schema 校验。
+function glmJsonMode(body: Record<string, unknown>): Record<string, unknown> {
+  const format = body.response_format as { type?: string; json_schema?: { schema?: unknown } } | undefined
+  if (format?.type !== "json_schema" || !format.json_schema?.schema || !Array.isArray(body.messages)) {
+    return body
   }
-  return createOpenAI({ baseURL: `${baseUrl}/v1`, apiKey, fetch: evolinkFetch(apiKey) }).chat(modelId)
+  return {
+    ...body,
+    response_format: { type: "json_object" },
+    messages: [
+      { role: "system", content: `请返回符合以下 JSON Schema 的对象：${JSON.stringify(format.json_schema.schema)}` },
+      ...body.messages,
+    ],
+  }
 }
 
-function anthropicModel(id: string, thinking?: "enabled" | "disabled"): LanguageModel {
-  // Claude extended thinking:thinking:{type,budget_tokens} 注入 messages 请求体
-  const merge =
-    thinking === "enabled"
-      ? (b: Record<string, unknown>) => ({ ...b, thinking: { type: "enabled", budget_tokens: THINKING_BUDGET } })
-      : undefined
+/// 构造 OpenAI 兼容模型。DeepSeek 文本请求保留 SDK 的推理历史，含图请求走能发送 image_url 的客户端。
+function openaiModel(modelId: string, thinking?: "enabled" | "disabled"): LanguageModel {
   const { apiKey, baseUrl } = chatConfig()
-  return createAnthropic({ baseURL: `${baseUrl}/v1`, apiKey: "unused", fetch: evolinkFetch(apiKey, merge) })(id)
+  const baseURL = `${baseUrl}/v1`
+  const withThinking = (type: "enabled" | "disabled") => (body: Record<string, unknown>) => ({
+    ...body,
+    thinking: { type },
+  })
+  const isDeepSeek = modelId.startsWith("deepseek")
+  // 含图走兼容口的非思考模式，避免工具循环要求原样回传兼容 SDK 不保留的 reasoning_content。
+  const merge = isDeepSeek || modelId === "doubao-seed-2-1-lite"
+    ? withThinking("disabled")
+    : modelId === "glm-5.3-flash" ? glmJsonMode : undefined
+  const compatible = createOpenAI({ baseURL, apiKey, fetch: evolinkFetch(apiKey, merge) }).chat(modelId)
+  if (!isDeepSeek) return compatible
+
+  const textModel = createDeepSeek({
+    baseURL,
+    apiKey,
+    fetch: evolinkFetch(apiKey, thinking ? withThinking(thinking) : undefined),
+  })(modelId)
+  return wrapLanguageModel({
+    model: textModel,
+    middleware: {
+      async wrapGenerate({ params, doGenerate }) {
+        return hasMedia(params.prompt) ? compatible.doGenerate(params) : doGenerate()
+      },
+      async wrapStream({ params, doStream }) {
+        return hasMedia(params.prompt) ? compatible.doStream(params) : doStream()
+      },
+    },
+  })
 }
 
+/// Gemini 3.x 接收级别枚举；3.8 Flash 的最低级别为 low。
 function googleModel(id: string, thinking?: "enabled" | "disabled"): LanguageModel {
-  // Gemini:includeThoughts 让思考文本可见;disabled 用 thinkingBudget:0 关闭
-  const merge =
-    thinking === "enabled"
-      ? (b: Record<string, unknown>) => mergeGenConfig(b, { includeThoughts: true })
-      : thinking === "disabled"
-        ? (b: Record<string, unknown>) => mergeGenConfig(b, { thinkingBudget: 0 })
-        : undefined
-  const { apiKey, baseUrl } = chatConfig()
+  const level = thinking === "enabled" ? "high" : thinking === "disabled" ? "low" : undefined
+  const merge = level
+    ? (body: Record<string, unknown>) => mergeGenConfig(body, { thinkingLevel: level, includeThoughts: thinking === "enabled" })
+    : id === "gemini-3.5-flash-lite"
+      ? (body: Record<string, unknown>) => mergeGenConfig(body, { thinkingLevel: "medium" })
+      : undefined
+  // Flash Lite 使用模型页的原生 API 网关；3.8 Flash 的原生示例使用直连基址。
+  const { apiKey, baseUrl } = chatConfig(id === "gemini-3.8-flash" ? "https://direct.evolink.ai" : undefined)
   return createGoogleGenerativeAI({
     baseURL: `${baseUrl}/v1beta`,
     apiKey: "unused",
@@ -144,9 +166,7 @@ export const evolinkAdapter: ProviderAdapter = {
       // Gemini 走 Google Search grounding(原生 /v1beta 那条路)
       return { google_search: google.tools.googleSearch({}) } as unknown as ToolSet
     }
-    // Anthropic:web_search 被 Evolink 直接 400。
-    // OpenAI 族:它的 web_search 只在 Responses 口上有,而那条路跑不了多轮历史(见上)。
-    // 两个都不给 —— 与其下发一个必然让整轮请求 400 的工具,不如没有这个能力。
+    // 项目的原生联网工具由 Gemini 提供。
     return {}
   },
 
@@ -155,8 +175,6 @@ export const evolinkAdapter: ProviderAdapter = {
     // item id 不兼容)。OpenAI 族现在一律走 chat/completions,联网只剩 Gemini 那条路。
     const thinking = options?.thinking
     switch (spec.family) {
-      case "anthropic":
-        return anthropicModel(spec.providerModelId, thinking)
       case "google":
         return googleModel(spec.providerModelId, thinking)
       case "openai":

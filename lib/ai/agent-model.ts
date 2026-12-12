@@ -9,7 +9,7 @@ import { getActiveProvider } from "./providers/registry"
 export type AgentModelFactory = (modelId?: string) => LanguageModel
 
 /// 按「规范模型 ID」取聊天模型:解析出 { 供应商真实 ID, 模型族 } 交给当前供应商适配器,
-/// 适配器按 family 分派到对应原生 SDK(OpenAI 兼容 / Claude / Gemini)。
+/// 适配器按 family 分派到对应原生 SDK(OpenAI 兼容 / Gemini)。
 /// options.thinking 显式开/关思考,由适配器翻译成各族的具体形态。
 export function getAgentModel(
   modelId?: string,

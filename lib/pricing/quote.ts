@@ -1,7 +1,7 @@
 // 报价:上游美元成本 → 人民币 → 积分。**纯函数,不碰数据库**。
 //
 // 为什么要能在客户端跑:视频节点上改时长/画质/模型时,价格必须**当场**变
-// (720p 换成 4K,Seedance 2.0 的单价是 5 倍,不当场看见就等于没告诉用户)。
+// 例如同一条 Seedance 2.5 视频改成 4K，按 4K 每秒费率报价。
 // 每改一下打一次接口既慢又抖,所以客户端拿一份「已解析的价目表」(含线上覆盖),自己算。
 // 解析在服务端做一次(lib/pricing/store.ts),客户端只消费结果 —— 覆盖值仍是服务端说了算。
 //
@@ -25,7 +25,7 @@ export type ResolvedPricing = {
 }
 
 export type Quote = {
-  /// 要扣的积分(整数,已向上取整)。文本恒为 0
+  /// 要扣的积分(整数,已向上取整)
   credits: number
   /// 我们付给上游的成本(美元),用于内部核算与毛利检查,**不展示给用户**
   costUsd: number
@@ -47,7 +47,11 @@ export function defaultResolvedPricing(): ResolvedPricing {
 
 /// 深拷贝一个定价对象(改档位价时不能改到原表上)
 function clonePricing(p: ModelPricing): ModelPricing {
-  if (p.kind === "video") return { ...p, usdPerSecond: { ...p.usdPerSecond } }
+  if (p.kind === "video") return {
+    ...p,
+    usdPerSecond: { ...p.usdPerSecond },
+    ...(p.videoRef ? { videoRef: { ...p.videoRef, usdPerSecond: { ...p.videoRef.usdPerSecond } } } : {}),
+  }
   if (p.kind === "image") return { ...p, usdPerImage: { ...p.usdPerImage } }
   return { ...p }
 }
@@ -92,6 +96,10 @@ export function applyOverrides(
         const next = clonePricing(pricing) as Extract<ModelPricing, { kind: "video" }>
         next.usdPerSecond[tier] = value
         out.models[modelId] = next
+      } else if (field === "usdPerSecondWithVideoRef" && pricing.kind === "video" && pricing.videoRef && tier in pricing.videoRef.usdPerSecond) {
+        const next = clonePricing(pricing) as Extract<ModelPricing, { kind: "video" }>
+        next.videoRef!.usdPerSecond[tier] = value
+        out.models[modelId] = next
       } else if (field === "usdPerImage" && pricing.kind === "image" && tier in pricing.usdPerImage) {
         const next = clonePricing(pricing) as Extract<ModelPricing, { kind: "image" }>
         next.usdPerImage[tier] = value
@@ -100,7 +108,11 @@ export function applyOverrides(
       continue
     }
 
-    // 不带档位:只认标量字段(文本的四个 token 单价)
+    // 不带档位的字段包括参考图单价和文本的四个 token 单价。
+    if (field === "usdPerRefImage" && pricing.kind === "image" && pricing.usdPerRefImage !== undefined) {
+      out.models[modelId] = { ...pricing, usdPerRefImage: value }
+      continue
+    }
     if (
       pricing.kind === "chat" &&
       (field === "usdPerMTokIn" ||
@@ -136,17 +148,21 @@ function rateFor(table: Record<string, number>, key: string | undefined): number
 /// 视频报价。时长和画质在调用前就是确定的,所以这个数**就是**最终扣费额,不需要事后对账
 export function quoteVideo(
   table: ResolvedPricing,
-  input: { modelId: string; durationSec: number; quality?: string; refImages?: number },
+  input: { modelId: string; durationSec: number; quality?: string; refImages?: number; refVideoSeconds?: number },
 ): Quote | null {
   const pricing = table.models[input.modelId]
   if (!pricing || pricing.kind !== "video") return null
   if (!(input.durationSec > 0)) return null
 
-  const rate = rateFor(pricing.usdPerSecond, input.quality)
+  const refVideoSeconds = input.refVideoSeconds ?? 0
+  const reference = refVideoSeconds > 0 ? pricing.videoRef : undefined
+  const rate = rateFor(reference?.usdPerSecond ?? pricing.usdPerSecond, input.quality)
   if (rate === null) return null
 
-  let costUsd = rate * input.durationSec
-  // 超额参考图(目前只有 MiniMax H3:前 5 张免费,第 6 张起每张加钱)
+  // Seedance 的视频参考至少计一份输出时长，Wan 只加上实际输入时长。
+  const inputSeconds = reference?.minInputEqualsOutput ? Math.max(refVideoSeconds, input.durationSec) : refVideoSeconds
+  let costUsd = rate * (input.durationSec + (reference ? inputSeconds : 0))
+  // 部分视频路由按超出免费额度的参考图张数计价。
   if (pricing.extraImage && input.refImages) {
     const extra = Math.max(0, input.refImages - pricing.extraImage.freeCount)
     costUsd += extra * pricing.extraImage.usdEach
@@ -157,21 +173,20 @@ export function quoteVideo(
 /// 图片报价。count 是这次要出几张
 export function quoteImage(
   table: ResolvedPricing,
-  input: { modelId: string; count?: number; tier?: string },
+  input: { modelId: string; count?: number; tier?: string; refImages?: number },
 ): Quote | null {
   const pricing = table.models[input.modelId]
   if (!pricing || pricing.kind !== "image") return null
   const count = input.count ?? 1
   if (!(count > 0)) return null
 
-  // 图片的默认档是明确写死的(defaultTier),因为我们今天根本不下发档位;
-  // 只有显式传了一个**认不出**的档位时才回落到最贵(理由同 rateFor)
+  // 未指定分辨率用模型默认档，收到价目表缺项时使用通用的档位回落规则。
   const unit = input.tier
     ? rateFor(pricing.usdPerImage, input.tier)
     : (pricing.usdPerImage[pricing.defaultTier] ?? rateFor(pricing.usdPerImage, undefined))
   if (unit === null || unit === undefined) return null
 
-  const costUsd = unit * count
+  const costUsd = unit * count + (pricing.usdPerRefImage ?? 0) * (input.refImages ?? 0)
   return { costUsd, ...toCredits(costUsd, table.markup.image, table.usdToCny) }
 }
 

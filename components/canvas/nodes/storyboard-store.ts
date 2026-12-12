@@ -171,7 +171,7 @@ export async function generateShotMedia(
 export async function generateAssetMedia(
   scriptNodeId: string,
   assetId: string,
-  params?: { prompt?: string; model?: string },
+  params?: { prompt?: string; model?: string; size?: string; resolution?: string },
 ): Promise<void> {
   const e = entries.get(scriptNodeId)
   if (!e) return
@@ -185,7 +185,7 @@ export async function generateAssetMedia(
     const res = await fetch(`/api/projects/${e.projectId}/storyboard/asset-image`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nodeId: scriptNodeId, assetId, prompt, model: params?.model }),
+      body: JSON.stringify({ nodeId: scriptNodeId, assetId, ...params, prompt }),
     })
     const j = (await res.json().catch(() => null)) as { imageUrl?: string; error?: string } | null
     if (!res.ok) throw new Error(j?.error || "生成失败")

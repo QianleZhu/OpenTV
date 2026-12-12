@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { AlertTriangle } from "lucide-react"
+import { modelOptions } from "@/lib/ai/model-registry"
 
 export default function SettingsPage() {
   return (
@@ -29,8 +30,8 @@ export default function SettingsPage() {
       </Section>
 
       <Section title="创作默认值">
-        <SelectRow label="对话默认模型" options={["gemini-3.1-pro", "gpt-5.4", "claude-opus-4.6"]} />
-        <SelectRow label="出图默认模型" options={["gemini-3-pro-image", "gpt-image-2", "doubao-seedream-4.5"]} />
+        <SelectRow label="对话默认模型" options={modelOptions("chat").map(({ label }) => label)} />
+        <SelectRow label="出图默认模型" options={modelOptions("image").map(({ label }) => label)} />
         <ToggleRow label="自动保存灵感到资产库" desc="Agent 产出的灵感自动入库" defaultOn />
       </Section>
 

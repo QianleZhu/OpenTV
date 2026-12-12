@@ -2,7 +2,7 @@
 // 复用引擎那套(getConfiguredProvider().gateway() + resolveModelId + uploadBuffer)。服务端专用。
 
 import { getConfiguredProvider } from "@/lib/ai/providers/registry"
-import { resolveModelId } from "@/lib/ai/model-registry"
+import { resolveImageResolution, resolveImageSelection, resolveModelId } from "@/lib/ai/model-registry"
 import { storageKeys } from "@/lib/storage/keys"
 
 /// 生成一张资产图,返回可长期访问的 URL(配了 OSS 则转存 public-read,否则回落临时 URL)。
@@ -15,13 +15,14 @@ export async function generateAssetImage(
   const gateway = getConfiguredProvider()?.gateway()
   if (!gateway) throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 API Key")
 
-  const model = resolveModelId("image", input.model)
+  const modelId = resolveImageSelection(input.model, input.resolution)
+  const model = resolveModelId("image", modelId)
   const refs = input.imageUrls?.filter((u) => typeof u === "string" && u) ?? []
   const taskId = await gateway.createImageTask({
     prompt: input.prompt,
     model,
     size: input.size ?? "16:9",
-    ...(input.resolution ? { resolution: input.resolution } : {}), // 画质档 1K / 2K / 4K
+    ...(input.resolution ? { resolution: resolveImageResolution(modelId, input.resolution) } : {}), // 画质档 1K / 2K / 4K
     ...(refs.length > 0 ? { imageUrls: refs } : {}), // 传参考图 → img2img/多参考,锁形象
   })
   await onTask?.(taskId)
@@ -45,7 +46,8 @@ export async function persistToOss(projectId: string, url: string): Promise<stri
     const body = new Uint8Array(await res.arrayBuffer())
     const { uploadBuffer } = await import("@/lib/storage/upload")
     const key = storageKeys.projectAsset(projectId, `asset-${crypto.randomUUID()}.${ext}`)
-    return uploadBuffer(key, body, { contentType, acl: "public-read" })
+    // 等待 OSS 写入，让异步拒绝也能走下方的临时链接兜底。
+    return await uploadBuffer(key, body, { contentType, acl: "public-read" })
   } catch (e) {
     console.warn("[asset-image] 转存 OSS 失败,回落临时 URL", e)
     return url

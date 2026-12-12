@@ -16,8 +16,7 @@ import { AssetLibrary } from "../asset-library"
 import { HighlightArea } from "./highlight-area"
 import { Dropdown } from "./dropdown"
 
-// 生图模型选项:当前注册表只启用 gpt-image-2(其余在 model-registry 里注释掉);
-// 取消注释即自动多出选项。
+// 资产生图和画布节点共用模型注册表。
 const IMAGE_MODELS = modelOptions("image")
 // 合成提示词用的文本模型选项(阶段3 弹窗里选)
 const COMPOSE_MODELS = modelOptions("chat")

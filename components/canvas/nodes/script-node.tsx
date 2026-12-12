@@ -11,7 +11,7 @@ import { NodeToolbar, Position, useNodeConnections, useNodesData, useReactFlow, 
 import { ArrowRight, ArrowUp, Check, ChevronDown, Clapperboard, FileText, Image as ImageIcon, Images, Languages, List, Loader2, Palette, ScrollText, Sparkles, User, Wand2, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { uid } from "@/lib/uid"
-import { modelOptions } from "@/lib/ai/model-registry"
+import { modelOptions, resolveCanonicalModel } from "@/lib/ai/model-registry"
 import type { AssetKind, ScriptAsset, ScriptData, Shot, StepSkills, StoryboardRecord } from "@/lib/script/types"
 import { collectAssetRefs } from "@/lib/script/refs"
 import { useCanvas, uploadMedia } from "../canvas-context"
@@ -74,7 +74,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const taRef = useRef<HTMLTextAreaElement>(null)
   const justSubmitted = useRef(false)
 
-  const model = d.model ?? CHAT_MODELS[0]?.value
+  const model = resolveCanonicalModel("chat", d.model)
   const modelLabel = CHAT_MODELS.find((m) => m.value === model)?.label ?? "模型"
   const styleLabel = styles.find((s) => s.id === d.style)?.name ?? "风格"
   const skillCount =

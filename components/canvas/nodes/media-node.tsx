@@ -61,11 +61,15 @@ import { Tooltip } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { uid } from "@/lib/uid"
 import {
+  imageResolutions,
   modelOptions,
+  resolveImageResolution,
+  resolveImageSelection,
   resolveVideoAspectRatio,
   resolveVideoQuality,
+  resolveVideoSelection,
   videoAspectRatios,
-  videoMaxRefImages,
+  videoReferenceLimits,
   videoNeedsReference,
   videoNeedsVideoRef,
   videoDurationRange,
@@ -152,9 +156,6 @@ type Icon = ComponentType<{ className?: string }>
 
 const IMAGE_MODELS = modelOptions("image")
 const ASPECTS = ["16:9", "9:16", "1:1"].map((v) => ({ value: v, label: v }))
-// 视频分辨率**不用常量**:各家取值不同(Seedance 480p/720p/1080p、MiniMax 只有 768p/2k),
-// 按模型从注册表读(videoQualities / resolveVideoQuality)
-const IMAGE_RESOLUTIONS = ["1K", "2K", "4K"].map((v) => ({ value: v, label: v })) // 生图画质(resolution)
 /// 视频生成模式(对齐 LibTV;灰显的是占位,后续接)
 const MODES = [
   { value: "t2v", label: "文生视频", description: "仅提示词,不用参考图", icon: Type },
@@ -299,8 +300,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
     const seen = new Set<string>()
     return [...seed, ...connRefs].filter((r) => (seen.has(r.url) ? false : (seen.add(r.url), true)))
   })()
-  // 参考视频:连线进来的视频节点。kling-o3-reference-to-video 的 video_url 是**必填** ——
-  // 不收集的话那个模型永远失败(它拿视频锁运镜/风格,图片只是附加参考)
+  // 参考视频沿画布连线传给所选模型，用来引导运镜和动作。
   const videoRefs = sources
     .filter((s) => s?.type === "video")
     .map((s) => {
@@ -356,7 +356,9 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   // 视频/图片参数(存 node.data)
   const mode = d.mode ?? "ref"
   const videoModels = videoModelOptions(mode === "i2v" ? "i2v" : "ref")
-  const videoModel = videoModels.some((m) => m.value === d.model) ? d.model : videoModels[0]?.value
+  const selectedVideo = resolveVideoSelection(d.model, d.quality)
+  const videoModel = videoModels.some((m) => m.value === selectedVideo) ? selectedVideo : videoModels[0]?.value
+  const referenceLimits = videoReferenceLimits(videoModel)
   const [minDur, maxDur] = videoDurationRange(videoModel)
   // 参数跟着模型走:摆一个这个模型不认的档位、或一个按了没用的开关,就是在骗用户
   const qualityOptions = videoQualities(videoModel).map((v) => ({ value: v, label: v }))
@@ -367,9 +369,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   const badTokens = handwrittenRefTokens(promptVal)
   const aspectOptions = videoAspectRatios(videoModel).map((v) => ({ value: v, label: v }))
   const aspectRatio = resolveVideoAspectRatio(videoModel, d.aspectRatio)
-  // 参考图生视频**必须有图或视频**。注意:光给音频**不算** —— Seedance 文档明确写着
-  // audio 不能单独提供。所以这里只看 edgeRefs(画布目前只接图片进来),不看 audioRefs。
-  // 只给文字会被供应商拒,与其让用户点了才收到一句看不懂的报错,不如按钮就不让点
+  // Mini 需要至少一张图或一段视频；其他路由可单独用音频引导。
   const needsVideo = kind === "video" && mode !== "t2v" && videoNeedsVideoRef(videoModel)
   // 提示里带上模型名:让用户知道这是**这个模型**的要求,换个模型可能就不需要,
   // 而不是以为功能坏了
@@ -382,9 +382,13 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
     mode !== "t2v" &&
     (needsVideo
       ? videoRefs.length === 0
-      : videoNeedsReference(videoModel) && (bound ? anchorRefs.length === 0 : edgeRefs.length === 0))
+      : videoNeedsReference(videoModel) && (bound
+          ? anchorRefs.length === 0
+          : !edgeRefs.length && !videoRefs.length && !(referenceLimits.audioOnly && audioRefs.length)))
   const duration = Math.min(maxDur, Math.max(minDur, d.duration ?? (shot?.duration ?? 8)))
-  const imageModel = d.model && IMAGE_MODELS.some((m) => m.value === d.model) ? d.model : IMAGE_MODELS[0]?.value
+  const imageModel = resolveImageSelection(d.model, d.resolution)
+  const resolution = resolveImageResolution(imageModel, d.resolution ?? "2K")
+  const resolutionOptions = imageResolutions(imageModel).map((value) => ({ value, label: value }))
 
   async function onFile(f?: File | null) {
     if (!f) return
@@ -421,18 +425,20 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
       if (bound && d.scriptNodeId) {
         // 绑定实体:走 storyboard 可持久生成(服务端写回记录,离开不丢)
         if (asset && d.assetId) {
-          await generateAssetMedia(d.scriptNodeId, d.assetId, { model: imageModel })
+          await generateAssetMedia(d.scriptNodeId, d.assetId, {
+            model: imageModel, size: d.aspectRatio ?? "16:9", resolution,
+          })
         } else if (shot && d.shotId) {
           await generateShotMedia(
             d.scriptNodeId,
             kind === "image" ? "frame" : "video",
             d.shotId,
             kind === "image"
-              ? { model: imageModel, size: d.aspectRatio ?? "16:9", resolution: d.resolution ?? "2K" }
+              ? { model: imageModel, size: d.aspectRatio ?? "16:9", resolution }
               : {
                   model: videoModel,
                   durationSec: duration,
-                  aspectRatio: d.aspectRatio ?? "16:9",
+                  aspectRatio,
                   quality,
                   ...(audioSupported ? { generateAudio: d.audio ?? true } : {}),
                 },
@@ -494,7 +500,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         return
       }
       // 独立节点:通用生成。提示词里的 @节点名 按出现顺序锚定参考图,
-      // 生成时按所选模型解析成对应引用语法(Seedance @imageN / Kling <<<image_N>>>)。
+      // 生成时按所选模型解析引用语法(Seedance @imageN / Wan Image N)。
       // 有预设时:预设提示词在前,输入框里的内容作为额外补充追加在后。
       const rawPrompt = [presetPrompt, (promptVal || inputText).trim()].filter(Boolean).join("\n\n")
       if (!rawPrompt) return
@@ -502,38 +508,39 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
       // 文生视频模式:不带参考图、提示词原样;其余模式按 @名字 锚定
       const useRefs = !(kind === "video" && mode === "t2v")
       const pseudo = edgeRefs.map((r, i) => ({ id: `e${i}`, kind: "prop" as const, name: r.name, imageUrl: r.url }))
-      const refs = useRefs ? collectAssetRefs(rawPrompt, pseudo) : []
+      const allRefs = useRefs ? collectAssetRefs(rawPrompt, pseudo) : []
       const model = kind === "image" ? imageModel : videoModel
-      const anchored = useRefs ? anchorPrompt(rawPrompt, refs, kind === "video" ? model : undefined) : rawPrompt
-      // 接了音频 → 提示词最前面点明「背景BGM参考 @audioN」,否则模型不知道这段音频是干什么的
-      const prompt =
-        kind === "video" ? withAudioAnchor(anchored, audioRefs.length, model) : anchored
-      // 被引用的按出现顺序排前(与 token 序号一致),未被点名的参考图追加在后
-      const mentioned = new Set(refUrls(refs))
-      // 各家的 image_urls 上限差很多(Seedance 首帧 2 / Kling 7 / 其余 9),超了整条请求
-      // 会被拒。被 @ 点名的排前(与 token 序号一致),所以截断只会砍掉没点名的那些
-      const maxRefs = kind === "video" ? videoMaxRefImages(videoModel) : 9
+      const maxRefs = kind === "video" ? referenceLimits.images : imageModel === "nano-banana-3" ? 14 : 10
+      // 先核对被点名的素材数量，避免编出实际请求里不存在的引用序号。
+      if (allRefs.length > maxRefs) {
+        setErr(`该模型最多接受 ${maxRefs} 张参考图，请减少提示词中引用的图片`)
+        return
+      }
+      const audioUrls = useRefs ? audioRefs.slice(0, referenceLimits.audio).map((a) => a.url) : []
+      const videoUrls = useRefs ? videoRefs.slice(0, referenceLimits.videos).map((v) => v.url) : []
+      const anchored = useRefs ? anchorPrompt(rawPrompt, allRefs, kind === "video" ? model : undefined) : rawPrompt
+      const prompt = kind === "video" ? withAudioAnchor(anchored, audioUrls.length, model) : anchored
+      const mentioned = new Set(refUrls(allRefs))
       const allRefUrls = useRefs
-        ? [...refUrls(refs), ...edgeRefs.map((r) => r.url).filter((u) => !mentioned.has(u))]
+        ? [...refUrls(allRefs), ...edgeRefs.map((r) => r.url).filter((u) => !mentioned.has(u))]
         : []
       const imageUrls = allRefUrls.slice(0, maxRefs)
       if (allRefUrls.length > imageUrls.length) {
-        setErr(`这个模型最多接 ${maxRefs} 张参考图,多出来的 ${allRefUrls.length - imageUrls.length} 张没有带上`)
+        setErr(`这个模型最多接 ${maxRefs} 张参考图，多出来的 ${allRefUrls.length - imageUrls.length} 张没有带上`)
       }
       const res = await fetch(`/api/projects/${projectId}/generate/${kind === "image" ? "image" : "video"}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           kind === "image"
-            ? { prompt, model, imageUrls, size: d.aspectRatio ?? "16:9", resolution: d.resolution ?? "2K" }
+            ? { prompt, model, imageUrls, size: d.aspectRatio ?? "16:9", resolution }
             : {
                 prompt,
                 model,
                 imageUrls,
-                ...(useRefs && videoRefs.length > 0
-                  ? { videoUrls: videoRefs.slice(0, 3).map((v) => v.url) }
-                  : {}),
-                ...(audioRefs.length > 0 ? { audioUrls: audioRefs.map((a) => a.url) } : {}),
+                mode: mode === "t2v" ? "t2v" : "ref",
+                videoUrls,
+                audioUrls,
                 durationSec: duration,
                 aspectRatio,
                 quality,
@@ -1219,7 +1226,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                     />
                   )}
                   <Dropdown size="xs" value={aspectRatio} options={aspectOptions} onChange={(v) => updateNodeData(id, { aspectRatio: v })} />
-                  <Dropdown size="xs" value={quality} options={qualityOptions} onChange={(v) => updateNodeData(id, { quality: v })} />
+                  <Dropdown size="xs" value={quality} options={qualityOptions} onChange={(v) => updateNodeData(id, { model: videoModel, quality: v })} />
                   <span className="flex items-center gap-0.5 rounded-lg border border-border bg-background px-1.5 py-1 text-[11px] text-muted-foreground">
                     <input
                       type="number"
@@ -1235,7 +1242,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                     />
                     s
                   </span>
-                  {/* 不支持生成音频的模型(MiniMax H3)直接不显示 —— 它的请求体里没这个字段 */}
+                  {/* 只有支持同步音频的模型显示音频开关。 */}
                   {audioSupported && (
                     <button
                       onClick={() => updateNodeData(id, { audio: !(d.audio ?? true) })}
@@ -1253,7 +1260,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                 <>
                   <Dropdown size="xs" value={imageModel} options={IMAGE_MODELS} onChange={(v) => updateNodeData(id, { model: v })} />
                   <Dropdown size="xs" value={d.aspectRatio ?? "16:9"} options={ASPECTS} onChange={(v) => updateNodeData(id, { aspectRatio: v })} />
-                  <Dropdown size="xs" value={d.resolution ?? "2K"} options={IMAGE_RESOLUTIONS} onChange={(v) => updateNodeData(id, { resolution: v })} />
+                  <Dropdown size="xs" value={resolution} options={resolutionOptions} onChange={(v) => updateNodeData(id, { model: imageModel, resolution: v })} />
                 </>
               )}
               {/* 右侧:扩写 / 翻译 / 设置(占位,后续接)+ 发送。扩写/翻译对无提示词的预设没有意义 */}
@@ -1285,7 +1292,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                         ? `${videoLabel} 需要一段参考视频 — 连一个视频节点进来,或换个模型`
                         : bound
                           ? `${videoLabel} 需要参考图 — 在提示词里用 @资产名 引用已有设定图的资产`
-                          : `${videoLabel} 需要参考图 — 连一张图片节点进来,或换成「文生视频」模式`
+                          : `${videoLabel} 需要参考素材，或切到「文生视频」模式`
                       : url
                         ? `重新生成${cfg.label}`
                         : `生成${cfg.label}`

@@ -18,6 +18,7 @@ import "server-only"
 
 import type { AiGateway } from "@/lib/ai/gateway"
 import { canonicalFromProviderId } from "@/lib/ai/model-registry"
+import { downloadToTemp, readVideoDuration } from "@/lib/media/keyframes/ffmpeg"
 import { uid } from "@/lib/uid"
 import { currentBilling } from "./context"
 import {
@@ -48,6 +49,21 @@ export function dropReceipt(taskId: string): void {
   receipts.delete(taskId)
 }
 
+/// 读取实际参考视频时长后再按上游路由报价，失败时还没有扣积分。
+async function totalReferenceSeconds(urls: string[]): Promise<number> {
+  let total = 0
+  for (const url of urls) {
+    const source = await downloadToTemp(url)
+    try {
+      total += await readVideoDuration(source.path)
+    } finally {
+      await source.cleanup()
+    }
+  }
+  return total
+}
+
+/// 为生成网关统一扣费并记录任务退款凭据。
 export function withBilling(inner: AiGateway): AiGateway {
   return {
     ...inner,
@@ -67,6 +83,8 @@ export function withBilling(inner: AiGateway): AiGateway {
         projectId: billing.projectId,
         modelId,
         count: 1,
+        tier: params.resolution,
+        refImages: params.imageUrls?.length ?? 0,
         requestId,
       })
       try {
@@ -98,6 +116,7 @@ export function withBilling(inner: AiGateway): AiGateway {
         durationSec: params.durationSec ?? 0,
         quality: params.quality,
         refImages: params.imageUrls?.length ?? 0,
+        refVideoSeconds: params.videoUrls?.length ? await totalReferenceSeconds(params.videoUrls) : 0,
         requestId,
       })
       try {

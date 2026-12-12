@@ -2,7 +2,7 @@
 //   提炼资产 → 生成分镜 → 校对 →(需要则)修订↺校对 → 结束
 // LangGraph 只负责编排(状态/条件/反思循环);每个节点内部仍用仓库已验证的
 // AI SDK + Evolink 路径(generateText + Output.object + jsonSchema)做模型调用,
-// 各族(GPT/Claude/Gemini)的分派照旧由 getAgentModel 处理。
+// 由 getAgentModel 解析模型和选择协议。
 // 提示词全在 ./prompts(本功能核心,反复调优);本文件只管编排与结构。
 // 服务端专用(仅被 storyboard 路由引用)。反思上限 1 次,控制延迟。非流式(invoke)。
 // 后续要「生成中途停下等用户改」时,再引入 interrupt + checkpointer。
