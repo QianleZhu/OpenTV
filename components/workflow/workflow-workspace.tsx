@@ -81,7 +81,7 @@ export function WorkflowWorkspace({
   const [hasOpened, setHasOpened] = useState(hasEdit)
   const [assetMount, setAssetMount] = useState<HTMLDivElement | null>(null)
   const [selectedClipId, setSelectedClipId] = useState<string>()
-  const [candidate, setCandidate] = useState<EditCandidate | null>(null)
+  const [candidate, setCandidate] = useState<EditCandidate[] | null>(null)
   const editing = useEditSession(projectId, episode.id)
   const dirtyEpoch = useRef(0)
 

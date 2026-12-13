@@ -103,7 +103,7 @@ export const POST = withProjectAi(async (request, { projectId }) => {
   // withProjectAi 只透传 projectId,episodeId 从路径里自己取
   const episodeId = request.nextUrl.pathname.split("/").at(-2) ?? ""
 
-  const body = (await request.json().catch(() => null)) as { messages?: UIMessage[]; selectedClipId?: string } | null
+  const body = (await request.json().catch(() => null)) as { messages?: UIMessage[]; selectedClipId?: string; timeline?: boolean } | null
   const messages = body?.messages ?? []
 
   const [episode, show] = await Promise.all([
@@ -112,10 +112,10 @@ export const POST = withProjectAi(async (request, { projectId }) => {
   ])
   if (!episode) return Response.json({ error: "集不存在" }, { status: 404 })
   // 选区只指向此集已保存的剪辑片段，工具不能改轨道或自选目标。
-  const edit = typeof body?.selectedClipId === "string" ? await readEdit(projectId, episodeId) : null
-  const target = edit && body?.selectedClipId ? findClip(edit.doc, body.selectedClipId)?.clip : null
-  const replacementTarget = target || null
-  const replacementKind = replacementTarget?.kind === "audio" || replacementTarget?.kind === "subtitle" ? "配音" : "画面"
+  const edit = body?.timeline === true || typeof body?.selectedClipId === "string" ? await readEdit(projectId, episodeId) : null
+  const target = edit && body?.selectedClipId ? findClip(edit.doc, body.selectedClipId) : null
+  const replacementTarget = target?.clip ?? null
+  const replacementKind = target?.track.kind === "music" ? "纯音乐" : replacementTarget?.kind === "audio" || replacementTarget?.kind === "subtitle" ? "配音" : "画面"
 
   // 用户这条先落库:流中途断了也不该丢掉用户说过的话
   const last = messages.at(-1)
@@ -147,16 +147,24 @@ export const POST = withProjectAi(async (request, { projectId }) => {
         // 文字模型是节目设定:对话和管线共用一个脑子,在右栏「节目设定」里选
         model: getAgentModel(show.chatModel || undefined),
         // SYSTEM 默认值在 lib/workflow/prompts.ts,可被 /prompts 管理页覆盖(改完即生效)
-        system: (await getPrompt("workflow.chat.system")) + buildContext(episode.doc, show) + (replacementTarget
-          ? `\n用户在时间轴选中${replacementKind}片段 ${replacementTarget.id}。用户要求定向替换时用 propose_clip_replacement 提议新的${replacementKind}，沿用剪辑位置。生成配音时 prompt 填实际要念的句子。`
+        system: (await getPrompt("workflow.chat.system")) + buildContext(episode.doc, show) + (edit ? "\n剪辑模式下，新增旁白或背景音乐用 propose_audio，选中片段需要替换时用 propose_clip_replacement。配乐只描述音乐风格。用户点击后才生成。" : "") + (replacementTarget
+          ? `\n用户在时间轴选中${replacementKind}片段 ${replacementTarget.id}。用户要求定向替换时用 propose_clip_replacement 提议新的${replacementKind}，沿用剪辑位置。生成配音时 prompt 填实际要念的句子。${replacementTarget.kind === "subtitle" ? "当前字幕原文：" + JSON.stringify(replacementTarget.text) : ""}`
           : ""),
         messages: modelMessages,
         tools: {
+          // 空音轨也可以提议生成，用户确认后才请求音频模型。
+          ...(edit ? {
+            propose_audio: tool({
+              description: "新增人声或背景音乐。voice 填要朗读的原文，music 描述纯音乐风格、乐器和情绪。",
+              inputSchema: z.object({ audioTrack: z.enum(["voice", "music"]), prompt: z.string().trim().min(1).max(1000) }),
+              execute: async ({ audioTrack, prompt }) => ({ audioTrack, prompt }),
+            }),
+          } : {}),
           ...(replacementTarget ? {
             propose_clip_replacement: tool({
-              description: "提议选中片段的替换方案。配音使用实际要念的句子，画面使用画面描述。用户确认生成后可以预览并应用。",
+              description: "提议选中片段的替换方案。配音使用实际要念的句子，背景音乐填写纯音乐风格，画面使用画面描述。用户确认生成后可以预览并应用。",
               inputSchema: z.object({ prompt: z.string().trim().min(1).max(3000) }),
-              execute: async ({ prompt }) => ({ clipId: replacementTarget.id, prompt }),
+              execute: async ({ prompt }) => ({ clipId: replacementTarget.id, prompt, audioTrack: replacementKind === "纯音乐" ? "music" : replacementKind === "配音" ? "voice" : undefined }),
             }),
           } : {}),
           // 开工。服务端不直接跑管线:工具只把参数确认回去,由**客户端**看到这个

@@ -1,6 +1,6 @@
 // 验证单轨边界与多轨成组剪辑的帧级行为。
 import { expect, it } from "vitest"
-import { addVisualTrack, deleteClips, findClip, moveClips, splitClips, trimClip } from "./edit-commands"
+import { applyGeneratedAudio, addVisualTrack, deleteClips, findClip, moveClips, splitClips, trimClip } from "./edit-commands"
 import { editDocSchema, type EditDoc } from "./edit-schema"
 
 const media = { asset: { url: "https://example.test/clip", name: "素材" }, sourceFrames: 50, sourceInFrame: 5, volume: 1, muted: false }
@@ -39,4 +39,21 @@ it("左裁不能超出源素材，合缝只移动目标轨", () => {
   expect(findClip(closed, "next")?.clip.startFrame).toBe(20)
   expect(closed.tracks[1].clips).toEqual(doc.tracks[1].clips)
   expect(editDocSchema.safeParse(closed).success).toBe(true)
+})
+
+// 生成版本不继承原素材的裁剪偏移。
+it("配乐替换从零开始，保留音量与目标时长", () => {
+  const audio = { ...media, kind: "audio" as const, id: "new", startFrame: 25, durationInFrames: 50 }
+  const next = applyGeneratedAudio(doc, "music", audio, "music-1")
+  expect(findClip(next, "music-1")?.clip).toMatchObject({ sourceInFrame: 0, startFrame: 0, durationInFrames: 40, volume: 1 })
+  expect(applyGeneratedAudio(doc, "music", audio)).toBe(doc)
+  const empty = deleteClips(doc, new Set(["music-1"]))
+  expect(findClip(applyGeneratedAudio(empty, "music", audio), "new")?.clip).toMatchObject({ startFrame: 0, volume: 0.2, durationInFrames: 50 })
+})
+
+// 补配人声时不移动其他句子。
+it("新旁白沿播放头插入，遇到已有台词时拒绝覆盖", () => {
+  const audio = { ...media, kind: "audio" as const, id: "new", startFrame: 32, durationInFrames: 50 }
+  expect(findClip(applyGeneratedAudio(doc, "voice", audio), "new")?.clip.startFrame).toBe(32)
+  expect(applyGeneratedAudio(doc, "voice", { ...audio, startFrame: 31 })).toBe(doc)
 })

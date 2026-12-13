@@ -310,10 +310,10 @@ export function WorkflowAgentPanel({
   async function submit() {
     const text = input.trim()
     if (!text || chatBusy || run.running) return
-    if (selectedClipId && beforeTargetedChat && !await beforeTargetedChat()) return
+    if (onCandidate && beforeTargetedChat && !await beforeTargetedChat()) return
     setInput("")
     // 不带文档:服务端按 episodeId 自己从库里读现状,比前端传更可靠
-    void sendMessage({ text }, { body: { selectedClipId } })
+    void sendMessage({ text }, { body: { selectedClipId, timeline: !!onCandidate } })
   }
 
   const showProduction = prod.steps !== null || run.running || prodTopic !== ""
@@ -363,13 +363,13 @@ export function WorkflowAgentPanel({
               </div>
             ) : (
               m.parts.map((part, i) => {
-                if (part.type === "tool-propose_clip_replacement" && "output" in part) {
+                if ((part.type === "tool-propose_clip_replacement" || part.type === "tool-propose_audio") && "output" in part) {
                   const candidate = part.output as CandidateRequest | undefined
-                  if (!candidate?.clipId || !candidate.prompt) return null
+                  if (!candidate?.prompt || (!candidate.clipId && !candidate.audioTrack)) return null
                   const key = `${m.id}-${i}`
                   return (
                     <div key={key} className="space-y-2 rounded-lg border border-border bg-accent/50 p-3 text-xs">
-                      <p>片段替换建议</p>
+                      <p>{candidate.clipId ? "替换" : "新增"}{candidate.audioTrack === "music" ? "背景音乐 · AI Music V6" : candidate.audioTrack === "voice" ? "人声 · Seed Audio 1.5" : "片段"}建议</p>
                       <p className="text-muted-foreground">{candidate.prompt}</p>
                       <Button size="xs" variant="outline" disabled={!onCandidate || !!generatingCandidate}
                         onClick={async () => {

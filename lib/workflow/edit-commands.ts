@@ -1,6 +1,6 @@
 // 逐帧剪辑命令。拖动预览和松手提交使用同一套位置约束。
 import { uid } from "@/lib/uid"
-import { clipEnd, type EditClip, type EditDoc, type EditTrack } from "./edit-schema"
+import { clipEnd, editDuration, type EditClip, type EditDoc, type EditTrack } from "./edit-schema"
 
 // 所有帧数入口取整，编辑区间始终为整数帧。
 function clampFrame(frame: number, min: number, max: number) {
@@ -220,4 +220,27 @@ function mapClips(doc: EditDoc, update: (clip: EditClip) => EditClip): EditDoc {
     return setClips(track, clips)
   })
   return changed ? { ...doc, tracks } : doc
+}
+
+// 新生成的音频从头播放。旁白保留完整台词，配乐以原片段或成片长度为上限。
+export function applyGeneratedAudio(doc: EditDoc, kind: "voice" | "music", incoming: Extract<EditClip, { kind: "audio" }>, targetId?: string): EditDoc {
+  const track = doc.tracks.find((row) => row.kind === kind)
+  if (!track || (track.kind !== "music" && track.kind !== "voice")) return doc
+  const target = targetId ? findClip(doc, targetId)?.clip : undefined
+  if (targetId && !target) return doc
+  const subtitle = target?.kind === "subtitle" && kind === "voice" ? target : undefined
+  const original = subtitle
+    ? track.clips.find((item) => item.originId && item.originId === subtitle.originId && item.startFrame === subtitle.startFrame)
+    : track.clips.find((item) => item.id === targetId)
+  if (target && !subtitle && !original) return doc
+  const limit = original?.durationInFrames ?? editDuration(doc)
+  const clip = {
+    ...incoming, id: original?.id ?? incoming.id, originId: target?.originId,
+    startFrame: target?.startFrame ?? (kind === "music" ? 0 : incoming.startFrame),
+    sourceInFrame: 0, volume: original?.volume ?? (kind === "music" ? 0.2 : 1), muted: original?.muted ?? false,
+    durationInFrames: kind === "music" && limit > 1 ? Math.min(limit, incoming.sourceFrames) : incoming.sourceFrames,
+  }
+  // 禁止长旁白覆盖下一句或把配乐挤到片尾。
+  if (track.clips.some((item) => item !== original && clipEnd(item) > clip.startFrame && item.startFrame < clipEnd(clip))) return doc
+  return original ? mapClips(doc, (item) => item.id === original.id ? clip : item) : insertClip(doc, track.id, clip)
 }

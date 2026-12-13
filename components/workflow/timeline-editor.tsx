@@ -8,7 +8,7 @@ import type { PlayerRef } from "@remotion/player"
 import { Expand, ListPlus, Magnet, Minus, Pause, Play, Plus, Redo2, Scissors, SkipBack, SkipForward, Trash2, Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useToast } from "@/components/ui/toast"
-import { addVisualTrack, deleteClips, findClip, insertClip, replaceClip, splitClips } from "@/lib/workflow/edit-commands"
+import { applyGeneratedAudio, addVisualTrack, deleteClips, findClip, insertClip, replaceClip, splitClips } from "@/lib/workflow/edit-commands"
 import { clipEnd, editDuration, type EditClip, type EditDoc } from "@/lib/workflow/edit-schema"
 import type { VideoDoc } from "@/lib/video-dsl/schema"
 import type { EditCandidate } from "@/lib/workflow/edit-candidate"
@@ -31,7 +31,7 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
   sourceDoc: VideoDoc
   onSelectClip: (id: string | undefined) => void
   assetMount: HTMLElement | null
-  agentCandidate: EditCandidate | null
+  agentCandidate: EditCandidate[] | null
   onClearCandidate: () => void
 }) {
   const [doc, setDoc] = useState(initialDoc)
@@ -44,7 +44,8 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
   const [snap, setSnap] = useState(true)
   const [scale, setScale] = useState(2)
   const [height, setHeight] = useState(350)
-  const [candidate, setCandidate] = useState<{ id: string; clip: EditClip } | null>(null)
+  const audition = useRef<HTMLAudioElement | null>(null)
+  const [candidate, setCandidate] = useState<{ id: string; clip: EditClip; generated?: EditCandidate } | null>(null)
   const [previewing, setPreviewing] = useState(false)
   const [replacing, setReplacing] = useState<string | null>(null)
   const [reading, setReading] = useState(false)
@@ -157,16 +158,30 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
     }
   }
 
+  // 切换候选或离开剪辑器时停止独立试听。
+  useEffect(() => () => {
+    audition.current?.pause()
+    audition.current = null
+  }, [candidate, previewing])
+
   // 试听短音频候选，放入剪辑稿前仍需满足原片段时长。
   function listen(clip: EditClip) {
     if (clip.kind !== "audio") return
     player.current?.pause()
-    const audio = new Audio(clip.asset.url)
+    const audio = audition.current ?? new Audio(clip.asset.url)
+    if (!audio.paused) {
+      audio.pause()
+      return
+    }
+    audition.current = audio
     void audio.play().catch(() => toast("候选音频无法播放", "error"))
   }
 
   // 尚未有人声的字幕可以定向补配，开始帧与选中的字幕对齐。
   function applyCandidate(next: NonNullable<typeof candidate>) {
+    if (next.generated?.audioTrack && next.clip.kind === "audio") {
+      return applyGeneratedAudio(doc, next.generated.audioTrack, next.clip, next.generated.clipId)
+    }
     const target = findClip(doc, next.id)?.clip
     if (target?.kind !== "subtitle" || next.clip.kind !== "audio") return replaceClip(doc, next.id, next.clip)
     const voice = doc.tracks.find((row) => row.kind === "voice")
@@ -240,16 +255,21 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
                     查看新版初稿素材
                   </Button>
                 )}
-                {agentCandidate && <Button variant="outline" size="xs" disabled={reading}
-                  onClick={() => void pick(agentCandidate.kind, agentCandidate.url, agentCandidate.name, agentCandidate.clipId, agentCandidate.sourceFrames)}>
-                  打开 {agentCandidate.name}
-                </Button>}
+                {agentCandidate?.map((item) => <Button key={item.url} variant="outline" size="xs" disabled={reading}
+                  onClick={async () => {
+                    if (item.kind === "image") return pick(item.kind, item.url, item.name, item.clipId)
+                    const clip = await mediaClip("audio", item.url, item.name, shownFrame, item.sourceFrames)
+                    setPreviewing(false)
+                    setCandidate({ id: item.clipId ?? clip.id, clip, generated: item })
+                  }}>
+                  打开 {item.name}
+                </Button>)}
                 {candidate && (
                   <div className="space-y-2 rounded-lg border border-border bg-accent/50 p-2">
                     <p className="font-medium">{candidate.clip.kind !== "subtitle" && candidate.clip.asset?.name}</p>
-                    {!readyCandidate && <p className="text-muted-foreground">当前片段无法容纳此素材，请先调整取用范围或时长。</p>}
+                    {!readyCandidate && <p className="text-muted-foreground">{candidate.generated ? "请检查目标片段和同轨空位。新增人声从播放头开始，配乐从片头开始。" : "当前片段无法容纳此素材，请先调整取用范围或时长。"}</p>}
                     <div className="flex flex-wrap gap-1">
-                      {candidate.clip.kind === "audio" && <Button size="xs" variant="outline" onClick={() => listen(candidate.clip)}>试听</Button>}
+                      {candidate.clip.kind === "audio" && <Button size="xs" variant="outline" onClick={() => listen(candidate.clip)}>试听 / 暂停</Button>}
                       <Button size="xs" variant="outline" disabled={!readyCandidate} onClick={() => {
                         if (previewing) setPreviewing(false)
                         else {
@@ -257,12 +277,13 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
                           if (at !== undefined) seek(at)
                           setPreviewing(true)
                         }
-                      }}>{previewing ? "退出预览" : "预览替换"}</Button>
+                      }}>{previewing ? "退出预览" : "预览效果"}</Button>
                       <Button size="xs" disabled={!readyCandidate} onClick={() => {
                         commit(candidateDoc)
+                        if (candidate.generated) onClearCandidate()
                         setPreviewing(false)
                         setCandidate(null)
-                      }}>确认替换</Button>
+                      }}>{candidate.generated && !candidate.generated.clipId ? "确认入轨" : "确认替换"}</Button>
                       <Button size="xs" variant="ghost" onClick={() => { setPreviewing(false); setCandidate(null) }}>取消</Button>
                     </div>
                   </div>
