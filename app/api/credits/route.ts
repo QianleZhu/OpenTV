@@ -1,8 +1,4 @@
-// GET = 「我还剩多少积分」。
-//
-// 2026-08-10 起这里只回**我们自己的**积分余额:
-//   · 不再查供应商额度接口(以前要同时表达两种钱,单位与归属都不同,谁也说不清);
-//   · 不再有「用户自带密钥」这一支 —— 密钥全站一把、由管理员配,所有人一律走积分。
+// GET = 当前用户的站内积分余额，供应商额度由 AI 管理页单独查询。
 //
 // 两种状态:
 //   configured=true  → balance 就是余额
@@ -21,6 +17,7 @@ export const runtime = "nodejs"
 
 const NO_STORE = { headers: { "Cache-Control": "private, no-store" } }
 
+/// 从当前登录用户的钱包读取站内积分余额。
 export async function GET(request: NextRequest) {
   const session = await auth.api.getSession({ headers: request.headers })
   if (!session) return jsonError("未登录", 401)

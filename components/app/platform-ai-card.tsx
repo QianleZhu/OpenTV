@@ -33,6 +33,9 @@ type CredentialView = {
 /// 成功/失败都交给 toast,这里只管按钮的忙碌态
 type Status = { kind: "idle" } | { kind: "busy"; label: string }
 
+type ProviderBalance = { accountRemaining: number; keyRemaining: number | null; checkedAt: string }
+
+/// 管理平台共用的密钥，并查询已保存密钥在供应商处的实时额度。
 export function PlatformAiCard() {
   const toast = useToast()
   const [loading, setLoading] = useState(true)
@@ -47,6 +50,7 @@ export function PlatformAiCard() {
   const [chatBaseUrl, setChatBaseUrl] = useState("")
   const [chatModel, setChatModel] = useState("")
   const [status, setStatus] = useState<Status>({ kind: "idle" })
+  const [balance, setBalance] = useState<ProviderBalance | null>(null)
 
   const load = useCallback(async () => {
     const res = await fetch("/api/admin/ai")
@@ -75,6 +79,7 @@ export function PlatformAiCard() {
       const body = (await res.json().catch(() => null)) as (CredentialView & { error?: string }) | null
       if (!res.ok) throw new Error(body?.error ?? "导入失败")
       setView(body ?? null)
+      setBalance(null)
       setKeyTouched(false)
       setApiKey("")
       toast("已导入为平台密钥,建议点「测试连通」确认一下", "success")
@@ -112,6 +117,7 @@ export function PlatformAiCard() {
     setApiKey("") // 存完就把明文从页面上抹掉
     setKeyTouched(false) // 回到掩码展示(服务端已回传新的 apiKeyMasked)
     setView(data.credential ?? null)
+    setBalance(null)
     setStatus({ kind: "idle" })
     toast("密钥已保存,画布上的生成会用它")
   }
@@ -140,6 +146,22 @@ export function PlatformAiCard() {
     toast("连通正常,这把密钥可用")
   }
 
+  /// 每次点击都查询供应商，失败时清除上次余额以免把旧值当成当前值。
+  async function refreshBalance() {
+    setStatus({ kind: "busy", label: "查询余额中" })
+    setBalance(null)
+    try {
+      const res = await fetch("/api/admin/ai/balance", { cache: "no-store" })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error ?? "查询供应商余额失败")
+      setBalance(data as ProviderBalance)
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "查询供应商余额失败", "error")
+    } finally {
+      setStatus({ kind: "idle" })
+    }
+  }
+
   async function remove() {
     setStatus({ kind: "busy", label: "删除中" })
     const res = await fetch("/api/admin/ai", { method: "DELETE" })
@@ -151,6 +173,7 @@ export function PlatformAiCard() {
     setApiKey("")
     setKeyTouched(false)
     setView(null)
+    setBalance(null)
     setBaseUrl("")
     setChatBaseUrl("")
     setChatModel("")
@@ -187,9 +210,8 @@ export function PlatformAiCard() {
         )}
       </div>
       <p className="mb-5 text-sm leading-relaxed text-muted-foreground">
-        画布上的写剧本、排分镜、生图、生视频都用你自己的 API Key,费用记在你的账上。
-        密钥是<strong className="font-medium text-ink">个人的</strong>,加密保存、页面只显示尾 4 位——
-        加入别人的工作区不会共享密钥,在哪个工作区干活都用这一把。
+        画布和工作流使用同一把平台 API Key，生成费用由 AI 服务商从平台账户扣除。
+        密钥加密保存，页面只显示末 4 位。
       </p>
 
       {loading ? (
@@ -308,6 +330,17 @@ export function PlatformAiCard() {
             {view?.configured && (
               <button
                 type="button"
+                onClick={refreshBalance}
+                disabled={busy}
+                className="inline-flex items-center gap-2 rounded-full border border-border px-4 py-2 text-sm text-ink transition-colors hover:border-foreground/30 disabled:opacity-60"
+              >
+                {busy && status.label === "查询余额中" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                查询服务商余额
+              </button>
+            )}
+            {view?.configured && (
+              <button
+                type="button"
                 onClick={remove}
                 disabled={busy}
                 className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-destructive/30 bg-destructive/[0.07] px-4 py-2 text-sm font-medium text-destructive transition-colors hover:border-destructive/50 hover:bg-destructive/15 disabled:opacity-60"
@@ -317,6 +350,16 @@ export function PlatformAiCard() {
               </button>
             )}
           </div>
+
+          {balance && (
+            <div className="space-y-1 text-sm text-ink" aria-live="polite">
+              <p>服务商账户余额 · {balance.accountRemaining.toLocaleString("zh-CN", { maximumFractionDigits: 4 })} 积分</p>
+              <p>当前密钥剩余额度 · {balance.keyRemaining === null
+                ? "无限额"
+                : `${balance.keyRemaining.toLocaleString("zh-CN", { maximumFractionDigits: 4 })} 积分`}</p>
+              <p className="text-xs text-muted-foreground">查询时间 · {new Date(balance.checkedAt).toLocaleString("zh-CN")}</p>
+            </div>
+          )}
 
           {view?.updatedAt && (
             <p className="text-xs text-muted-foreground">

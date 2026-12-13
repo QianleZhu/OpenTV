@@ -130,7 +130,9 @@ export function applyOverrides(
 function toCredits(costUsd: number, markup: number, usdToCny: number): { credits: number; priceCny: number } {
   if (markup <= 0) return { credits: 0, priceCny: 0 }
   const priceCny = costUsd * usdToCny * markup
-  return { credits: Math.ceil(priceCny / CREDIT_CNY), priceCny }
+  // 去掉浮点运算末尾的误差，避免 810.0000000000001 被多扣一分。
+  const rawCredits = Number((priceCny / CREDIT_CNY).toPrecision(15))
+  return { credits: Math.ceil(rawCredits), priceCny }
 }
 
 /// 挑一个档位的单价。**认不出的档位回落到最贵的那档,不是最便宜的**。

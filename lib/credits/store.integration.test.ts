@@ -2,7 +2,7 @@
 //   RUN_CREDITS_WALLET_IT=1 npm test -- credits/store.integration
 //
 // 为什么必须上真库:这里唯一真正危险的东西是「并发下会不会透支」,而那条保证来自
-// Postgres 的行锁 + 带条件的 UPDATE。用 mock 测等于测我自己写的 mock,证明不了任何事
+// Postgres 的行锁。用 mock 测等于测我自己写的 mock,证明不了任何事
 // (和邀请链接「并发抢次数」是同一类)。
 
 import { readFileSync } from "node:fs"
@@ -71,33 +71,29 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
     expect(rows[0].detail).toMatchObject({ kind: "video", durationSec: 15, quality: "720p" })
   })
 
-  it("**并发扣费不会透支** —— 只够一笔时,十个并发只有一个成功", async () => {
-    const { grantCredits, chargeForVideo, getBalance } = await import("./store")
-    const { InsufficientCreditsError } = await import("./store")
+  it("并发结算最多扣完钱包余额，其他任务仍有流水", async () => {
+    const { grantCredits, chargeForVideo, getBalance, listLedger } = await import("./store")
     const userId = await makeUser("race")
 
     // 正好够一笔 15 秒 720p 的 Seedance 2.0
     await grantCredits({ userId, amount: 648 })
 
-    const results = await Promise.allSettled(
+    await Promise.all(
       Array.from({ length: 10 }, (_, i) =>
         chargeForVideo({
           userId,
           modelId: "seedance-2.0-mini-ref",
           durationSec: 15,
           quality: "720p",
-          requestId: `it-${userId}-race-${i}`, // 各自不同的幂等键,所以拦住它们的只能是余额
+          requestId: `it-${userId}-race-${i}`,
         }),
       ),
     )
 
-    const ok = results.filter((r) => r.status === "fulfilled")
-    const failed = results.filter((r) => r.status === "rejected")
-    expect(ok).toHaveLength(1)
-    expect(failed).toHaveLength(9)
-    for (const f of failed) {
-      expect((f as PromiseRejectedResult).reason).toBeInstanceOf(InsufficientCreditsError)
-    }
+    const spends = (await listLedger({ userId })).rows.filter((row) => row.kind === "spend")
+    expect(spends).toHaveLength(10)
+    expect(spends.filter((row) => row.delta === -648)).toHaveLength(1)
+    expect(spends.filter((row) => row.delta === 0)).toHaveLength(9)
     expect(await getBalance(userId)).toBe(0)
   })
 
@@ -136,29 +132,23 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
     expect(await getBalance(userId)).toBe(5000)
   })
 
-  it("余额为 0 时直接被挡,错误里带「还差多少」", async () => {
-    const { chargeForVideo, InsufficientCreditsError } = await import("./store")
+  it("视频余额不足时记录差额，退款只退实际扣除的积分", async () => {
+    const { chargeForVideo, grantCredits, getBalance, listLedger, refundByTaskId } = await import("./store")
     const userId = await makeUser("broke")
-
-    await expect(
-      chargeForVideo({
-        userId,
-        modelId: "seedance-2.0-mini-ref",
-        durationSec: 15,
-        quality: "720p",
-        requestId: `it-${userId}-broke`,
-      }),
-    ).rejects.toMatchObject({ needed: 648, balance: 0 })
-
-    await expect(
-      chargeForVideo({
-        userId,
-        modelId: "seedance-2.0-mini-ref",
-        durationSec: 15,
-        quality: "720p",
-        requestId: `it-${userId}-broke2`,
-      }),
-    ).rejects.toBeInstanceOf(InsufficientCreditsError)
+    await grantCredits({ userId, amount: 10 })
+    const taskId = `task-${userId}`
+    await chargeForVideo({
+      userId,
+      modelId: "seedance-2.0-mini-ref",
+      durationSec: 15,
+      quality: "720p",
+      requestId: `it-${userId}-broke`,
+      taskId,
+    })
+    const { rows } = await listLedger({ userId })
+    expect(rows[0]).toMatchObject({ delta: -10, balanceAfter: 0, detail: { taskId, shortfall: 638 } })
+    expect(await refundByTaskId(taskId)).toBe(true)
+    expect(await getBalance(userId)).toBe(10)
   })
 
   it("没登记价格的模型 → 报错,**不是悄悄免费**", async () => {
@@ -238,33 +228,24 @@ describe.skipIf(!enabled)("积分钱包(需 RUN_CREDITS_WALLET_IT=1)", () => {
     }
   })
 
-  it("余额为 0 时对话入门闸拦下(图片/视频靠精确扣费拦,文本只能靠这道)", async () => {
-    const { assertCanSpendText, grantCredits, InsufficientCreditsError } = await import("./store")
-    const userId = await makeUser("textgate")
-
-    await expect(assertCanSpendText(userId)).rejects.toBeInstanceOf(InsufficientCreditsError)
-    await grantCredits({ userId, amount: 1 })
-    await expect(assertCanSpendText(userId)).resolves.toBeUndefined() // 有 1 分就放行
-  })
-
   it("**按 taskId 退款要能活过进程重启** —— 孤儿任务对账就是在重启之后跑的", async () => {
-    const { grantCredits, chargeForVideo, linkTaskToCharge, refundByTaskId, getBalance } =
+    const { grantCredits, chargeForVideo, refundByTaskId, getBalance } =
       await import("./store")
     const userId = await makeUser("bytask")
     await grantCredits({ userId, amount: 100_000 })
 
     const requestId = `it-${userId}-task`
-    const { quote, ledgerId } = await chargeForVideo({
+    const taskId = `task-${userId}-abc`
+    const { quote } = await chargeForVideo({
       userId,
       modelId: "seedance-2.0-mini-ref",
       durationSec: 10,
       quality: "480p",
       requestId,
+      taskId,
     })
-    const taskId = `task-${userId}-abc`
-    await linkTaskToCharge(ledgerId, taskId)
 
-    // 这里**完全不碰进程内存里的那张 Map** —— 模拟的就是重启后的样子
+    // 从持久化流水找到原始扣费，和重启后的退款路径一致。
     expect(await refundByTaskId(taskId)).toBe(true)
     expect(await getBalance(userId)).toBe(100_000)
 

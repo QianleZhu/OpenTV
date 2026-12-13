@@ -1,12 +1,6 @@
 "use client"
 
-// 侧边栏的积分卡片。取数逻辑在 use-credits.ts。
-//
-// ⚠️ 2026-08-10 大改:以前这里显示的是**供应商额度**(min(密钥剩余, 账户余额)、
-// 消耗进度条、「受账户余额限制」的说明……),还有一支「使用自有密钥」。
-// 现在密钥全站一把、所有人一律走积分,那一整套都没了 ——
-// 余额就是一个整数,没有第二个数字要解释,也没有分母可以画进度条
-// (积分没有「总量」这个概念,充多少是多少)。
+// 侧边栏展示个人的 OpenTV 积分余额。
 
 import Link from "next/link"
 import { ChevronRight, KeyRound, Loader2 } from "lucide-react"
@@ -15,6 +9,7 @@ import { creditsToYuan, fmtCredits, useCredits } from "./use-credits"
 const SHELL =
   "group mx-1 mb-2 block rounded-xl border border-border bg-card p-3.5 shadow-sm transition-colors hover:border-foreground/20"
 
+/// 展示站内积分，生成额度由 AI 服务商判定。
 export function CreditsCard() {
   const { state } = useCredits()
 
@@ -58,7 +53,6 @@ export function CreditsCard() {
     )
   }
 
-  const empty = state.balance <= 0
   return (
     <Link href="/billing" className={SHELL}>
       <div className="flex items-center justify-between">
@@ -72,11 +66,7 @@ export function CreditsCard() {
         <span className="text-[11px] text-muted-foreground">≈ ¥{creditsToYuan(state.balance)}</span>
       </p>
       <p className="mt-1 text-[11px] text-muted-foreground">
-        {empty ? (
-          <span className="text-destructive">积分已用完,无法继续生成</span>
-        ) : (
-          "生成图片、视频与对话都从这里扣"
-        )}
+        站内用量结算 · 生成额度以 AI 服务商为准
       </p>
     </Link>
   )

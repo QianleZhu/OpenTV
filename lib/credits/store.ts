@@ -3,8 +3,7 @@
 // ## 三条不能破的规矩
 // 1. **扣费金额只在服务端算**(resolvePricing → quoteXxx),绝不接受客户端传来的积分数。
 //    客户端那份报价只用于「按钮上标价」,是展示,不是凭据。
-// 2. **不透支**:靠带条件的原子 UPDATE(balance >= amount),不是「先查再扣」——
-//    后者在并发下两笔都能读到同一个余额,双双通过。库上还有 CHECK 兜底。
+// 2. **不透支**:结算锁住钱包再扣减，余额最多扣到 0，差额记入流水。
 // 3. **幂等**:requestId 唯一。同一次生成重试不能扣两次;退款也只退一次。
 import "server-only"
 
@@ -13,18 +12,7 @@ import { prisma } from "@/lib/db"
 import { resolvePricing } from "@/lib/pricing/store"
 import { quoteImage, quoteText, quoteVideo, type Quote } from "@/lib/pricing/quote"
 
-/// 余额不够。带上还差多少,前端才能说「还差 300 积分」而不是干巴巴一句「余额不足」
-export class InsufficientCreditsError extends Error {
-  constructor(
-    readonly needed: number,
-    readonly balance: number,
-  ) {
-    super(`积分不足:本次需要 ${needed},当前余额 ${balance}`)
-    this.name = "InsufficientCreditsError"
-  }
-}
-
-/// 模型没登记价格。**宁可挡住也不要悄悄免费** —— 白送几个月都不一定有人发现
+/// 模型缺少站内价格，调用方记录结算失败。
 export class UnpricedModelError extends Error {
   constructor(readonly modelId: string) {
     super(`模型 ${modelId} 没有登记价格,无法计费`)
@@ -40,23 +28,20 @@ export async function getBalance(userId: string): Promise<number> {
   return account?.balance ?? 0
 }
 
-/// 扣费。amount 必须 > 0。
-/// requestId 用于幂等:重复调用返回**首次**那条流水,不会再扣一次
+/// 结算一次模型调用。先锁钱包，再按可用余额扣减并记录差额。
 async function spend(input: {
   userId: string
   amount: number
   modelId: string
-  detail: Prisma.InputJsonValue
-  requestId: string
+  detail: Prisma.InputJsonObject
+  requestId?: string
   projectId?: string
 }) {
   if (!Number.isInteger(input.amount) || input.amount <= 0) {
     throw new Error("扣费金额必须是正整数积分")
   }
 
-  const existing = await prisma.creditLedger.findUnique({ where: { requestId: input.requestId } })
-  if (existing) return existing
-
+  await ensureSignupGrant(input.userId)
   return prisma.$transaction(async (tx) => {
     // 钱包懒创建。已存在就什么都不做(create 撞唯一键会抛,所以用 upsert 的空 update)
     await tx.creditAccount.upsert({
@@ -65,35 +50,40 @@ async function spend(input: {
       update: {},
     })
 
-    // 关键的一步:条件 + 扣减在同一条 UPDATE 里。
-    // 影响行数为 0 只有一种解释——余额不够。并发下两笔扣费会被行锁串行化,不可能都通过
-    const updated = await tx.creditAccount.updateMany({
-      where: { userId: input.userId, balance: { gte: input.amount } },
-      data: { balance: { decrement: input.amount } },
-    })
-    if (updated.count === 0) {
-      const balance = (await tx.creditAccount.findUnique({ where: { userId: input.userId } }))?.balance ?? 0
-      throw new InsufficientCreditsError(input.amount, balance)
+    // 行锁同时串行化同一钱包的结算和发放，防止并发请求扣掉同一笔余额。
+    const [account] = await tx.$queryRaw<{ balance: number }[]>`
+      SELECT balance FROM credit_account WHERE "userId" = ${input.userId} FOR UPDATE
+    `
+    if (input.requestId) {
+      const existing = await tx.creditLedger.findUnique({ where: { requestId: input.requestId } })
+      if (existing) return existing
+    }
+    const charged = Math.min(input.amount, account.balance)
+    const shortfall = input.amount - charged
+    if (charged > 0) {
+      await tx.creditAccount.update({
+        where: { userId: input.userId },
+        data: { balance: { decrement: charged } },
+      })
     }
 
-    const account = await tx.creditAccount.findUniqueOrThrow({ where: { userId: input.userId } })
     return tx.creditLedger.create({
       data: {
         userId: input.userId,
-        delta: -input.amount,
-        balanceAfter: account.balance,
+        delta: -charged,
+        balanceAfter: account.balance - charged,
         kind: "spend",
         modelId: input.modelId,
-        detail: input.detail,
+        detail: { ...input.detail, ...(shortfall > 0 ? { shortfall } : {}) },
         requestId: input.requestId,
         projectId: input.projectId,
+        ...(shortfall > 0 ? { note: `站内积分少收 ${shortfall} 积分` } : {}),
       },
     })
   })
 }
 
-/// 视频扣费。价格由服务端按「当前生效价目表」算,时长/画质在调用前就是确定的,
-/// 所以这个数就是最终金额,不需要事后对账
+/// 按站内价目表结算供应商已接受的视频任务。
 export async function chargeForVideo(input: {
   userId: string
   modelId: string
@@ -102,11 +92,13 @@ export async function chargeForVideo(input: {
   refImages?: number
   refVideoSeconds?: number
   requestId: string
+  taskId?: string
   projectId?: string
-}): Promise<{ quote: Quote; ledgerId: string }> {
+}): Promise<{ quote: Quote; ledgerId: string | null }> {
   const table = await resolvePricing()
   const quote = quoteVideo(table, input)
   if (!quote) throw new UnpricedModelError(input.modelId)
+  if (quote.credits === 0) return { quote, ledgerId: null }
   const entry = await spend({
     ...input,
     amount: quote.credits,
@@ -116,6 +108,7 @@ export async function chargeForVideo(input: {
       quality: input.quality ?? null,
       refImages: input.refImages ?? 0,
       refVideoSeconds: input.refVideoSeconds ?? 0,
+      ...(input.taskId ? { taskId: input.taskId } : {}),
       // 当时的计价参数快照:半年后价目表早变了,不留这个就复原不出这笔怎么算的
       costUsd: quote.costUsd,
       usdToCny: table.usdToCny,
@@ -125,7 +118,7 @@ export async function chargeForVideo(input: {
   return { quote, ledgerId: entry.id }
 }
 
-/// 图片扣费
+/// 按站内价目表结算供应商已接受的图片任务。
 export async function chargeForImage(input: {
   userId: string
   modelId: string
@@ -133,11 +126,13 @@ export async function chargeForImage(input: {
   tier?: string
   refImages?: number
   requestId: string
+  taskId?: string
   projectId?: string
-}): Promise<{ quote: Quote; ledgerId: string }> {
+}): Promise<{ quote: Quote; ledgerId: string | null }> {
   const table = await resolvePricing()
   const quote = quoteImage(table, input)
   if (!quote) throw new UnpricedModelError(input.modelId)
+  if (quote.credits === 0) return { quote, ledgerId: null }
   const entry = await spend({
     ...input,
     amount: quote.credits,
@@ -146,6 +141,7 @@ export async function chargeForImage(input: {
       count: input.count ?? 1,
       tier: input.tier ?? null,
       refImages: input.refImages ?? 0,
+      ...(input.taskId ? { taskId: input.taskId } : {}),
       costUsd: quote.costUsd,
       usdToCny: table.usdToCny,
       markup: table.markup.image,
@@ -154,13 +150,7 @@ export async function chargeForImage(input: {
   return { quote, ledgerId: entry.id }
 }
 
-/// 文本结算(**后置**:按真实 token 用量,调用结束才知道花了多少)。
-///
-/// 和图片/视频的 spend() 有一条关键差别:**余额不够时不抛错,而是扣到 0 为止**。
-/// 理由是回复已经生成并发给用户了 —— 这时候报「余额不足」除了刷屏没有任何用,
-/// 而把这一轮白送也不对(账上要有痕迹)。所以最多扣到 0,差额记在 detail.shortfall 里,
-/// 将来要追回或做风控都有据可查。
-/// 进不进对话的门由调用前那道 assertCanSpendText() 管,这里只负责如实记账。
+/// 按供应商返回的实际 token 用量结算文本。
 export async function settleTextUsage(input: {
   userId: string
   projectId?: string
@@ -178,92 +168,37 @@ export async function settleTextUsage(input: {
   // 倍率为 0(文本不计费)或用量太小不足 1 分 —— 都不必写流水
   if (quote.credits <= 0) return null
 
-  return prisma.$transaction(async (tx) => {
-    await tx.creditAccount.upsert({
-      where: { userId: input.userId },
-      create: { userId: input.userId, balance: 0 },
-      update: {},
-    })
-    const before = await tx.creditAccount.findUniqueOrThrow({ where: { userId: input.userId } })
-    const charged = Math.min(quote.credits, before.balance)
-    const shortfall = quote.credits - charged
-
-    if (charged > 0) {
-      await tx.creditAccount.update({
-        where: { userId: input.userId },
-        data: { balance: { decrement: charged } },
-      })
-    }
-    const after = await tx.creditAccount.findUniqueOrThrow({ where: { userId: input.userId } })
-    await tx.creditLedger.create({
-      data: {
-        userId: input.userId,
-        delta: -charged,
-        balanceAfter: after.balance,
-        kind: "spend",
-        modelId: input.modelId,
-        detail: {
-          kind: "text",
-          tokensIn: input.tokensIn,
-          tokensOut: input.tokensOut,
-          cacheReadTokens: input.cacheReadTokens ?? 0,
-          cacheWriteTokens: input.cacheWriteTokens ?? 0,
-          costUsd: quote.costUsd,
-          usdToCny: table.usdToCny,
-          markup: table.markup.text,
-          // 应收但余额不够的部分。>0 说明这一轮欠了账
-          ...(shortfall > 0 ? { shortfall } : {}),
-        },
-        projectId: input.projectId,
-        // 文本没有幂等键:它是**后置**结算,一次调用只结算一次,不存在重试重复扣的场景
-        // (真重试会是一次新的模型调用,也就该收第二次钱)
-        ...(shortfall > 0 ? { note: `余额不足,少收 ${shortfall} 积分` } : {}),
-      },
-    })
-    return { credits: charged, shortfall }
+  const entry = await spend({
+    ...input,
+    amount: quote.credits,
+    detail: {
+      kind: "text",
+      tokensIn: input.tokensIn,
+      tokensOut: input.tokensOut,
+      cacheReadTokens: input.cacheReadTokens ?? 0,
+      cacheWriteTokens: input.cacheWriteTokens ?? 0,
+      costUsd: quote.costUsd,
+      usdToCny: table.usdToCny,
+      markup: table.markup.text,
+    },
   })
+  return { credits: Math.abs(entry.delta), shortfall: quote.credits + entry.delta }
 }
 
-/// 新用户的赠送积分,只发一次。
-///
-/// 为什么需要它:密钥改成全站一把之后,新注册的人余额是 0 —— 一次生成都跑不了,
-/// 连产品长什么样都看不到。所以第一次真要花钱之前先发一笔。
-/// 额度在 /admin/pricing 上调(键 signup.credits,0 = 不送,那就只能等管理员手动发)。
-/// 幂等键 `signup:<userId>`,所以重复调用不会重复发。
+/// 首次结算前按管理页配置发放一次赠送积分。
 export async function ensureSignupGrant(userId: string): Promise<void> {
   // 已经有钱包就说明发过或充过,直接跳过 —— 免得每次请求都查一遍配置
   if (await prisma.creditAccount.findUnique({ where: { userId }, select: { userId: true } })) return
   const amount = Math.floor((await resolvePricing()).signupCredits)
   if (!(amount > 0)) return
-  await grantCredits({ userId, amount, note: "新用户赠送", requestId: `signup:${userId}` })
-}
-
-/// 对话的**入门闸**:余额为 0 就别让这一轮开始。
-///
-/// 为什么不冻结一个预估额:预估文本花费要猜输出长度,猜低了等于没挡、猜高了会把
-/// 余额充足的用户拒掉。而单轮对话的绝对金额远小于一条视频,所以「有余额就放行、
-/// 结束按实收」是划算的取舍 —— 代价是余额恰好见底时最后一轮会欠一点账(见 settleTextUsage)。
-export async function assertCanSpendText(userId: string): Promise<void> {
-  const table = await resolvePricing()
-  if (table.markup.text <= 0) return // 文本不计费时没有门槛
-  const balance = await getBalance(userId)
-  if (balance <= 0) throw new InsufficientCreditsError(1, balance)
-}
-
-/// 把供应商的 taskId 记到那笔扣费上,**让退款凭据能活过进程重启**。
-///
-/// 为什么必须落库:扣费发生在「提交任务」时,而失败可能在几十分钟后才被发现,
-/// 中间进程可能已经重启(热重载、部署、崩溃)。孤儿任务对账
-/// (storyboard/resolve)存在的理由就是「那次请求死了」—— 那时候内存里的
-/// 凭据一定没了,只靠内存就等于**失败的生成不退钱**。
-export async function linkTaskToCharge(ledgerId: string, taskId: string): Promise<void> {
-  const row = await prisma.creditLedger.findUnique({ where: { id: ledgerId } })
-  if (!row) return
-  const detail = (row.detail ?? {}) as Record<string, unknown>
-  await prisma.creditLedger.update({
-    where: { id: ledgerId },
-    data: { detail: { ...detail, taskId } as Prisma.InputJsonValue },
-  })
+  const requestId = `signup:${userId}`
+  try {
+    await grantCredits({ userId, amount, note: "新用户赠送", requestId })
+  } catch (error) {
+    // 首次并行生成时，另一笔结算可能已发放赠送积分。
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002" ||
+        !(await prisma.creditLedger.findUnique({ where: { requestId } }))) throw error
+  }
 }
 
 /// 按供应商 taskId 退款。找不到对应扣费就什么都不做(返回 false)——

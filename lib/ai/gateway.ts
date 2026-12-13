@@ -66,7 +66,4 @@ export type AiGateway = {
   /// 提交请求死了(热重载/断连)也能拿 ID 问到真实状态,完成收结果、失败清标记。
   getTask(taskId: string): Promise<AiTaskState>
 
-  // 注:以前这里还有 getCredits()(查供应商账户额度)。2026-08-10 三类调用全部接入
-  // 我们自己的积分之后删掉了 —— 余额是 credit_account 里的一个整数,不必再问供应商,
-  // 前端也就不用同时解释两种钱。
 }

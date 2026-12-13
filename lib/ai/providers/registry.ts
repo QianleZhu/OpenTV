@@ -13,11 +13,10 @@ const ADAPTERS: Record<ProviderName, ProviderAdapter> = {
 }
 
 // 计费装饰器在这里统一套上 —— **两个传输面都要套**:
-//   gateway()       生图/生视频:参数已定,先扣后调,失败退回
+//   gateway()       生图/生视频:供应商接受后按参数结算，任务失败则退回
 //   languageModel() 文本对话:token 数只有调用后才知道,所以是后置结算
 // 所有拿模型的路径都经过这两个函数,新加的调用点自动就是计费的,
-// 不会出现「新功能忘了扣费」。不在计费上下文里(脚本、集成测试)或用户用自己的密钥时,
-// 装饰器直接放行。
+// 脚本和集成测试没有个人计费上下文，直接调用供应商。
 const billed = (adapter: ProviderAdapter): ProviderAdapter => ({
   ...adapter,
   gateway: () => withBilling(adapter.gateway()),

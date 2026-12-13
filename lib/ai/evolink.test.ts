@@ -57,6 +57,35 @@ describe("chatComplete", () => {
   })
 })
 
+describe("getCredits", () => {
+  it("使用当前密钥实时查询，并保留账户余额与密钥限额的原值", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({
+      success: true,
+      data: {
+        user: { remaining_credits: 1095.3996 },
+        token: { remaining_credits: 0, unlimited_credits: false },
+      },
+    }))
+    await expect(client(fetchImpl).getCredits()).resolves.toEqual({ accountRemaining: 1095.3996, keyRemaining: 0 })
+    expect(fetchImpl).toHaveBeenCalledWith("https://api.test/v1/credits", expect.objectContaining({
+      cache: "no-store",
+      headers: expect.objectContaining({ Authorization: "Bearer sk-test" }),
+    }))
+  })
+
+  it("保留密钥无限额状态，缺少账户余额时报告查询失败", async () => {
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ success: true, data: {
+        user: { remaining_credits: 0 },
+        token: { unlimited_credits: true },
+      } }))
+      .mockResolvedValueOnce(jsonResponse({ success: true, data: { token: { unlimited_credits: true } } }))
+    const api = client(fetchImpl)
+    await expect(api.getCredits()).resolves.toEqual({ accountRemaining: 0, keyRemaining: null })
+    await expect(api.getCredits()).rejects.toThrow("余额数据不完整")
+  })
+})
+
 describe("createImageTask", () => {
   it("submits generation params and returns the task id", async () => {
     const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {

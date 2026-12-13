@@ -75,6 +75,33 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
   }
 
   return {
+    /// 实时读取供应商账户余额及当前 API Key 的限额。
+    async getCredits() {
+      const body = (await request("/v1/credits", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(10_000),
+      })) as {
+        success?: boolean
+        message?: string
+        data?: {
+          user?: { remaining_credits?: number }
+          token?: { remaining_credits?: number; unlimited_credits?: boolean }
+        }
+      } | null
+      if (body?.success === false) throw new Error(body.message || "供应商查询余额失败")
+
+      const accountRemaining = body?.data?.user?.remaining_credits
+      const key = body?.data?.token
+      const keyRemaining = key?.remaining_credits
+      const keyUnlimited = key?.unlimited_credits
+      // 把缺失的余额当成查询失败，避免给管理员显示虚假的 0。
+      if (typeof accountRemaining !== "number" || typeof keyUnlimited !== "boolean" ||
+          (!keyUnlimited && typeof keyRemaining !== "number")) {
+        throw new Error("供应商返回的余额数据不完整")
+      }
+      return { accountRemaining, keyRemaining: keyUnlimited ? null : keyRemaining ?? null }
+    },
+
     /// 同步文本生成(OpenAI chat completions 格式)
     async chatComplete(params: {
       messages: ChatMessage[]

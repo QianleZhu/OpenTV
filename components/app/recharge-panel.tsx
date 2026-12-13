@@ -209,7 +209,7 @@ export function RechargePanel() {
             )}
 
             <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
-              套餐与汇率是待定的占位值。积分由 AI 服务商结算,余额实时查询。
+              站内积分由管理员发放，在线支付暂未开放。
             </p>
           </div>
         </aside>

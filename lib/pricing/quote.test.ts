@@ -64,6 +64,10 @@ describe("视频报价", () => {
     expect(quoteVideo(table, { ...mini, modelId: "wan-3.0-ref", refVideoSeconds: 3 })!.costUsd).toBeCloseTo(0.975)
   })
 
+  it("Wan 3.0 的整分报价不会因浮点误差多收一分", () => {
+    expect(quoteVideo(table, { modelId: "wan-3.0-ref", durationSec: 10, quality: "720p" })?.credits).toBe(810)
+  })
+
   it("Seedance Mini 的免费参考图不增加费用", () => {
     const a = quoteVideo(table, { modelId: "seedance-2.0-mini-ref", durationSec: 10, quality: "720p", refImages: 1 })!
     const b = quoteVideo(table, { modelId: "seedance-2.0-mini-ref", durationSec: 10, quality: "720p", refImages: 9 })!
