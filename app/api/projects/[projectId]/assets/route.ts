@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/db"
 import { requireProjectAccess } from "@/lib/projects/access"
-import { listProjectAssets, createUploadedAsset } from "@/lib/assets/store"
+import { listProjectAssets, listWorkspaceMedia, createUploadedAsset } from "@/lib/assets/store"
 import { uploadBuffer } from "@/lib/storage"
 import { storageKeys } from "@/lib/storage/keys"
 
@@ -35,7 +35,10 @@ export async function GET(
   const gate = await requireProjectAccess(request, projectId)
   if (!gate.ok) return gate.response
 
-  const items = await listProjectAssets(projectId, prisma)
+  // 工作区范围从已授权项目取得，客户端只决定是否查看同工作区素材。
+  const items = request.nextUrl.searchParams.get("scope") === "workspace"
+    ? await listWorkspaceMedia(gate.project.organizationId, prisma)
+    : await listProjectAssets(projectId, prisma)
   return NextResponse.json(
     { items: items.map((i) => ({ ...i, createdAt: i.createdAt.toISOString() })) },
     { headers: { "Cache-Control": "private, no-store" } },
@@ -85,6 +88,7 @@ export async function POST(
       storageKey: key,
       mimeType: file.type,
       sizeBytes: file.size,
+      name: file.name,
     },
     prisma,
   )

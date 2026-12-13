@@ -81,8 +81,12 @@ export function EditAssets({ projectId, kinds, label, onPick, onError }: {
           event.currentTarget.value = ""
           void upload(selected)
         }} />
-      {open && <AssetLibrary projectId={projectId} onClose={() => setOpen(false)} onAdd={() => undefined}
-        pick={{ kinds, label: "选用素材", onPick: (url, item) => onPick(item.kind as MediaKind, url, `${{ image: "图片", video: "视频", audio: "音频" }[item.kind as MediaKind]} · ${item.id.slice(-6)}`) }} />}
+      {open && <AssetLibrary workspace projectId={projectId} onClose={() => setOpen(false)} onAdd={() => undefined}
+        pick={{ kinds, label: "选用素材", onPick: (url, item) => {
+          const kind = item.kind as MediaKind
+          const name = typeof item.meta?.name === "string" ? item.meta.name : `${{ image: "图片", video: "视频", audio: "音频" }[kind]} · ${item.id.slice(-6)}`
+          onPick(kind, url, name)
+        } }} />}
     </div>
   )
 }

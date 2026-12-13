@@ -9,7 +9,7 @@ import { createPortal } from "react-dom"
 import { Image as ImageIcon, Loader2, Music, Plus, Video, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 
-type AssetItem = { id: string; kind: string; url: string | null; source: string; createdAt: string }
+type AssetItem = { id: string; kind: string; url: string | null; source: string; createdAt: string; meta?: { name?: string } }
 type Tab = "image" | "video" | "audio"
 const TABS: { key: Tab; label: string; icon: typeof ImageIcon }[] = [
   { key: "image", label: "图片", icon: ImageIcon },
@@ -23,6 +23,7 @@ export function AssetLibrary({
   onClose,
   onAdd,
   pick,
+  workspace = false,
 }: {
   projectId: string
   onClose: () => void
@@ -32,19 +33,20 @@ export function AssetLibrary({
   /// 传了就只显示 kind 允许的页签、按钮文案换成 label,点了回调后自己关闭。
   /// 复用同一个库而不是另写一个选择器 —— 两套的话筛选/分页/空态迟早会长歪
   pick?: { kinds: Tab[]; label: string; onPick: (url: string, item: AssetItem) => void }
+  workspace?: boolean
 }) {
   const [items, setItems] = useState<AssetItem[] | null>(null)
   const [tab, setTab] = useState<Tab>(pick?.kinds[0] ?? "image")
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch(`/api/projects/${projectId}/assets`, { cache: "no-store" })
+      const res = await fetch(`/api/projects/${projectId}/assets${workspace ? "?scope=workspace" : ""}`, { cache: "no-store" })
       const j = (await res.json().catch(() => null)) as { items?: AssetItem[] } | null
       setItems(j?.items ?? [])
     } catch {
       setItems([])
     }
-  }, [projectId])
+  }, [projectId, workspace])
 
   useEffect(() => {
     const t = setTimeout(() => void load(), 0) // 异步首载(避免 effect 内同步 setState)
@@ -130,6 +132,7 @@ export function AssetLibrary({
                     )}
                   </div>
                   {it.kind === "audio" && !pick && <audio src={it.url!} controls className="w-full p-1.5" />}
+                  {typeof it.meta?.name === "string" && <p className="truncate px-2 py-1 text-xs text-muted-foreground">{it.meta.name}</p>}
                   {/* 悬停:加入画布 / 选它 */}
                   <button
                     onClick={() => {

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest"
-import { createUploadedAsset, deleteAsset, type AssetStoreDatabase } from "./store"
+import { describe, expect, it, vi } from "vitest"
+import { createUploadedAsset, deleteAsset, listWorkspaceMedia, type AssetStoreDatabase } from "./store"
 
 function fakeDb() {
   const rows: Record<string, unknown>[] = []
@@ -77,4 +77,17 @@ describe("createUploadedAsset", () => {
     expect(await deleteAsset({ projectId: "other", id: a.id }, db, new Date())).toBeNull()
     expect((await deleteAsset({ projectId: "p1", id: a.id }, db, new Date()))?.id).toBe(a.id)
   })
+})
+
+it("工作区素材筛选限定组织及未删除的媒体项目", async () => {
+  const { db } = fakeDb()
+  const findMany = vi.spyOn(db.asset, "findMany")
+  await listWorkspaceMedia("org1", db)
+  expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+    where: {
+      kind: { in: ["image", "video", "audio"] },
+      project: { organizationId: "org1", deletedAt: null },
+      deletedAt: null,
+    },
+  }))
 })

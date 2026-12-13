@@ -7,6 +7,7 @@ export type AssetItem = {
   url: string | null
   source: string
   createdAt: Date
+  meta?: unknown
 }
 
 /// 素材节点在运行触发时解析绑定用的最小投影(url 可能为空)
@@ -26,11 +27,24 @@ export function listProjectAssets(
   projectId: string,
   db: AssetStoreDatabase,
 ): Promise<AssetItem[]> {
+  return listAssets({ projectId }, db)
+}
+
+// 剪辑可用同一工作区内各项目的图像、视频和音频素材。
+export function listWorkspaceMedia(organizationId: string, db: AssetStoreDatabase) {
+  return listAssets({
+    kind: { in: ["image", "video", "audio"] },
+    project: { organizationId, deletedAt: null },
+  }, db)
+}
+
+// 素材列表共用删除过滤、排序和显示字段。
+function listAssets(where: Record<string, unknown>, db: AssetStoreDatabase) {
   return db.asset.findMany({
-    where: { projectId, deletedAt: null },
+    where: { ...where, deletedAt: null },
     orderBy: { createdAt: "desc" },
     take: 100,
-    select: { id: true, kind: true, url: true, source: true, createdAt: true },
+    select: { id: true, kind: true, url: true, source: true, createdAt: true, meta: true },
   })
 }
 
@@ -58,6 +72,7 @@ export function createUploadedAsset(
     storageKey: string
     mimeType?: string | null
     sizeBytes?: number | null
+    name?: string
   },
   db: AssetStoreDatabase,
 ): Promise<{ id: string }> {
@@ -67,6 +82,7 @@ export function createUploadedAsset(
       createdById: input.createdById,
       kind: input.kind,
       source: "upload",
+      ...(input.name ? { meta: { name: input.name } } : {}),
       url: input.url,
       storageKey: input.storageKey,
       mimeType: input.mimeType ?? null,
