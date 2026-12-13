@@ -29,7 +29,9 @@ export async function getOrCreateShow(
   const row = await db.workflow.findUnique({ where: { projectId } })
   if (row) return toSettings(row)
 
-  const created = await db.workflow.create({ data: { projectId } })
+  // 首次打开同一节目时允许两个请求同时走到这里。
+  await db.workflow.createMany({ data: [{ projectId }], skipDuplicates: true })
+  const created = await db.workflow.findUniqueOrThrow({ where: { projectId } })
   return toSettings(created)
 }
 

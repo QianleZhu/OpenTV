@@ -527,9 +527,22 @@ model Episode {
   updatedAt DateTime @updatedAt
 
   messages EpisodeMessage[]
+  edit     EpisodeEdit?
 
   @@index([projectId, order])
   @@map("episode")
+}
+
+/// 单集剪辑稿。生成管线只写 Episode.doc，剪辑稿保留初始化时的画幅和素材。
+model EpisodeEdit {
+  episodeId String  @id
+  episode   Episode @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  doc       Json
+  revision  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("episode_edit")
 }
 
 /// 某一集的 Agent 对话消息。parts 存 AI SDK UIMessage 的 parts(含工具调用轨迹),
