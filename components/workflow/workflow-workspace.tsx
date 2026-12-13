@@ -35,6 +35,7 @@ import { ShowSettingsPanel } from "./show-settings-panel"
 import { ExportButton } from "./export-button"
 import { TimelineEditor } from "./timeline-editor"
 import { useEditSession } from "./use-edit-session"
+import { EditExport } from "./edit-export"
 import type { CandidateRequest, EditCandidate } from "@/lib/workflow/edit-candidate"
 import { applyVoice, type VoiceLine } from "@/lib/workflow/voice-lines"
 
@@ -335,6 +336,7 @@ export function WorkflowWorkspace({
               {{ saved: "已保存", pending: "待保存", saving: "保存中", error: "保存失败", conflict: "版本冲突，改动保留在本页" }[editing.status]}
             </span>
             {editing.status === "error" && <Button size="sm" variant="outline" onClick={() => void editing.flush()}>重试保存</Button>}
+            <EditExport projectId={projectId} episodeId={episode.id} withSavedSnapshot={editing.withSavedSnapshot} />
             <Button size="sm" variant="outline" onClick={() => void editing.close()}>返回初稿</Button>
           </div>
         ) : (

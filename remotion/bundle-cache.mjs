@@ -17,6 +17,14 @@ import os from "node:os"
 import path from "node:path"
 
 const ENTRY = path.join(process.cwd(), "remotion", "index.ts")
+// 独立渲染进程的 webpack 不继承 Next 的路径别名。
+const bundleOptions = {
+  entryPoint: ENTRY,
+  webpackOverride: (config) => ({
+    ...config,
+    resolve: { ...config.resolve, alias: { ...config.resolve?.alias, "@": process.cwd() } },
+  }),
+}
 
 /// remotion/ 目录下所有源文件的内容哈希(排除缓存目录自身)
 function sourceHash() {
@@ -36,6 +44,12 @@ function sourceHash() {
     }
   }
   walk(root)
+  // 剪辑合成依赖这些业务文件；改动后必须重打，避免预览和导出使用不同排期。
+  for (const dependency of ["lib/video-dsl/compile.ts", "lib/video-dsl/schema.ts", "lib/workflow/edit-schema.ts", "lib/workflow/initialize-edit.ts", "lib/uid.ts"]) {
+    const full = path.join(process.cwd(), dependency)
+    hash.update(dependency)
+    hash.update(readFileSync(full))
+  }
 
   // Remotion 自己升级了也要重打
   try {
@@ -67,7 +81,7 @@ export async function resolveServeUrl() {
     }
     try {
       mkdirSync(dir, { recursive: true })
-      const serveUrl = await bundle({ entryPoint: ENTRY, outDir: dir })
+      const serveUrl = await bundle({ ...bundleOptions, outDir: dir })
       console.log(`BUNDLE_CACHE_MISS ${dir}`)
       return serveUrl
     } catch (error) {
@@ -77,5 +91,5 @@ export async function resolveServeUrl() {
   }
   // 两个候选都不行:退回原来的行为(打到 Remotion 默认的临时目录),至少能渲
   console.warn("[bundle-cache] 缓存不可用,回落到一次性打包")
-  return bundle({ entryPoint: ENTRY })
+  return bundle(bundleOptions)
 }

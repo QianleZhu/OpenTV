@@ -1,8 +1,8 @@
 // 独立 Remotion 渲染进程(不属于 Next/Turbopack 模块图——由 lib/video/render.ts 用路径 spawn)。
-// 只做渲染:读 props JSON → 打包 remotion/index.ts → 渲染 PromoVideo → 输出到 outPath。
+// 只做渲染:读 props JSON → 打包 remotion/index.ts → 渲染指定合成 → 输出到 outPath。
 // OSS 上传等留在 render.ts(Next 环境)里做,这里保持纯 Remotion,把 @remotion/* 隔离出 Next 图。
 //
-// 用法: node remotion/render-cli.mjs <propsPath> <outPath> [codec]
+// 用法: node remotion/render-cli.mjs <propsPath> <outPath> [codec] [compositionId]
 import { ensureBrowser, selectComposition, renderMedia } from "@remotion/renderer"
 import { resolveServeUrl } from "./bundle-cache.mjs"
 import { readFileSync } from "node:fs"
@@ -10,8 +10,9 @@ import { readFileSync } from "node:fs"
 const propsPath = process.argv[2]
 const outPath = process.argv[3]
 const codec = process.argv[4] || "h264"
+const id = process.argv[5] || "PromoVideo"
 if (!propsPath || !outPath) {
-  console.error("usage: node remotion/render-cli.mjs <propsPath> <outPath> [codec]")
+  console.error("usage: node remotion/render-cli.mjs <propsPath> <outPath> [codec] [compositionId]")
   process.exit(2)
 }
 
@@ -31,7 +32,8 @@ const mediaCacheSizeInBytes = Math.max(64, Number(process.env.REMOTION_MEDIA_CAC
 await ensureBrowser()
 // 产物包按内容哈希缓存在磁盘上:第二次起不再跑 esbuild(省内存也省时间)
 const serveUrl = await resolveServeUrl()
-const composition = await selectComposition({ serveUrl, id: "PromoVideo", inputProps: props })
+const composition = await selectComposition({ serveUrl, id, inputProps: props })
+let reported = 0
 await renderMedia({
   composition,
   serveUrl,
@@ -40,5 +42,13 @@ await renderMedia({
   inputProps: props,
   concurrency,
   mediaCacheSizeInBytes,
+  // 按百分比向后台任务回报，避免每渲一帧就产生一次数据库写入。
+  onProgress: ({ progress }) => {
+    const percent = Math.min(99, Math.floor(progress * 100))
+    if (percent >= reported + 5) {
+      reported = percent
+      console.log("RENDER_PROGRESS", percent)
+    }
+  },
 })
 console.log("RENDER_CLI_OK", outPath)

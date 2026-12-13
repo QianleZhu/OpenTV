@@ -531,6 +531,7 @@ model Episode {
 
   messages EpisodeMessage[]
   edit     EpisodeEdit?
+  exports  EpisodeExportJob[]
 
   @@index([projectId, order])
   @@map("episode")
@@ -546,6 +547,26 @@ model EpisodeEdit {
   updatedAt DateTime @updatedAt
 
   @@map("episode_edit")
+}
+
+/// MP4 任务保留提交时的剪辑稿，继续剪辑或重试都不会改变它。
+model EpisodeExportJob {
+  id         String     @id @default(cuid())
+  episodeId  String
+  episode    Episode    @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  revision   Int
+  snapshot   Json
+  status     String     @default("queued")
+  progress   Int        @default(0)
+  storageKey String?
+  error      String?
+  startedAt  DateTime?
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  @@index([episodeId, createdAt])
+  @@index([status, createdAt])
+  @@map("episode_export_job")
 }
 
 /// 某一集的 Agent 对话消息。parts 存 AI SDK UIMessage 的 parts(含工具调用轨迹),

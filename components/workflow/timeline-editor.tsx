@@ -17,7 +17,10 @@ import { EditInspector } from "./edit-inspector"
 import { EditTimeline, timecode } from "./edit-timeline"
 import { EditAssets, mediaClip, type MediaKind } from "./edit-assets"
 
-const Player = dynamic(() => import("./edit-player"), { ssr: false })
+const Player = dynamic(() => import("./edit-player"), {
+  ssr: false,
+  loading: () => <p role="status" className="grid h-full place-items-center text-xs text-muted-foreground">正在加载预览…</p>,
+})
 
 // 编辑器将已完成的命令交给上层保存，候选稿仅更新当前显示。
 export function TimelineEditor({ initialDoc, settings, onChange, projectId, sourceDoc, onSelectClip, assetMount, agentCandidate, onClearCandidate }: {
@@ -195,7 +198,8 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
             <span className="text-muted-foreground">{doc.aspect} · {doc.fps} fps</span>
           </header>
           <div className="min-h-0 flex-1 overflow-hidden rounded-lg">
-            <Player doc={previewing ? candidateDoc : doc} playerRef={player} onFrame={onFrame} onPlay={setPlaying} />
+            <Player doc={previewing ? candidateDoc : draft ?? doc} initialFrame={shownFrame}
+              playerRef={player} onFrame={onFrame} onPlay={setPlaying} />
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 py-1">
             <span className="font-mono text-[11px] tabular-nums text-ink">

@@ -24,16 +24,18 @@ export async function getPresignedUploadUrl(
   )
 }
 
-// 私有文件临时下载 URL（知识库文档、内部资产等）
+// 私有文件临时下载 URL，可为导出的成片指定浏览器下载文件名。
 export async function getPresignedDownloadUrl(
   key: string,
   expiresIn = 3600, // 默认 1 小时
+  disposition?: string,
 ): Promise<string> {
   return getSignedUrl(
     getS3(),
     new GetObjectCommand({
       Bucket: OSS_BUCKET(),
       Key: key,
+      ResponseContentDisposition: disposition,
     }),
     { expiresIn },
   )

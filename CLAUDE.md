@@ -58,6 +58,8 @@ L3  remotion/dsl/  通用解释器 DslVideo + 渲染侧风格包(styles.ts)
   前端渲染不写死类型,接新类型(如 Seedance 片段)只换一份 steps。
 - 管线期间**服务端是唯一写者**,客户端让出自动保存并接收 saved 事件刷新乐观锁
   baseVersion,否则 409 刷屏(踩过)。
+- **多轨剪辑**首次从 `compile()` 铺轨，后续存到独立的 `EpisodeEdit`，原子版本号保护保存。
+  `EpisodeExportJob` 固定发起时的剪辑快照；Node 后台使用共用 Remotion 合成单路出片，私有结果从集的导出记录下载。
 
 **角色一致性**:先生成定妆图(1:1 方图、中性姿势),场景图带定妆图作参考(gateway
 `imageUrls`)。**按名字跨集复用**(模型每次给的 id 都是新的,「妈妈」还是那个「妈妈」);

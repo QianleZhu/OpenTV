@@ -10,8 +10,11 @@ import { spawn } from "node:child_process"
 import path from "node:path"
 import os from "node:os"
 import fs from "node:fs/promises"
+import { createReadStream } from "node:fs"
+import { createInterface } from "node:readline"
 import { randomUUID } from "node:crypto"
 import { promoVideoSchema, totalDurationInFrames } from "@/remotion/schema"
+import { editDocSchema, type EditDoc } from "@/lib/workflow/edit-schema"
 
 export interface RenderPromoOptions {
   /// 用于 OSS key 前缀(projects/{projectId}/assets/compositions/...)
@@ -48,10 +51,11 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
   return run
 }
 
-function runRenderCli(propsPath: string, outPath: string, codec: string): Promise<void> {
+// 使用同一个子进程入口渲染不同合成，提取面向后台任务的进度行。
+function runRenderCli(propsPath: string, outPath: string, codec: string, id: string, onProgress?: (percent: number) => void): Promise<void> {
   return new Promise((resolve, reject) => {
     const cli = path.join(process.cwd(), "remotion", "render-cli.mjs")
-    const child = spawn(process.execPath, [cli, propsPath, outPath, codec], {
+    const child = spawn(process.execPath, [cli, propsPath, outPath, codec, id], {
       cwd: process.cwd(),
     })
     // 捕获子进程输出:既透传到父进程日志,又留尾部拼进报错(否则只有"退出码 N",无从诊断)
@@ -64,12 +68,18 @@ function runRenderCli(propsPath: string, outPath: string, codec: string): Promis
       cap(d)
       process.stdout.write(d)
     })
+    if (onProgress && child.stdout) {
+      createInterface({ input: child.stdout }).on("line", (line) => {
+        const match = /^RENDER_PROGRESS (\d+)$/.exec(line)
+        if (match) onProgress(Number(match[1]))
+      })
+    }
     child.stderr?.on("data", (d) => {
       cap(d)
       process.stderr.write(d)
     })
     child.on("error", reject)
-    child.on("exit", (code) =>
+    child.on("close", (code) =>
       code === 0
         ? resolve()
         : reject(new Error(`Remotion 渲染子进程退出码 ${code}\n--- 子进程输出(尾部)---\n${buf.slice(-3000)}`)),
@@ -77,39 +87,48 @@ function runRenderCli(propsPath: string, outPath: string, codec: string): Promis
   })
 }
 
+// 宣传片调用延用原入参和公共媒体 URL。
 export async function renderPromoVideo({
   projectId,
   input,
   codec = "h264",
 }: RenderPromoOptions): Promise<RenderPromoResult> {
-  // 0. 校验 + 补默认值(用项目 zod v4)
   const props = promoVideoSchema.parse(input)
+  const { url, storageKey } = await renderComposition(projectId, "PromoVideo", props, codec)
+  const durationSec = totalDurationInFrames(props.clips) / props.fps
+  return { url, storageKey, durationSec, width: props.width, height: props.height }
+}
 
+// 剪辑稿导出使用私有对象，通过项目鉴权后的下载入口读取。
+export async function renderEpisodeEdit(projectId: string, doc: EditDoc, onProgress: (percent: number) => void) {
+  return renderComposition(projectId, "EpisodeEditVideo", { doc: editDocSchema.parse(doc) }, "h264", onProgress)
+}
+
+// 共用渲染串行队列、临时文件生命周期和对象存储。
+async function renderComposition(projectId: string, id: string, props: unknown, codec: string, onProgress?: (percent: number) => void) {
   const tmpDir = os.tmpdir()
-  const propsPath = path.join(tmpDir, `promo-props-${randomUUID()}.json`)
-  const outPath = path.join(tmpDir, `promo-${randomUUID()}.mp4`)
+  const propsPath = path.join(tmpDir, `render-props-${randomUUID()}.json`)
+  const outPath = path.join(tmpDir, `render-${randomUUID()}.mp4`)
   await fs.writeFile(propsPath, JSON.stringify(props))
 
   try {
     // 1. 子进程渲染到本地 mp4(@remotion/* 全在子进程,不进 Next 图)。
     //    排队:同一时间只跑一条,免得两条撞一起把小机器的内存吃穿(见 enqueue 注释)
-    await enqueue(() => runRenderCli(propsPath, outPath, codec))
+    await enqueue(() => runRenderCli(propsPath, outPath, codec, id, onProgress))
 
     // 2. 传 OSS(public-read);storage 惰性引入(aws-sdk 不进 eager 图)
-    const body = await fs.readFile(outPath)
-    const { uploadBuffer } = await import("@/lib/storage/upload")
+    const { uploadBuffer, uploadStream } = await import("@/lib/storage/upload")
     const { storageKeys } = await import("@/lib/storage/keys")
     const storageKey = storageKeys.projectAsset(
       projectId,
       `compositions/${randomUUID()}.mp4`,
     )
-    const url = await uploadBuffer(storageKey, body, {
-      acl: "public-read",
-      contentType: "video/mp4",
-    })
-
-    const durationSec = totalDurationInFrames(props.clips) / props.fps
-    return { url, storageKey, durationSec, width: props.width, height: props.height }
+    const { size } = await fs.stat(outPath)
+    const options = { acl: id === "PromoVideo" ? "public-read" : "private", contentType: "video/mp4" } as const
+    const url = size > 5 * 1024 * 1024
+      ? await uploadStream(storageKey, createReadStream(outPath), options)
+      : await uploadBuffer(storageKey, await fs.readFile(outPath), options)
+    return { url, storageKey }
   } finally {
     await fs.rm(propsPath, { force: true })
     await fs.rm(outPath, { force: true })

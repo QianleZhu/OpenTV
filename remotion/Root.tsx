@@ -6,7 +6,10 @@ import { SubtitleShowcase } from "./SubtitleShowcase"
 import { totalDurationInFrames, type PromoVideoProps } from "./schema"
 import { DslVideo } from "./dsl/DslVideo"
 import { compile } from "@/lib/video-dsl/compile"
-import { defaultVideoDoc } from "@/lib/video-dsl/schema"
+import { ASPECT_SIZE, defaultVideoDoc } from "@/lib/video-dsl/schema"
+import { initializeEdit } from "@/lib/workflow/initialize-edit"
+import { editDuration } from "@/lib/workflow/edit-schema"
+import { EpisodeEditVideo } from "./dsl/EpisodeEditVideo"
 
 // 仅用于 Remotion Studio 预览的示例入参（真实渲染由 lib/video/render.ts 传入）。
 // 故意【不】填 videoSrc：片段走动态占位画面，这样在本地代理挡外网时也能离线预览
@@ -63,6 +66,21 @@ export function RemotionRoot() {
           width: props.width,
           height: props.height,
           fps: props.fps,
+        })}
+      />
+      {/* 成片使用与浏览器预览相同的轨道合成。 */}
+      <Composition
+        id="EpisodeEditVideo"
+        component={EpisodeEditVideo}
+        defaultProps={{ doc: initializeEdit(defaultVideoDoc(), { aspect: "16:9", style: "webtoon" }) }}
+        durationInFrames={1}
+        fps={30}
+        width={1920}
+        height={1080}
+        calculateMetadata={({ props }) => ({
+          ...ASPECT_SIZE[props.doc.aspect],
+          durationInFrames: editDuration(props.doc),
+          fps: props.doc.fps,
         })}
       />
       {/* DSL 解释器:生产形态的通用合成。所有走 Video DSL 的视频类型都用它,

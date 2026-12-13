@@ -8,11 +8,12 @@ import { editDuration, type EditDoc } from "@/lib/workflow/edit-schema"
 import { EpisodeEditVideo } from "@/remotion/dsl/EpisodeEditVideo"
 
 // 播放时把 Player 事件转给时间轴，属性变更时继续使用同一个播放器。
-export default function EditPlayer({ doc, playerRef, onFrame, onPlay }: {
+export default function EditPlayer({ doc, playerRef, onFrame, onPlay, initialFrame }: {
   doc: EditDoc
   playerRef: RefObject<PlayerRef | null>
   onFrame: (frame: number) => void
   onPlay: (playing: boolean) => void
+  initialFrame: number
 }) {
   const size = ASPECT_SIZE[doc.aspect]
   useEffect(() => {
@@ -36,7 +37,9 @@ export default function EditPlayer({ doc, playerRef, onFrame, onPlay }: {
   return (
     <Player ref={playerRef} component={EpisodeEditVideo} inputProps={{ doc }}
       fps={doc.fps} durationInFrames={editDuration(doc)}
+      initialFrame={Math.min(initialFrame, editDuration(doc) - 1)}
       compositionWidth={size.width} compositionHeight={size.height}
+      errorFallback={({ error }) => <p role="alert" className="bg-accent p-3 text-xs text-destructive">预览失败：{error.message}</p>}
       acknowledgeRemotionLicense style={{ width: "100%", height: "100%" }}
     />
   )

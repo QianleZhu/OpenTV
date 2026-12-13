@@ -12,6 +12,8 @@ type Session = {
   revision: number
   pending: Promise<number | null> | null
   conflict: boolean
+  boundary: EditDoc | null
+  exporting: Promise<unknown> | null
 }
 
 // 切集、离开和导出共用 flush，取到的是最后一笔已保存的版本号。
@@ -43,7 +45,7 @@ export function useEditSession(projectId: string, episodeId: string) {
     const response = await fetch(endpoint, { method: "POST" })
     const data = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(data.error ?? "无法打开剪辑稿")
-    session.current = { latest: data.doc, saved: data.doc, revision: data.revision, pending: null, conflict: false }
+    session.current = { latest: data.doc, saved: data.doc, revision: data.revision, pending: null, conflict: false, boundary: null, exporting: null }
     setStatus("saved")
     setMessage("")
     setEdit(data)
@@ -55,12 +57,12 @@ export function useEditSession(projectId: string, episodeId: string) {
     const current = session.current
     if (!current || current.conflict) return null
     if (current.pending) return current.pending
-    if (current.latest === current.saved) return current.revision
+    if ((current.boundary ?? current.latest) === current.saved) return current.revision
     const run = (async () => {
       setStatus("saving")
       try {
-        while (current.latest !== current.saved) {
-          const doc = current.latest
+        while ((current.boundary ?? current.latest) !== current.saved) {
+          const doc = current.boundary ?? current.latest
           const response = await fetch(endpoint, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
@@ -74,7 +76,7 @@ export function useEditSession(projectId: string, episodeId: string) {
           current.revision = data.revision
           current.saved = doc
         }
-        setStatus("saved")
+        setStatus(current.latest === current.saved ? "saved" : "pending")
         setMessage("")
         return current.revision
       } catch (error) {
@@ -96,16 +98,49 @@ export function useEditSession(projectId: string, episodeId: string) {
     current.latest = doc
     clearTimeout(timer.current)
     if (current.conflict) return
+    if (!current.pending && current.latest === current.saved) {
+      setStatus("saved")
+      setMessage("")
+      return
+    }
     if (!current.pending) setStatus("pending")
     timer.current = setTimeout(() => void flush(), 500)
   }
 
+  // 等导出提交确认后再刷最新编辑，避免离开页面时丢失导出期间的新操作。
+  async function saveAll() {
+    await session.current?.exporting?.catch(() => undefined)
+    return flush()
+  }
+
+  // 导出先固定点击时的稿件，保留后续编辑，直到服务器拿到该版本的快照。
+  async function withSavedSnapshot<T>(submit: (revision: number) => Promise<T>) {
+    const current = session.current
+    if (!current || current.exporting) return null
+    current.boundary = current.latest
+    const task = (async () => {
+      const revision = await flush()
+      return revision === null ? null : submit(revision)
+    })()
+    current.exporting = task
+    try {
+      return await task
+    } finally {
+      const snapshotSaved = current.boundary === current.saved
+      current.boundary = null
+      current.exporting = null
+      if (!current.conflict && snapshotSaved && current.latest !== current.saved) {
+        timer.current = setTimeout(() => void flush(), 500)
+      }
+    }
+  }
+
   // 已保存时退出，冲突或失败时仍停在当前编辑器。
   async function close() {
-    if (await flush() === null) return
+    if (await saveAll() === null) return
     session.current = null
     setEdit(null)
   }
 
-  return { edit, status, message, open, flush, change, close }
+  return { edit, status, message, open, flush: saveAll, change, close, withSavedSnapshot }
 }
