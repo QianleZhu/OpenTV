@@ -1,0 +1,169 @@
+"use client"
+
+// 剪辑区布局：预览和属性在时间轴上方，历史记录按完整操作提交。
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import dynamic from "next/dynamic"
+import type { PlayerRef } from "@remotion/player"
+import { Expand, ListPlus, Magnet, Minus, Pause, Play, Plus, Redo2, Scissors, SkipBack, SkipForward, Trash2, Undo2 } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { addVisualTrack, deleteClips, insertClip, splitClips } from "@/lib/workflow/edit-commands"
+import { editDuration, type EditDoc } from "@/lib/workflow/edit-schema"
+import { uid } from "@/lib/uid"
+import { EditInspector } from "./edit-inspector"
+import { EditTimeline, timecode } from "./edit-timeline"
+
+const Player = dynamic(() => import("./edit-player"), { ssr: false })
+
+// 编辑器将已完成的命令交给上层保存，候选稿仅更新当前显示。
+export function TimelineEditor({ initialDoc, settings, onChange }: {
+  initialDoc: EditDoc
+  settings: ReactNode
+  onChange: (doc: EditDoc) => void
+}) {
+  const [doc, setDoc] = useState(initialDoc)
+  const [draft, setDraft] = useState<EditDoc | null>(null)
+  const [selected, setSelected] = useState(new Set<string>())
+  const [activeTrack, setActiveTrack] = useState(initialDoc.tracks[0]?.id ?? "")
+  const [showSettings, setShowSettings] = useState(false)
+  const [frame, setFrame] = useState(0)
+  const [playing, setPlaying] = useState(false)
+  const [snap, setSnap] = useState(true)
+  const [scale, setScale] = useState(2)
+  const [height, setHeight] = useState(350)
+  const resize = useRef<{ y: number; height: number } | null>(null)
+  const player = useRef<PlayerRef>(null)
+  const raf = useRef(0)
+  const history = useRef<{ past: EditDoc[]; future: EditDoc[] }>({ past: [], future: [] })
+  const duration = editDuration(doc)
+  const shownFrame = Math.min(frame, duration - 1)
+
+  useEffect(() => () => cancelAnimationFrame(raf.current), [])
+
+  // 合并拖动中的寻帧；松手后使用最后坐标同步寻帧。
+  function seek(at: number, final = true) {
+    const next = Math.max(0, Math.min(duration - 1, at))
+    player.current?.pause()
+    setFrame(next)
+    cancelAnimationFrame(raf.current)
+    if (final) player.current?.seekTo(next)
+    else raf.current = requestAnimationFrame(() => player.current?.seekTo(next))
+  }
+
+  // 播放事件由同一实例回传，折叠左栏时无需重新定位。
+  const onFrame = useCallback((at: number) => setFrame(at), [])
+
+  // 每个命令一次入栈，撤销与重做结果也进入自动保存。
+  function commit(next: EditDoc) {
+    if (next === doc) return
+    history.current.past.push(doc)
+    history.current.future = []
+    publish(next)
+  }
+
+  // 统一发布已完成的用户操作。
+  function publish(next: EditDoc) {
+    setDoc(next)
+    setDraft(null)
+    onChange(next)
+  }
+
+  // 按操作粒度恢复历史版本。
+  function undo(redo = false) {
+    const from = redo ? history.current.future : history.current.past
+    const to = redo ? history.current.past : history.current.future
+    const next = from.pop()
+    if (!next) return
+    to.push(doc)
+    publish(next)
+  }
+
+  // 新字幕沿播放头插入，后续可在属性区改字和精修。
+  function addSubtitle() {
+    const track = doc.tracks.find((track) => track.kind === "subtitle")
+    if (!track) return
+    const id = uid()
+    commit(insertClip(doc, track.id, { id, kind: "subtitle", text: "新字幕", startFrame: shownFrame, durationInFrames: doc.fps }))
+    setSelected(new Set([id]))
+    setActiveTrack(track.id)
+  }
+
+  // 多选切分共享同一个播放帧。
+  function split() {
+    commit(splitClips(doc, selected, shownFrame))
+  }
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 overflow-auto">
+        <main className="flex min-w-[240px] flex-1 flex-col bg-accent/70 px-4 py-2">
+          <header className="flex shrink-0 items-center justify-between py-1 text-xs">
+            <span className="font-medium text-ink">成片预览</span>
+            <span className="text-muted-foreground">{doc.aspect} · {doc.fps} fps</span>
+          </header>
+          <div className="min-h-0 flex-1 overflow-hidden rounded-lg">
+            <Player doc={doc} playerRef={player} onFrame={onFrame} onPlay={setPlaying} />
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 py-1">
+            <span className="font-mono text-[11px] tabular-nums text-ink">
+              {timecode(shownFrame, doc.fps)} <span className="text-muted-foreground">/ {timecode(duration, doc.fps)}</span>
+            </span>
+            <div className="flex items-center gap-1">
+              <Button variant="ghost" size="icon-xs" aria-label="上一帧" onClick={() => seek(shownFrame - 1)}><SkipBack /></Button>
+              <Button size="icon-sm" className="rounded-full" aria-label={playing ? "暂停" : "播放"} onClick={(e) => player.current?.toggle(e)}>
+                {playing ? <Pause /> : <Play />}
+              </Button>
+              <Button variant="ghost" size="icon-xs" aria-label="下一帧" onClick={() => seek(shownFrame + 1)}><SkipForward /></Button>
+            </div>
+            <Button variant="ghost" size="icon-xs" aria-label="全屏预览" onClick={() => player.current?.requestFullscreen()}><Expand /></Button>
+          </div>
+        </main>
+        <aside className="flex w-[clamp(216px,22vw,300px)] shrink-0 flex-col border-l border-border bg-card">
+          <div className="flex shrink-0 gap-2 border-b border-border px-2 py-1">
+            <Button size="sm" variant={showSettings ? "ghost" : "secondary"} aria-pressed={!showSettings}
+              onClick={() => setShowSettings(false)}>片段属性</Button>
+            <Button size="sm" variant={showSettings ? "secondary" : "ghost"} aria-pressed={showSettings}
+              onClick={() => setShowSettings(true)}>节目设定</Button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto">
+            {showSettings ? settings : <EditInspector key={[...selected].join(",")} doc={doc} ids={selected} onCommit={commit} onSplit={split} />}
+          </div>
+        </aside>
+      </div>
+      <section aria-label="多轨时间轴" className="relative flex max-h-[64%] min-h-32 shrink-0 flex-col border-t border-border bg-card" style={{ height }}>
+        <Button variant="ghost" size="xs" aria-label="调整时间轴高度" className="absolute -top-2 left-1/2 z-30 h-4 w-16 -translate-x-1/2 cursor-ns-resize touch-none"
+          onPointerDown={(event) => {
+            event.currentTarget.setPointerCapture(event.pointerId)
+            resize.current = { y: event.clientY, height: event.currentTarget.closest("section")!.clientHeight }
+          }}
+          onPointerMove={(event) => {
+            if (resize.current) setHeight(Math.max(128, Math.min(window.innerHeight * 0.62, resize.current.height + resize.current.y - event.clientY)))
+          }}
+          onPointerUp={() => { resize.current = null }}
+          onPointerCancel={() => { resize.current = null }}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return
+            event.preventDefault()
+            setHeight((current) => Math.max(128, Math.min(window.innerHeight * 0.62, current + (event.key === "ArrowUp" ? 24 : -24))))
+          }}>
+          <span className="h-1 w-8 rounded-full bg-muted-foreground/50" />
+        </Button>
+        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-2 py-1.5">
+          <span className="px-1 text-xs font-medium">时间轴</span>
+          <Button variant="ghost" size="icon-xs" aria-label="撤销" disabled={!history.current.past.length} onClick={() => undo()}><Undo2 /></Button>
+          <Button variant="ghost" size="icon-xs" aria-label="重做" disabled={!history.current.future.length} onClick={() => undo(true)}><Redo2 /></Button>
+          <Button variant="secondary" size="xs" disabled={!selected.size} onClick={split}><Scissors />分割</Button>
+          <Button variant="ghost" size="icon-xs" aria-label="删除" disabled={!selected.size} onClick={() => commit(deleteClips(doc, selected))}><Trash2 /></Button>
+          <Button variant="ghost" size="xs" disabled={selected.size !== 1} onClick={() => commit(deleteClips(doc, selected, true))}>删除并合缝</Button>
+          <div className="flex-1" />
+          <Button variant={snap ? "secondary" : "ghost"} size="xs" aria-pressed={snap} onClick={() => setSnap(!snap)}><Magnet />吸附</Button>
+          <Button variant="ghost" size="icon-xs" aria-label="缩小时间轴" onClick={() => setScale(Math.max(0.35, scale / 1.5))}><Minus /></Button>
+          <Button variant="ghost" size="icon-xs" aria-label="放大时间轴" onClick={() => setScale(Math.min(32, scale * 1.5))}><Plus /></Button>
+          <Button variant="outline" size="xs" onClick={addSubtitle}>新增字幕</Button>
+          <Button variant="outline" size="xs" onClick={() => commit(addVisualTrack(doc))}><ListPlus />新增画面轨</Button>
+        </div>
+        <EditTimeline doc={doc} shown={draft ?? doc} frame={shownFrame} scale={scale} snap={snap} selected={selected}
+          activeTrack={activeTrack} onTrack={setActiveTrack} onSelect={setSelected} onSeek={seek} onDraft={setDraft} onCommit={commit} />
+      </section>
+    </div>
+  )
+}

@@ -1,0 +1,43 @@
+"use client"
+
+// Player 只挂在浏览器，和时间轴共享整数帧位置。
+import { Player, type PlayerRef } from "@remotion/player"
+import { useEffect, type RefObject } from "react"
+import { ASPECT_SIZE } from "@/lib/video-dsl/schema"
+import { editDuration, type EditDoc } from "@/lib/workflow/edit-schema"
+import { EpisodeEditVideo } from "@/remotion/dsl/EpisodeEditVideo"
+
+// 播放时把 Player 事件转给时间轴，属性变更时继续使用同一个播放器。
+export default function EditPlayer({ doc, playerRef, onFrame, onPlay }: {
+  doc: EditDoc
+  playerRef: RefObject<PlayerRef | null>
+  onFrame: (frame: number) => void
+  onPlay: (playing: boolean) => void
+}) {
+  const size = ASPECT_SIZE[doc.aspect]
+  useEffect(() => {
+    const player = playerRef.current
+    if (!player) return
+    const frame = (e: { detail: { frame: number } }) => onFrame(e.detail.frame)
+    const play = () => onPlay(true)
+    const stop = () => onPlay(false)
+    player.addEventListener("frameupdate", frame)
+    player.addEventListener("play", play)
+    player.addEventListener("pause", stop)
+    player.addEventListener("ended", stop)
+    return () => {
+      player.removeEventListener("frameupdate", frame)
+      player.removeEventListener("play", play)
+      player.removeEventListener("pause", stop)
+      player.removeEventListener("ended", stop)
+    }
+  }, [playerRef, onFrame, onPlay])
+
+  return (
+    <Player ref={playerRef} component={EpisodeEditVideo} inputProps={{ doc }}
+      fps={doc.fps} durationInFrames={editDuration(doc)}
+      compositionWidth={size.width} compositionHeight={size.height}
+      acknowledgeRemotionLicense style={{ width: "100%", height: "100%" }}
+    />
+  )
+}

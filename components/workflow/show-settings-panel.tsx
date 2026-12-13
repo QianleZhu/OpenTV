@@ -7,6 +7,9 @@
 // Seedance 视频类型,幕里是视频片段),给每种类型手搓一套表单编辑器既写不完也养不起。
 // 右栏只放**类型无关**的东西:画幅 / 风格 / 音色 / 角色库,以及这一集的标题。
 import { ImageIcon } from "lucide-react"
+import { Input } from "@base-ui/react/input"
+import { Button } from "@/components/ui/button"
+import { Select } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { ASPECT_SIZE, type ShowSettings, type VideoDoc } from "@/lib/video-dsl/schema"
 import { STYLE_PACK_SPECS } from "@/lib/video-dsl/style-packs"
@@ -22,6 +25,7 @@ const ASPECT_LABEL: Record<ShowSettings["aspect"], string> = {
   "1:1": "方形 1:1",
 }
 
+// 编辑节目共享设定及生成稿标题。
 export function ShowSettingsPanel({
   projectId,
   episodeId,
@@ -49,7 +53,7 @@ export function ShowSettingsPanel({
         <div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
           这一集
         </div>
-        <input
+        <Input
           value={doc.title}
           onChange={(e) => onDocChange({ ...doc, title: e.target.value })}
           placeholder="这一集叫什么"
@@ -83,17 +87,11 @@ export function ShowSettingsPanel({
             ))}
           </Row>
           <Row label="文字模型(对话 + 剧本共用)">
-            <select
+            <Select
               value={resolveCanonicalModel("chat", show.chatModel)}
-              onChange={(e) => onShowChange({ chatModel: e.target.value })}
-              className="w-full rounded-md border border-border bg-paper px-2 py-1.5 text-[11px] text-ink outline-none transition-colors focus:border-vermilion"
-            >
-              {CHAT_MODELS.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
+              onChange={(chatModel) => onShowChange({ chatModel })}
+              options={CHAT_MODELS}
+            />
           </Row>
         </div>
       </div>
@@ -149,15 +147,17 @@ export function ShowSettingsPanel({
   )
 }
 
+// 将同一设定的控件放在同一组。
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
       <div className="mb-1 text-[10px] font-medium text-muted-foreground">{label}</div>
-      <div className="flex flex-wrap gap-1">{children}</div>
+      <div className="flex flex-wrap gap-1 [&>div]:w-full">{children}</div>
     </div>
   )
 }
 
+// 复用按钮的焦点、反馈和禁用样式表现可选设定。
 function Chip({
   active,
   onClick,
@@ -168,7 +168,7 @@ function Chip({
   children: React.ReactNode
 }) {
   return (
-    <button
+    <Button size="xs" variant="outline" aria-pressed={active}
       onClick={onClick}
       className={cn(
         "rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
@@ -178,6 +178,6 @@ function Chip({
       )}
     >
       {children}
-    </button>
+    </Button>
   )
 }

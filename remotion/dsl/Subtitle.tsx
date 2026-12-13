@@ -28,8 +28,10 @@ export function Subtitle({
     fadeFrames > 0
       ? interpolate(
           frame,
-          [0, fadeFrames, durationInFrames - fadeFrames, durationInFrames],
-          [0, 1, 1, 0],
+          fadeFrames * 2 === durationInFrames
+            ? [0, fadeFrames, durationInFrames]
+            : [0, fadeFrames, durationInFrames - fadeFrames, durationInFrames],
+          fadeFrames * 2 === durationInFrames ? [0, 1, 0] : [0, 1, 1, 0],
           { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
         )
       : 1

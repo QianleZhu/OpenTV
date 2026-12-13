@@ -8,23 +8,28 @@ import { strokeStyle, type StyleTokens } from "./styles"
 
 /// http(s) 的原样用;根相对路径("/x.png")交给 staticFile —— 渲染时页面跑在 Remotion
 /// 的产物包里,根路径不指向 Next 的 public,必须显式解析。
-function resolveSrc(src: string): string {
+export function resolveSrc(src: string): string {
   if (/^https?:\/\//i.test(src) || src.startsWith("data:")) return src
   return staticFile(src.replace(/^\//, ""))
 }
 
+// 剪辑稿分割后通过 offset 继承原幕的动效进度。
 export function SceneView({
   scene,
   tokens,
   width,
   height,
+  offset = 0,
+  strict = false,
 }: {
   scene: TimelineScene
   tokens: StyleTokens
   width: number
   height: number
+  offset?: number
+  strict?: boolean
 }) {
-  const frame = useCurrentFrame()
+  const frame = useCurrentFrame() + offset
   const { durationInFrames, transitionInFrames } = scene
 
   const opacity =
@@ -57,7 +62,7 @@ export function SceneView({
             //
             // 这里的 onError 只在重试用尽后触发,代表图是真的加载不出来:记一笔,
             // 但不让它中断整个预览(一幕没图 ≠ 整支视频不能看)。
-            onError={(e) => {
+            onError={strict ? undefined : (e) => {
               console.warn("[dsl] 配图加载失败,该幕将无图:", scene.imageUrl, e)
             }}
             style={{
