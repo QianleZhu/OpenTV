@@ -47,16 +47,21 @@ export default async function WorkflowPage({
   const episode = await getEpisode(projectId, currentId)
   if (!episode) notFound()
 
-  const messages = await listEpisodeMessages(currentId)
+  const [messages, existingEdit] = await Promise.all([
+    listEpisodeMessages(currentId),
+    prisma.episodeEdit.findUnique({ where: { episodeId: currentId }, select: { episodeId: true } }),
+  ])
 
   return (
     <WorkflowWorkspace
+      key={currentId}
       projectId={project.id}
       projectName={project.name}
       show={show}
       episodes={episodes}
       episode={episode}
       initialMessages={messages}
+      hasEdit={!!existingEdit}
     />
   )
 }

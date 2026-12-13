@@ -21,33 +21,40 @@ export interface EpisodeSummaryView {
   hasAudio: boolean
 }
 
+// 切集前允许当前工作区完成待保存的剪辑。
 export function EpisodeList({
   projectId,
   episodes,
   currentId,
   busy,
+  beforeChange,
 }: {
   projectId: string
   episodes: EpisodeSummaryView[]
   currentId: string
   /// 生成/配音进行中:此时切集会把正在写的那一集丢在后台,先禁用
   busy: boolean
+  beforeChange?: () => Promise<boolean>
 }) {
   const router = useRouter()
   const toast = useToast()
   const [pending, startTransition] = useTransition()
   const [creating, setCreating] = useState(false)
 
-  function open(id: string) {
+  // 确认当前集已保存后再切换 URL。
+  async function open(id: string) {
     if (id === currentId || busy) return
+    if (beforeChange && !await beforeChange()) return
     // 用 URL 携带当前集 —— 刷新/分享/前进后退都能回到同一集
     startTransition(() => router.push(`/workflow/${projectId}?ep=${id}`))
   }
 
+  // 新建前先保存当前集，避免创建成功后丢失未保存的编辑。
   async function addEpisode() {
     if (creating || busy) return
     setCreating(true)
     try {
+      if (beforeChange && !await beforeChange()) return
       const res = await fetch(`/api/projects/${projectId}/episodes`, { method: "POST" })
       const data = (await res.json().catch(() => ({}))) as {
         episode?: { id: string }
@@ -62,6 +69,7 @@ export function EpisodeList({
     }
   }
 
+  // 删除集前完成现有稿件的保存。
   async function remove(id: string, title: string) {
     if (busy) return
     if (episodes.length <= 1) {
@@ -72,6 +80,7 @@ export function EpisodeList({
       return
     }
     try {
+      if (beforeChange && !await beforeChange()) return
       const res = await fetch(`/api/projects/${projectId}/episodes/${id}`, { method: "DELETE" })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const next = episodes.find((e) => e.id !== id)

@@ -25,6 +25,7 @@ import {
   TriangleAlert,
 } from "lucide-react"
 import { useToast } from "@/components/ui/toast"
+import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { Character, Scene, ShowSettings, VideoDoc } from "@/lib/video-dsl/schema"
 import { EpisodeList, type EpisodeSummaryView } from "./episode-list"
@@ -32,6 +33,9 @@ import { WorkflowAgentPanel } from "./workflow-agent-panel"
 import { VideoPreview } from "./video-preview"
 import { ShowSettingsPanel } from "./show-settings-panel"
 import { ExportButton } from "./export-button"
+import { TimelineEditor } from "./timeline-editor"
+import { useEditSession } from "./use-edit-session"
+import type { CandidateRequest, EditCandidate } from "@/lib/workflow/edit-candidate"
 
 type SaveState = "idle" | "saving" | "saved" | "conflict" | "error"
 
@@ -43,6 +47,7 @@ export interface EpisodeView extends EpisodeSummaryView {
   updatedAt: string
 }
 
+// 按单集挂载生成稿、制作对话和剪辑工作区。
 export function WorkflowWorkspace({
   projectId,
   projectName,
@@ -50,6 +55,7 @@ export function WorkflowWorkspace({
   episodes,
   episode,
   initialMessages,
+  hasEdit,
 }: {
   projectId: string
   projectName: string
@@ -57,6 +63,7 @@ export function WorkflowWorkspace({
   episodes: EpisodeSummaryView[]
   episode: EpisodeView
   initialMessages: UIMessage[]
+  hasEdit: boolean
 }) {
   const router = useRouter()
   const toast = useToast()
@@ -68,28 +75,23 @@ export function WorkflowWorkspace({
   const [saveState, setSaveState] = useState<SaveState>("idle")
   /// 管线(制作/重配)在跑:服务端是唯一写者,客户端让出自动保存,也禁止切集
   const [busy, setBusy] = useState(false)
+  const [opening, setOpening] = useState(false)
+  const [hasOpened, setHasOpened] = useState(hasEdit)
+  const [assetMount, setAssetMount] = useState<HTMLDivElement | null>(null)
+  const [selectedClipId, setSelectedClipId] = useState<string>()
+  const [candidate, setCandidate] = useState<EditCandidate | null>(null)
+  const editing = useEditSession(projectId, episode.id)
+  const dirtyEpoch = useRef(0)
 
   const versionRef = useRef<string | null>(episode.updatedAt)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const dirtyRef = useRef(false)
 
-  // 切集是 server 重渲(?ep= 变了)但组件被复用 —— 必须显式重置本地状态,
-  // 否则上一集的内容会被当成这一集的改动写进去。
-  const epIdRef = useRef(episode.id)
-  useEffect(() => {
-    if (epIdRef.current === episode.id) return
-    epIdRef.current = episode.id
-    setDoc(episode.doc)
-    setSelectedSceneId(null)
-    versionRef.current = episode.updatedAt
-    dirtyRef.current = false
-    setSaveState("idle")
-  }, [episode])
-
   /* ── 保存这一集 ── */
 
   const save = useCallback(
     async (next: VideoDoc) => {
+      const epoch = dirtyEpoch.current
       setSaveState("saving")
       try {
         const res = await fetch(`/api/projects/${projectId}/episodes/${episode.id}`, {
@@ -103,18 +105,21 @@ export function WorkflowWorkspace({
           toast("这一集在别处被修改了", "error", {
             description: "刷新拿到最新版本再重做这次修改 —— 避免把别处的改动整份盖掉。",
           })
-          return
+          return false
         }
         if (!res.ok) {
           setSaveState("error")
           toast("保存失败", "error", { description: data.error ?? `HTTP ${res.status}` })
-          return
+          return false
         }
         versionRef.current = data.version ?? versionRef.current
+        if (epoch === dirtyEpoch.current) dirtyRef.current = false
         setSaveState("saved")
+        return true
       } catch {
         setSaveState("error")
         toast("保存失败", "error", { description: "网络异常,改动仍在本页。" })
+        return false
       }
     },
     [projectId, episode.id, toast],
@@ -131,6 +136,7 @@ export function WorkflowWorkspace({
   }, [doc, save, busy])
 
   const updateDoc = useCallback((next: VideoDoc) => {
+    dirtyEpoch.current++
     dirtyRef.current = true
     setDoc(next)
   }, [])
@@ -187,6 +193,7 @@ export function WorkflowWorkspace({
 
   // Agent 的「应用这版剧本」走的是本地修改路径(要触发自动保存)
   const applyProposal = useCallback((scenes: Scene[]) => {
+    dirtyEpoch.current++
     dirtyRef.current = true
     setDoc((prev) => ({ ...prev, scenes }))
   }, [])
@@ -209,7 +216,54 @@ export function WorkflowWorkspace({
   )
 
   // v0 式渐进布局:空集 → 只有对话;有内容/制作中 → 三栏
-  const hasContent = doc.scenes.length > 0 || busy
+  const hasContent = doc.scenes.length > 0 || busy || !!editing.edit || hasOpened
+
+  // 初次铺轨以已保存的生成稿为起点。
+  async function openTimeline() {
+    setOpening(true)
+    try {
+      if (timerRef.current) clearTimeout(timerRef.current)
+      if (dirtyRef.current && !await save(doc)) return
+      await editing.open()
+      setSelectedClipId(undefined)
+      setCandidate(null)
+      setHasOpened(true)
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "无法打开剪辑稿", "error")
+    } finally {
+      setOpening(false)
+    }
+  }
+
+  // 切集和返回项目列表共用待保存判断。
+  async function beforeChange() {
+    if (editing.edit && await editing.flush() === null) return false
+    if (timerRef.current) clearTimeout(timerRef.current)
+    return !dirtyRef.current || await save(doc)
+  }
+
+  // 生成候选后送入预览，点击确认时才更新剪辑稿。
+  async function generateCandidate(request: CandidateRequest) {
+    if (await editing.flush() === null) return false
+    try {
+      const response = await fetch(`/api/projects/${projectId}/episodes/${episode.id}/edit/candidate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      })
+      const result = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(result.error ?? "无法生成候选")
+      setCandidate(result)
+      toast("候选素材已生成，可在片段属性中预览", "success")
+      return true
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "无法生成候选", "error")
+      return false
+    }
+  }
+
+  const settings = <ShowSettingsPanel projectId={projectId} episodeId={episode.id} doc={doc} show={show}
+    onDocChange={updateDoc} onShowChange={updateShow} />
 
   const agentPanel = (
     <WorkflowAgentPanel
@@ -224,6 +278,9 @@ export function WorkflowWorkspace({
       onCharacterSheet={applyCharacterSheet}
       onSaved={acceptVersion}
       onRunningChange={handleBusy}
+      selectedClipId={editing.edit ? selectedClipId : undefined}
+      beforeTargetedChat={async () => await editing.flush() !== null}
+      onCandidate={editing.edit ? generateCandidate : undefined}
     />
   )
 
@@ -232,6 +289,10 @@ export function WorkflowWorkspace({
       <header className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2.5">
         <Link
           href="/workspace"
+          onNavigate={(event) => {
+            event.preventDefault()
+            void beforeChange().then((ok) => { if (ok) router.push("/workspace") })
+          }}
           aria-label="返回工作台"
           className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
         >
@@ -239,20 +300,20 @@ export function WorkflowWorkspace({
         </Link>
         <span className="h-4 w-px bg-border" />
         {hasContent && (
-          <button
+          <Button size="icon-sm" variant="ghost"
             onClick={() => setLeftOpen((v) => !v)}
             aria-label={leftOpen ? "收起左栏" : "展开左栏"}
             className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
           >
             {leftOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}
-          </button>
+          </Button>
         )}
         <span className="truncate text-sm font-medium text-ink">{projectName}</span>
         <span className="shrink-0 rounded-md bg-accent px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
           节目 · {episodes.length} 集
         </span>
         <span className="truncate text-xs text-muted-foreground">第 {episode.order} 集</span>
-        {doc.scenes.length > 0 && (
+        {!editing.edit && doc.scenes.length > 0 && (
           <ExportButton
             projectId={projectId}
             episodeId={episode.id}
@@ -260,24 +321,46 @@ export function WorkflowWorkspace({
             className="ml-auto shrink-0"
           />
         )}
-        <SaveBadge state={saveState} hasExport={doc.scenes.length > 0} />
+        {editing.edit ? (
+          <div className="ml-auto flex items-center gap-2">
+            <span role="status" className="text-xs text-muted-foreground" title={editing.message}>
+              {{ saved: "已保存", pending: "待保存", saving: "保存中", error: "保存失败", conflict: "版本冲突，改动保留在本页" }[editing.status]}
+            </span>
+            {editing.status === "error" && <Button size="sm" variant="outline" onClick={() => void editing.flush()}>重试保存</Button>}
+            <Button size="sm" variant="outline" onClick={() => void editing.close()}>返回初稿</Button>
+          </div>
+        ) : (
+          <>
+            <SaveBadge state={saveState} hasExport={doc.scenes.length > 0} />
+            {(doc.scenes.length > 0 || hasOpened) && (
+              <Button size="sm" disabled={opening || busy || saveState === "saving"} onClick={() => void openTimeline()}>
+                {opening ? "打开中…" : "时间轴剪辑"}
+              </Button>
+            )}
+          </>
+        )}
       </header>
 
       {hasContent ? (
         /* 有内容:左对话 / 中预览 / 右设定 */
         <div className="flex min-h-0 flex-1">
-          {leftOpen && (
-            <aside className="flex w-[360px] shrink-0 flex-col border-r border-border bg-card">
+            <aside className={cn("w-[clamp(232px,23vw,360px)] shrink-0 flex-col border-r border-border bg-card", leftOpen ? "flex" : "hidden")}>
               <EpisodeList
                 projectId={projectId}
                 episodes={episodes}
                 currentId={episode.id}
-                busy={busy}
+                busy={busy || opening || saveState === "saving"}
+                beforeChange={beforeChange}
               />
+              {editing.edit && <div ref={setAssetMount} className="border-b border-border p-2" />}
               <div className="min-h-0 flex-1">{agentPanel}</div>
             </aside>
-          )}
 
+          {editing.edit ? (
+            <TimelineEditor initialDoc={editing.edit.doc} settings={settings} onChange={editing.change}
+              projectId={projectId} sourceDoc={doc} onSelectClip={setSelectedClipId} assetMount={leftOpen ? assetMount : null}
+              agentCandidate={candidate} onClearCandidate={() => setCandidate(null)} />
+          ) : <>
           <main className="min-w-0 flex-1 p-4">
             <VideoPreview
               doc={doc}
@@ -288,15 +371,9 @@ export function WorkflowWorkspace({
           </main>
 
           <aside className="w-[300px] shrink-0 border-l border-border bg-card">
-            <ShowSettingsPanel
-              projectId={projectId}
-              episodeId={episode.id}
-              doc={doc}
-              show={show}
-              onDocChange={updateDoc}
-              onShowChange={updateShow}
-            />
+            {settings}
           </aside>
+          </>}
         </div>
       ) : (
         /* 空集:对话就是全部 —— 聊成熟了它开工,画面出来后自动切到分栏 */
@@ -307,6 +384,7 @@ export function WorkflowWorkspace({
               episodes={episodes}
               currentId={episode.id}
               busy={busy}
+              beforeChange={beforeChange}
             />
             <div className="flex-1" />
           </aside>

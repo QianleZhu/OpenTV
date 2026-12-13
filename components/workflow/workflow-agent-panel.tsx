@@ -1,5 +1,8 @@
 "use client"
 
+import { Button } from "@/components/ui/button"
+import type { CandidateRequest } from "@/lib/workflow/edit-candidate"
+
 // 左栏 = 纯对话。整个制作流程由对话驱动:
 //
 //   聊想法 → 聊成熟 → Agent 调 start_production → 客户端看到工具调用,
@@ -106,6 +109,7 @@ type ProdEvent =
   | { type: "done"; scenes: Scene[]; characters: Character[] }
   | { type: "error"; message: string }
 
+// 在制作对话中显示初稿建议及选中片段的定向替换建议。
 export function WorkflowAgentPanel({
   projectId,
   episodeId,
@@ -116,6 +120,9 @@ export function WorkflowAgentPanel({
   onCharacterSheet,
   onSaved,
   onRunningChange,
+  onCandidate,
+  selectedClipId,
+  beforeTargetedChat,
 }: {
   projectId: string
   episodeId: string
@@ -127,9 +134,13 @@ export function WorkflowAgentPanel({
   onCharacterSheet: (characterId: string, url: string) => void
   onSaved: (version: string) => void
   onRunningChange: (running: boolean) => void
+  onCandidate?: (candidate: CandidateRequest) => Promise<boolean>
+  selectedClipId?: string
+  beforeTargetedChat?: () => Promise<boolean>
 }) {
   const [input, setInput] = useState("")
   const [applied, setApplied] = useState<Set<string>>(new Set())
+  const [generatingCandidate, setGeneratingCandidate] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
   const { messages, sendMessage, status, error } = useChat({
@@ -285,12 +296,14 @@ export function WorkflowAgentPanel({
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" })
   }, [messages, prod])
 
-  function submit() {
+  // 选中片段先落库，服务端才能给 Agent 确定的替换目标。
+  async function submit() {
     const text = input.trim()
     if (!text || chatBusy || run.running) return
+    if (selectedClipId && beforeTargetedChat && !await beforeTargetedChat()) return
     setInput("")
     // 不带文档:服务端按 episodeId 自己从库里读现状,比前端传更可靠
-    void sendMessage({ text })
+    void sendMessage({ text }, { body: { selectedClipId } })
   }
 
   const showProduction = prod.steps !== null || run.running || prodTopic !== ""
@@ -340,6 +353,27 @@ export function WorkflowAgentPanel({
               </div>
             ) : (
               m.parts.map((part, i) => {
+                if (part.type === "tool-propose_clip_replacement" && "output" in part) {
+                  const candidate = part.output as CandidateRequest | undefined
+                  if (!candidate?.clipId || !candidate.prompt) return null
+                  const key = `${m.id}-${i}`
+                  return (
+                    <div key={key} className="space-y-2 rounded-lg border border-border bg-accent/50 p-3 text-xs">
+                      <p>片段替换建议</p>
+                      <p className="text-muted-foreground">{candidate.prompt}</p>
+                      <Button size="xs" variant="outline" disabled={!onCandidate || !!generatingCandidate}
+                        onClick={async () => {
+                          if (!onCandidate) return
+                          setGeneratingCandidate(key)
+                          try {
+                            await onCandidate(candidate)
+                          } finally {
+                            setGeneratingCandidate(null)
+                          }
+                        }}>{generatingCandidate === key ? "生成中…" : "生成候选"}</Button>
+                    </div>
+                  )
+                }
                 // 开工调用:一张小卡(制作细节在下面的 todo 卡里)
                 const started = extractStart(part)
                 if (started) {

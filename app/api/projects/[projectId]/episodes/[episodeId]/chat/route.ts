@@ -31,6 +31,8 @@ import { sceneSchema, type ShowSettings, type VideoDoc } from "@/lib/video-dsl/s
 import { getEpisode, getOrCreateShow } from "@/lib/workflow/store"
 import { getPrompt } from "@/lib/prompts/store"
 import { appendEpisodeMessage, listEpisodeMessages, textOf } from "@/lib/workflow/messages"
+import { readEdit } from "@/lib/workflow/edit-store"
+import { findClip } from "@/lib/workflow/edit-commands"
 
 type Ctx = { params: Promise<{ projectId: string; episodeId: string }> }
 
@@ -100,7 +102,7 @@ export const POST = withProjectAi(async (request, { projectId }) => {
   // withProjectAi 只透传 projectId,episodeId 从路径里自己取
   const episodeId = request.nextUrl.pathname.split("/").at(-2) ?? ""
 
-  const body = (await request.json().catch(() => null)) as { messages?: UIMessage[] } | null
+  const body = (await request.json().catch(() => null)) as { messages?: UIMessage[]; selectedClipId?: string } | null
   const messages = body?.messages ?? []
 
   const [episode, show] = await Promise.all([
@@ -108,6 +110,10 @@ export const POST = withProjectAi(async (request, { projectId }) => {
     getOrCreateShow(projectId),
   ])
   if (!episode) return Response.json({ error: "集不存在" }, { status: 404 })
+  // 选区只指向此集已保存的剪辑片段，工具不能改轨道或自选目标。
+  const edit = typeof body?.selectedClipId === "string" ? await readEdit(projectId, episodeId) : null
+  const target = edit && body?.selectedClipId ? findClip(edit.doc, body.selectedClipId)?.clip : null
+  const replacementTarget = target && (target.kind === "image" || target.kind === "video") ? target : null
 
   // 用户这条先落库:流中途断了也不该丢掉用户说过的话
   const last = messages.at(-1)
@@ -139,9 +145,18 @@ export const POST = withProjectAi(async (request, { projectId }) => {
         // 文字模型是节目设定:对话和管线共用一个脑子,在右栏「节目设定」里选
         model: getAgentModel(show.chatModel || undefined),
         // SYSTEM 默认值在 lib/workflow/prompts.ts,可被 /prompts 管理页覆盖(改完即生效)
-        system: (await getPrompt("workflow.chat.system")) + buildContext(episode.doc, show),
+        system: (await getPrompt("workflow.chat.system")) + buildContext(episode.doc, show) + (replacementTarget
+          ? `\n用户在时间轴选中画面片段 ${replacementTarget.id}，素材为 ${replacementTarget.asset?.name ?? "缺图占位"}。用户要求定向替换时用 propose_clip_replacement 提议新的画面，不要改变剪辑位置。`
+          : ""),
         messages: modelMessages,
         tools: {
+          ...(replacementTarget ? {
+            propose_clip_replacement: tool({
+              description: "提议选中画面的替换方案，用户确认生成后可以预览并应用。",
+              inputSchema: z.object({ prompt: z.string().trim().min(1).max(3000) }),
+              execute: async ({ prompt }) => ({ clipId: replacementTarget.id, prompt }),
+            }),
+          } : {}),
           // 开工。服务端不直接跑管线:工具只把参数确认回去,由**客户端**看到这个
           // 工具调用后去请求 /generate(NDJSON 流)。这样制作进度(todo 卡片)在前端
           // 有完整的流可渲染,聊天流也不用被一个几分钟的管线占着。

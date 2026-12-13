@@ -17,6 +17,7 @@ const TABS: { key: Tab; label: string; icon: typeof ImageIcon }[] = [
   { key: "audio", label: "音频", icon: Music },
 ]
 
+// 画布与剪辑工作区共用素材选择；剪辑读取素材类型决定可落入的轨道。
 export function AssetLibrary({
   projectId,
   onClose,
@@ -30,7 +31,7 @@ export function AssetLibrary({
   /// 「挑一张用」模式(如剧本节点第 2 步给某个资产选定妆图)。
   /// 传了就只显示 kind 允许的页签、按钮文案换成 label,点了回调后自己关闭。
   /// 复用同一个库而不是另写一个选择器 —— 两套的话筛选/分页/空态迟早会长歪
-  pick?: { kinds: Tab[]; label: string; onPick: (url: string) => void }
+  pick?: { kinds: Tab[]; label: string; onPick: (url: string, item: AssetItem) => void }
 }) {
   const [items, setItems] = useState<AssetItem[] | null>(null)
   const [tab, setTab] = useState<Tab>(pick?.kinds[0] ?? "image")
@@ -128,12 +129,12 @@ export function AssetLibrary({
                       <Music className="h-8 w-8 text-muted-foreground/40" />
                     )}
                   </div>
-                  {it.kind === "audio" && <audio src={it.url!} controls className="w-full p-1.5" />}
+                  {it.kind === "audio" && !pick && <audio src={it.url!} controls className="w-full p-1.5" />}
                   {/* 悬停:加入画布 / 选它 */}
                   <button
                     onClick={() => {
                       if (pick) {
-                        pick.onPick(it.url!)
+                        pick.onPick(it.url!, it)
                         onClose() // 选完就走,不用再点一次关闭
                         return
                       }

@@ -2,23 +2,34 @@
 
 // 剪辑区布局：预览和属性在时间轴上方，历史记录按完整操作提交。
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import { createPortal } from "react-dom"
 import dynamic from "next/dynamic"
 import type { PlayerRef } from "@remotion/player"
 import { Expand, ListPlus, Magnet, Minus, Pause, Play, Plus, Redo2, Scissors, SkipBack, SkipForward, Trash2, Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { addVisualTrack, deleteClips, insertClip, splitClips } from "@/lib/workflow/edit-commands"
-import { editDuration, type EditDoc } from "@/lib/workflow/edit-schema"
+import { useToast } from "@/components/ui/toast"
+import { addVisualTrack, deleteClips, findClip, insertClip, replaceClip, splitClips } from "@/lib/workflow/edit-commands"
+import { editDuration, type EditClip, type EditDoc } from "@/lib/workflow/edit-schema"
+import type { VideoDoc } from "@/lib/video-dsl/schema"
+import type { EditCandidate } from "@/lib/workflow/edit-candidate"
 import { uid } from "@/lib/uid"
 import { EditInspector } from "./edit-inspector"
 import { EditTimeline, timecode } from "./edit-timeline"
+import { EditAssets, mediaClip, type MediaKind } from "./edit-assets"
 
 const Player = dynamic(() => import("./edit-player"), { ssr: false })
 
 // 编辑器将已完成的命令交给上层保存，候选稿仅更新当前显示。
-export function TimelineEditor({ initialDoc, settings, onChange }: {
+export function TimelineEditor({ initialDoc, settings, onChange, projectId, sourceDoc, onSelectClip, assetMount, agentCandidate, onClearCandidate }: {
   initialDoc: EditDoc
   settings: ReactNode
   onChange: (doc: EditDoc) => void
+  projectId: string
+  sourceDoc: VideoDoc
+  onSelectClip: (id: string | undefined) => void
+  assetMount: HTMLElement | null
+  agentCandidate: EditCandidate | null
+  onClearCandidate: () => void
 }) {
   const [doc, setDoc] = useState(initialDoc)
   const [draft, setDraft] = useState<EditDoc | null>(null)
@@ -30,12 +41,26 @@ export function TimelineEditor({ initialDoc, settings, onChange }: {
   const [snap, setSnap] = useState(true)
   const [scale, setScale] = useState(2)
   const [height, setHeight] = useState(350)
+  const [candidate, setCandidate] = useState<{ id: string; clip: EditClip } | null>(null)
+  const [previewing, setPreviewing] = useState(false)
+  const [replacing, setReplacing] = useState<string | null>(null)
+  const [reading, setReading] = useState(false)
+  const latestDoc = useRef(initialDoc)
+  const toast = useToast()
   const resize = useRef<{ y: number; height: number } | null>(null)
   const player = useRef<PlayerRef>(null)
   const raf = useRef(0)
   const history = useRef<{ past: EditDoc[]; future: EditDoc[] }>({ past: [], future: [] })
   const duration = editDuration(doc)
   const shownFrame = Math.min(frame, duration - 1)
+  const track = doc.tracks.find((row) => row.id === activeTrack) ?? doc.tracks[0]
+  const selectedId = selected.size === 1 ? [...selected][0] : undefined
+  const selectedItem = selectedId ? findClip(doc, selectedId)?.clip : undefined
+  const origin = selectedItem?.originId
+  const scene = sourceDoc.scenes.find((scene) => scene.id === origin)
+  const line = sourceDoc.scenes.flatMap((scene) => scene.lines).find((line) => line.id === origin)
+  const newSource = selectedItem && (selectedItem.kind === "image" || selectedItem.kind === "video") ? scene?.imageUrl
+    : selectedItem?.kind === "audio" ? line?.audioUrl : undefined
 
   useEffect(() => () => cancelAnimationFrame(raf.current), [])
 
@@ -54,14 +79,15 @@ export function TimelineEditor({ initialDoc, settings, onChange }: {
 
   // 每个命令一次入栈，撤销与重做结果也进入自动保存。
   function commit(next: EditDoc) {
-    if (next === doc) return
-    history.current.past.push(doc)
+    if (next === latestDoc.current) return
+    history.current.past.push(latestDoc.current)
     history.current.future = []
     publish(next)
   }
 
   // 统一发布已完成的用户操作。
   function publish(next: EditDoc) {
+    latestDoc.current = next
     setDoc(next)
     setDraft(null)
     onChange(next)
@@ -83,7 +109,7 @@ export function TimelineEditor({ initialDoc, settings, onChange }: {
     if (!track) return
     const id = uid()
     commit(insertClip(doc, track.id, { id, kind: "subtitle", text: "新字幕", startFrame: shownFrame, durationInFrames: doc.fps }))
-    setSelected(new Set([id]))
+    select(new Set([id]))
     setActiveTrack(track.id)
   }
 
@@ -91,6 +117,61 @@ export function TimelineEditor({ initialDoc, settings, onChange }: {
   function split() {
     commit(splitClips(doc, selected, shownFrame))
   }
+
+  // 维护选区，并让对话知道用户选中的单个目标。
+  function select(ids: Set<string>) {
+    setSelected(ids)
+    onSelectClip(ids.size === 1 ? [...ids][0] : undefined)
+  }
+
+  // 素材元数据读取结束后基于最新稿应用，保留期间的其他编辑。
+  async function pick(kind: MediaKind, url: string, name: string, targetId?: string, sourceFrames?: number) {
+    setReading(true)
+    try {
+      const incoming = await mediaClip(kind, url, name, shownFrame, sourceFrames)
+      if (targetId) {
+        setCandidate({ id: targetId, clip: incoming })
+        setPreviewing(false)
+        setReplacing(null)
+        onClearCandidate()
+        return
+      }
+      const current = latestDoc.current
+      const next = insertClip(current, track.id, incoming)
+      if (next === current) throw new Error("请选择与素材类型相符的轨道")
+      commit(next)
+      select(new Set([incoming.id]))
+      const inserted = findClip(next, incoming.id)?.clip
+      if (inserted) {
+        setFrame(inserted.startFrame)
+        player.current?.pause()
+        requestAnimationFrame(() => player.current?.seekTo(Math.min(inserted.startFrame, editDuration(next) - 1)))
+      }
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "读取素材失败", "error")
+    } finally {
+      setReading(false)
+    }
+  }
+
+  // 试听短音频候选，放入剪辑稿前仍需满足原片段时长。
+  function listen(clip: EditClip) {
+    if (clip.kind !== "audio") return
+    player.current?.pause()
+    const audio = new Audio(clip.asset.url)
+    void audio.play().catch(() => toast("候选音频无法播放", "error"))
+  }
+
+  const candidateDoc = candidate ? replaceClip(doc, candidate.id, candidate.clip) : doc
+  const readyCandidate = candidateDoc !== doc
+  const mediaKinds: MediaKind[] = track?.kind === "visual" ? ["image", "video"]
+    : track?.kind === "voice" || track?.kind === "music" ? ["audio"] : []
+  const replaceKinds: MediaKind[] = selectedItem?.kind === "image" || selectedItem?.kind === "video"
+    ? ["image", "video"] : selectedItem?.kind === "audio" ? ["audio"] : []
+  const assets = track && mediaKinds.length > 0 && (
+    <EditAssets key={track.kind} projectId={projectId} kinds={mediaKinds} label="从素材库添加"
+      onError={(error) => toast(error, "error")} onPick={(kind, url, name) => void pick(kind, url, name)} />
+  )
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -101,7 +182,7 @@ export function TimelineEditor({ initialDoc, settings, onChange }: {
             <span className="text-muted-foreground">{doc.aspect} · {doc.fps} fps</span>
           </header>
           <div className="min-h-0 flex-1 overflow-hidden rounded-lg">
-            <Player doc={doc} playerRef={player} onFrame={onFrame} onPlay={setPlaying} />
+            <Player doc={previewing ? candidateDoc : doc} playerRef={player} onFrame={onFrame} onPlay={setPlaying} />
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 py-1">
             <span className="font-mono text-[11px] tabular-nums text-ink">
@@ -125,7 +206,51 @@ export function TimelineEditor({ initialDoc, settings, onChange }: {
               onClick={() => setShowSettings(true)}>节目设定</Button>
           </div>
           <div className="min-h-0 flex-1 overflow-auto">
-            {showSettings ? settings : <EditInspector key={[...selected].join(",")} doc={doc} ids={selected} onCommit={commit} onSplit={split} />}
+            {showSettings ? settings : <>
+              <EditInspector key={[...selected].join(",")} doc={doc} ids={selected} onCommit={commit} onSplit={split} />
+              <div className="space-y-2 px-3 pb-3 text-xs">
+                {selectedId && replaceKinds.length > 0 && (
+                  replacing === selectedId ? (
+                    <EditAssets projectId={projectId} kinds={replaceKinds} label="选择替换素材"
+                      onError={(error) => toast(error, "error")}
+                      onPick={(kind, url, name) => void pick(kind, url, name, selectedId)} />
+                  ) : <Button variant="outline" size="xs" onClick={() => setReplacing(selectedId)}>替换素材</Button>
+                )}
+                {selectedId && selectedItem && newSource && "asset" in selectedItem && newSource !== selectedItem.asset?.url && (
+                  <Button variant="outline" size="xs" disabled={reading}
+                    onClick={() => void pick(selectedItem.kind === "audio" ? "audio" : "image", newSource, "新版初稿素材", selectedId)}>
+                    查看新版初稿素材
+                  </Button>
+                )}
+                {agentCandidate && <Button variant="outline" size="xs" disabled={reading}
+                  onClick={() => void pick(agentCandidate.kind, agentCandidate.url, agentCandidate.name, agentCandidate.clipId, agentCandidate.sourceFrames)}>
+                  打开 {agentCandidate.name}
+                </Button>}
+                {candidate && (
+                  <div className="space-y-2 rounded-lg border border-border bg-accent/50 p-2">
+                    <p className="font-medium">{candidate.clip.kind !== "subtitle" && candidate.clip.asset?.name}</p>
+                    {!readyCandidate && <p className="text-muted-foreground">当前片段无法容纳此素材，请先调整取用范围或时长。</p>}
+                    <div className="flex flex-wrap gap-1">
+                      {candidate.clip.kind === "audio" && <Button size="xs" variant="outline" onClick={() => listen(candidate.clip)}>试听</Button>}
+                      <Button size="xs" variant="outline" disabled={!readyCandidate} onClick={() => {
+                        if (previewing) setPreviewing(false)
+                        else {
+                          const at = findClip(candidateDoc, candidate.id)?.clip.startFrame
+                          if (at !== undefined) seek(at)
+                          setPreviewing(true)
+                        }
+                      }}>{previewing ? "退出预览" : "预览替换"}</Button>
+                      <Button size="xs" disabled={!readyCandidate} onClick={() => {
+                        commit(candidateDoc)
+                        setPreviewing(false)
+                        setCandidate(null)
+                      }}>确认替换</Button>
+                      <Button size="xs" variant="ghost" onClick={() => { setPreviewing(false); setCandidate(null) }}>取消</Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>}
           </div>
         </aside>
       </div>
@@ -160,10 +285,12 @@ export function TimelineEditor({ initialDoc, settings, onChange }: {
           <Button variant="ghost" size="icon-xs" aria-label="放大时间轴" onClick={() => setScale(Math.min(32, scale * 1.5))}><Plus /></Button>
           <Button variant="outline" size="xs" onClick={addSubtitle}>新增字幕</Button>
           <Button variant="outline" size="xs" onClick={() => commit(addVisualTrack(doc))}><ListPlus />新增画面轨</Button>
+          {!assetMount && assets}
         </div>
         <EditTimeline doc={doc} shown={draft ?? doc} frame={shownFrame} scale={scale} snap={snap} selected={selected}
-          activeTrack={activeTrack} onTrack={setActiveTrack} onSelect={setSelected} onSeek={seek} onDraft={setDraft} onCommit={commit} />
+          activeTrack={activeTrack} onTrack={setActiveTrack} onSelect={select} onSeek={seek} onDraft={setDraft} onCommit={commit} />
       </section>
+      {assetMount && createPortal(assets || <p className="text-xs text-muted-foreground">选择画面、人声或背景音乐轨后添加素材</p>, assetMount)}
     </div>
   )
 }
