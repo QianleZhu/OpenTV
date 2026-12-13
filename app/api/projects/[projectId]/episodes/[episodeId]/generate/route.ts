@@ -13,6 +13,7 @@ import { withProjectAi } from "@/lib/credentials/route"
 import { runStoryPhase, type PhaseId, type PipelineEvent } from "@/lib/workflow/graph"
 import { getEpisode, getOrCreateShow, saveEpisodeDoc, updateShow } from "@/lib/workflow/store"
 import type { Character, VideoDoc } from "@/lib/video-dsl/schema"
+import { applyVoice } from "@/lib/workflow/voice-lines"
 
 export const maxDuration = 300
 
@@ -27,7 +28,7 @@ export const POST = withProjectAi(async (request, { projectId }) => {
   // 阶段闸门(路线 B 的人在环):script(免费)→ 确认 → characters(定妆)→ 确认 → render。
   // "all" = 全自动一口气跑完。不认识的值当 "all",别因为客户端小版本差异就拒服务。
   const phase: PhaseId | "all" =
-    body?.phase === "script" || body?.phase === "characters" || body?.phase === "render"
+    body?.phase === "script" || body?.phase === "characters" || body?.phase === "render" || body?.phase === "voice"
       ? body.phase
       : "all"
 
@@ -43,7 +44,7 @@ export const POST = withProjectAi(async (request, { projectId }) => {
   if (!episode) return Response.json({ error: "集不存在" }, { status: 404 })
 
   // 后两段的输入是库里已有的剧本 —— 没有剧本就没得画、没得配
-  if ((phase === "characters" || phase === "render") && episode.doc.scenes.length === 0) {
+  if (phase !== "script" && phase !== "all" && episode.doc.scenes.length === 0) {
     return Response.json({ error: "这一集还没有剧本,先聊出剧本再继续" }, { status: 400 })
   }
 
@@ -69,23 +70,29 @@ export const POST = withProjectAi(async (request, { projectId }) => {
 
       let scenes: VideoDoc["scenes"] = episode.doc.scenes
       let characters: Character[] = show.characters
+      let docWrites = Promise.resolve()
+      let characterWrites = Promise.resolve()
 
-      const persistDoc = async () => {
+      // 同一集的渐进产物顺序写入，晚完成的旧写入不能盖住新配音。
+      const persistDoc = () => {
         const doc: VideoDoc = { ...episode.doc, scenes }
         // 这里不做乐观锁:管线是此刻唯一的写者(客户端在生成期间让出写权),
         // 传 null 表示「以我为准」。回传新版本号让客户端刷新它的 baseVersion,
         // 否则它之后每次手动保存都会 409(实测踩过)。
-        const r = await saveEpisodeDoc(projectId, episodeId, doc, null).catch((e) => {
-          console.error("[episodes/generate] 落库失败:", e)
-          return null
+        docWrites = docWrites.then(async () => {
+          const result = await saveEpisodeDoc(projectId, episodeId, doc, null)
+          if (result.ok) send({ type: "saved", version: result.version })
+        }).catch((error) => {
+          console.error("[episodes/generate] 落库失败:", error)
+          send({ type: "warn", message: "初稿保存失败，请重试当前制作阶段" })
         })
-        if (r?.ok) send({ type: "saved", version: r.version })
       }
 
       // 角色库回写到**节目**,不写进这一集 —— 下一集能直接复用同一张定妆图,
       // 不用重新生成(既省钱,又保证同一个人跨集长得一样)。
-      const persistCharacters = async () => {
-        await updateShow(projectId, { characters }).catch((e) =>
+      const persistCharacters = () => {
+        const snapshot = characters
+        characterWrites = characterWrites.then(async () => { await updateShow(projectId, { characters: snapshot }) }).catch((e) =>
           console.error("[episodes/generate] 角色库落库失败:", e),
         )
       }
@@ -99,6 +106,7 @@ export const POST = withProjectAi(async (request, { projectId }) => {
           style: show.style,
           aspect: show.aspect,
           chatModel: show.chatModel,
+          narrationVoice: show.narrationVoice,
           targetSeconds,
           // characters / render 段的输入 = 这一集当前的幕
           initialScenes: episode.doc.scenes,
@@ -111,29 +119,33 @@ export const POST = withProjectAi(async (request, { projectId }) => {
             switch (event.type) {
               case "scenes":
                 scenes = event.scenes
-                void persistDoc()
+                persistDoc()
                 break
               case "characters":
                 characters = event.characters
-                void persistCharacters()
+                persistCharacters()
                 break
               case "characterSheet":
                 characters = characters.map((c) =>
                   c.id === event.characterId ? { ...c, sheetUrl: event.url } : c,
                 )
-                void persistCharacters()
+                persistCharacters()
                 break
               case "image":
                 scenes = scenes.map((s) =>
                   s.id === event.sceneId ? { ...s, imageUrl: event.url } : s,
                 )
-                void persistDoc()
+                persistDoc()
+                break
+              case "voice":
+                scenes = applyVoice(scenes, event)
+                persistDoc()
                 break
               case "done":
                 scenes = event.scenes
                 characters = event.characters
-                void persistDoc()
-                void persistCharacters()
+                persistDoc()
+                persistCharacters()
                 break
               default:
                 break // stage / warn 不改数据
@@ -145,6 +157,7 @@ export const POST = withProjectAi(async (request, { projectId }) => {
         console.error("[episodes/generate] 管线失败:", error)
         send({ type: "error", message })
       } finally {
+        await Promise.all([docWrites, characterWrites])
         if (!closed) controller.close()
       }
     },

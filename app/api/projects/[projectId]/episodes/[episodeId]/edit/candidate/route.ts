@@ -7,6 +7,8 @@ import { readEdit } from "@/lib/workflow/edit-store"
 import { generateSceneImage } from "@/lib/workflow/image"
 import { getEpisode, getOrCreateShow } from "@/lib/workflow/store"
 import type { EditCandidate } from "@/lib/workflow/edit-candidate"
+import { synthesizeVoice } from "@/lib/workflow/speech"
+import { EDIT_FPS } from "@/lib/workflow/edit-schema"
 
 const requestSchema = z.object({ clipId: z.string().min(1), prompt: z.string().trim().min(1).max(3000) })
 
@@ -18,21 +20,27 @@ export const POST = withProjectAi(async (request, { projectId }) => {
   const { clipId, prompt } = parsed.data
   const edit = await readEdit(projectId, episodeId)
   const target = edit && findClip(edit.doc, clipId)?.clip
-  if (!target || !edit || (target.kind !== "image" && target.kind !== "video")) {
-    return Response.json({ error: "请选择一个可替换的画面片段" }, { status: 404 })
+  if (!target || !edit) {
+    return Response.json({ error: "请选择一个可替换的片段" }, { status: 404 })
   }
-  const [style, episode, show] = await Promise.all([
-    resolveStylePackSpec(edit.doc.style), getEpisode(projectId, episodeId), getOrCreateShow(projectId),
-  ])
-  const scene = episode?.doc.scenes.find((item) => item.id === target.originId)
-  const refUrls = show.characters.flatMap((character) => scene?.characterIds.includes(character.id) && character.sheetUrl ? [character.sheetUrl] : [])
   try {
+    const show = await getOrCreateShow(projectId)
+    if (target.kind === "audio" || target.kind === "subtitle") {
+      const voice = await synthesizeVoice(projectId, prompt, show.narrationVoice)
+      return Response.json({
+        clipId, kind: "audio", url: voice.audioUrl, name: "Agent 候选配音",
+        sourceFrames: Math.max(1, Math.floor(voice.durationSec * EDIT_FPS)),
+      } satisfies EditCandidate)
+    }
+    const [style, episode] = await Promise.all([resolveStylePackSpec(edit.doc.style), getEpisode(projectId, episodeId)])
+    const scene = episode?.doc.scenes.find((item) => item.id === target.originId)
+    const refUrls = show.characters.flatMap((character) => scene?.characterIds.includes(character.id) && character.sheetUrl ? [character.sheetUrl] : [])
     const url = await generateSceneImage(projectId, {
       aspect: edit.doc.aspect, prompt: `${style.imageDirection}\n${scene?.imagePrompt ?? ""}\n${prompt}`,
       model: style.imageModel, refUrls,
     })
     return Response.json({ clipId, kind: "image", url, name: "Agent 候选画面" } satisfies EditCandidate)
   } catch (error) {
-    return Response.json({ error: error instanceof Error ? error.message : "生成候选画面失败" }, { status: 502 })
+    return Response.json({ error: error instanceof Error ? error.message : "生成候选素材失败" }, { status: 502 })
   }
 })

@@ -36,6 +36,7 @@ import { ExportButton } from "./export-button"
 import { TimelineEditor } from "./timeline-editor"
 import { useEditSession } from "./use-edit-session"
 import type { CandidateRequest, EditCandidate } from "@/lib/workflow/edit-candidate"
+import { applyVoice, type VoiceLine } from "@/lib/workflow/voice-lines"
 
 type SaveState = "idle" | "saving" | "saved" | "conflict" | "error"
 
@@ -179,6 +180,11 @@ export function WorkflowWorkspace({
     }))
   }, [])
 
+  // 配音进度更新初稿，已经保存的剪辑只在用户确认素材替换后更新。
+  const applyLineVoice = useCallback((voice: VoiceLine) => {
+    setDoc((prev) => ({ ...prev, scenes: applyVoice(prev.scenes, voice) }))
+  }, [])
+
   // 角色库是节目级的:管线抽到的角色写回 show(服务端已同步落库)
   const applyCharacters = useCallback((characters: Character[]) => {
     setShow((prev) => ({ ...prev, characters }))
@@ -272,7 +278,9 @@ export function WorkflowWorkspace({
       projectId={projectId}
       episodeId={episode.id}
       initialMessages={initialMessages}
-      onApplyScenes={busy ? applyScenes : applyProposal}
+      onApplyScenes={applyScenes}
+      onApplyProposal={applyProposal}
+      onVoice={applyLineVoice}
       onSceneImage={applySceneImage}
       onCharacters={applyCharacters}
       onCharacterSheet={applyCharacterSheet}

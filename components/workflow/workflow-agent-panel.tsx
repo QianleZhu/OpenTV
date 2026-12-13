@@ -2,6 +2,7 @@
 
 import { Button } from "@/components/ui/button"
 import type { CandidateRequest } from "@/lib/workflow/edit-candidate"
+import type { VoiceLine } from "@/lib/workflow/voice-lines"
 
 // 左栏 = 纯对话。整个制作流程由对话驱动:
 //
@@ -43,7 +44,7 @@ interface StartInput {
 }
 
 interface ContinueInput {
-  phase: "characters" | "render"
+  phase: "characters" | "render" | "voice"
   feedback?: string
 }
 
@@ -56,7 +57,7 @@ function extractContinue(part: unknown): { callId: string; input: ContinueInput 
     input?: { phase?: unknown; feedback?: unknown }
   }
   if (p.type !== "tool-continue_production") return null
-  if (p.input?.phase !== "characters" && p.input?.phase !== "render") return null
+  if (p.input?.phase !== "characters" && p.input?.phase !== "render" && p.input?.phase !== "voice") return null
   if (p.state && p.state !== "output-available" && p.state !== "input-available") return null
   return {
     callId: p.toolCallId ?? "",
@@ -104,6 +105,7 @@ type ProdEvent =
   | { type: "characters"; characters: Character[]; message: string }
   | { type: "characterSheet"; characterId: string; url: string }
   | { type: "image"; sceneId: string; url: string }
+  | ({ type: "voice" } & VoiceLine)
   | { type: "saved"; version: string }
   | { type: "warn"; message: string }
   | { type: "done"; scenes: Scene[]; characters: Character[] }
@@ -115,6 +117,8 @@ export function WorkflowAgentPanel({
   episodeId,
   initialMessages,
   onApplyScenes,
+  onApplyProposal,
+  onVoice,
   onSceneImage,
   onCharacters,
   onCharacterSheet,
@@ -129,6 +133,8 @@ export function WorkflowAgentPanel({
   /// 服务端读出来的历史 —— 「切会话 = 切集」,每集自带自己的对话
   initialMessages: UIMessage[]
   onApplyScenes: (scenes: Scene[]) => void
+  onApplyProposal: (scenes: Scene[]) => void
+  onVoice: (voice: VoiceLine) => void
   onSceneImage: (sceneId: string, url: string) => void
   onCharacters: (characters: Character[]) => void
   onCharacterSheet: (characterId: string, url: string) => void
@@ -213,6 +219,9 @@ export function WorkflowAgentPanel({
               case "image":
                 onSceneImage(event.sceneId, event.url)
                 break
+              case "voice":
+                onVoice(event)
+                break
               case "saved":
                 onSaved(event.version)
                 break
@@ -241,6 +250,7 @@ export function WorkflowAgentPanel({
       onCharacters,
       onCharacterSheet,
       onSceneImage,
+      onVoice,
       onSaved,
       onRunningChange,
     ],
@@ -397,7 +407,7 @@ export function WorkflowAgentPanel({
                       key={`${m.id}-${i}`}
                       className="rounded-lg border border-vermilion/30 bg-vermilion/[0.04] px-2.5 py-2 text-[11px] leading-relaxed text-ink"
                     >
-                      ▶ 继续:{continued.input.phase === "characters" ? "角色定妆" : "生成插画"}
+                      ▶ 继续:{{ characters: "角色定妆", render: "生成插画", voice: "生成配音" }[continued.input.phase]}
                       {continued.input.feedback && (
                         <span className="ml-1 text-muted-foreground">(按反馈重做:{continued.input.feedback})</span>
                       )}
@@ -435,7 +445,7 @@ export function WorkflowAgentPanel({
                       <button
                         disabled={done}
                         onClick={() => {
-                          onApplyScenes(scenes)
+                          onApplyProposal(scenes)
                           setApplied((prev) => new Set(prev).add(key))
                         }}
                         className={cn(
@@ -480,7 +490,10 @@ export function WorkflowAgentPanel({
             onStop={run.stop}
             // 「继续」= 发一条聊天消息,由 Agent 调 continue_production —— 和打字同一条路,
             // Agent 因此始终知道进行到哪了(它的上下文里有这轮确认)
-            onContinue={() => void sendMessage({ text: "可以,继续下一步" })}
+            onContinue={() => {
+              if (prod.awaitingNext === "voice") runPhase("voice", {})
+              else void sendMessage({ text: "可以,继续下一步" })
+            }}
           />
         )}
 

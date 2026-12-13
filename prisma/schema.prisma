@@ -462,6 +462,9 @@ model Workflow {
   /// 对话 Agent 和管线的所有 LLM 调用共用 —— 一档节目一个脑子。
   chatModel String @default("")
 
+  /// 旁白音色存注册表规范 ID；空值使用供应商默认。
+  narrationVoice String @default("")
+
   /// 片头钩子模板(如「今天体验的人生副本是」)。每集沿用,保持节目辨识度。
   hookTemplate String @default("")
 

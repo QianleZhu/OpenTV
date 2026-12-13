@@ -1,9 +1,6 @@
 // 代入式故事视频管线(LangGraph)。
 //
-//   剧本 → 自评 → 修订↺ → 抽角色 → 定妆图 → 画面描述 → fan-out 场景图
-//
-// 配音不在管线里(2026-08-04 删):AI 配音节奏拖沓且偶发台词重复,产品路线改为
-// 「导出素材包 → 剪映配音」—— 画面与台词我们产,声音与节奏由人控。
+//   剧本 → 自评 → 修订 → 定妆 → 场景图 → 配音
 //
 // LangGraph 只做**编排**(状态 / 分支 / 反思回环);每次模型调用仍走 AI SDK + Evolink
 // (getAgentModel),和创作侧 lib/script/storyboard.ts 同一条纪律。
@@ -22,6 +19,8 @@ import { Annotation, END, START, StateGraph } from "@langchain/langgraph"
 import { Output, jsonSchema, streamText, type JSONSchema7 } from "ai"
 import { getAgentModel } from "@/lib/ai/agent-model"
 import { generateSceneImage } from "./image"
+import { synthesizeVoice } from "./speech"
+import { voiceLines, type VoiceLine } from "./voice-lines"
 import {
   newCharacterId,
   newLineId,
@@ -46,11 +45,11 @@ const MAX_REVISIONS = 1
 const IMAGE_CONCURRENCY = 50
 
 /// 阶段 = 人工审核的闸门粒度。切在「即将花更多钱」之前:
-///   script(免费产物)→ 闸 → characters(几张定妆图)→ 闸 → render(十几张插画+配音)
+///   script → 闸 → characters → 闸 → render → 闸 → voice
 /// 定妆那道闸最值:定妆图错了,后面所有插画全白花。
-export type PhaseId = "script" | "characters" | "render"
+export type PhaseId = "script" | "characters" | "render" | "voice"
 
-const PHASE_ORDER: PhaseId[] = ["script", "characters", "render"]
+const PHASE_ORDER: PhaseId[] = ["script", "characters", "render", "voice"]
 
 export function nextPhase(phase: PhaseId): PhaseId | null {
   const i = PHASE_ORDER.indexOf(phase)
@@ -64,6 +63,7 @@ export const STORY_STEPS = [
   { id: "review", label: "自评与修订", phase: "script" },
   { id: "characters", label: "角色定妆", phase: "characters" },
   { id: "images", label: "生成插画", phase: "render" },
+  { id: "speech", label: "生成配音", phase: "voice" },
 ]
 
 /* ── 进度事件 ── */
@@ -86,6 +86,7 @@ export type PipelineEvent =
   | { type: "characterSheet"; characterId: string; url: string }
   /// 单张场景图回填:让画面一张一张长出来
   | { type: "image"; sceneId: string; url: string }
+  | ({ type: "voice" } & VoiceLine)
   | { type: "warn"; message: string }
   | { type: "done"; scenes: Scene[]; characters: Character[] }
 
@@ -546,7 +547,7 @@ const renderGraph = new StateGraph(State)
 // 三张编译产物的节点名泛型不同,没法收进一个 Record 类型 —— 我们只用 invoke,
 // 且三张图共享同一个 State,按「输入部分状态 → 输出完整状态」收窄即可。
 type PhaseGraph = { invoke: (state: Partial<PipelineState>) => Promise<PipelineState> }
-const PHASE_GRAPHS: Record<PhaseId, PhaseGraph> = {
+const PHASE_GRAPHS: Record<Exclude<PhaseId, "voice">, PhaseGraph> = {
   script: scriptGraph as unknown as PhaseGraph,
   characters: charactersGraph as unknown as PhaseGraph,
   render: renderGraph as unknown as PhaseGraph,
@@ -565,6 +566,8 @@ export interface RunPhaseInput {
   targetSeconds: number
   /// 文字模型(规范 ID);留空走注册表默认
   chatModel?: string
+  /// 节目确认的旁白音色。
+  narrationVoice?: string
   /// 这一集当前的幕(characters / render 段的输入)
   initialScenes?: Scene[]
   /// 节目已有的角色库(跨集复用定妆图)
@@ -589,6 +592,17 @@ export async function runStoryPhase(
 
   for (const phase of phases) {
     input.onEvent({ type: "phase", phase })
+    if (phase === "voice") {
+      input.onEvent({ type: "step", id: "speech", status: "active" })
+      scenes = await voiceLines(scenes, {
+        synthesize: (text) => synthesizeVoice(input.projectId, text, input.narrationVoice ?? ""),
+        onVoice: (line) => input.onEvent({ type: "voice", ...line }),
+        onProgress: (message) => input.onEvent({ type: "stage", stage: "voice", message }),
+        onFailure: (message) => input.onEvent({ type: "warn", message }),
+      })
+      input.onEvent({ type: "phaseDone", phase, next: nextPhase(phase) })
+      continue
+    }
     const final = await PHASE_GRAPHS[phase].invoke({
       projectId: input.projectId,
       topic: input.topic ?? "",

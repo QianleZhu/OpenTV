@@ -9,7 +9,7 @@ import { Expand, ListPlus, Magnet, Minus, Pause, Play, Plus, Redo2, Scissors, Sk
 import { Button } from "@/components/ui/button"
 import { useToast } from "@/components/ui/toast"
 import { addVisualTrack, deleteClips, findClip, insertClip, replaceClip, splitClips } from "@/lib/workflow/edit-commands"
-import { editDuration, type EditClip, type EditDoc } from "@/lib/workflow/edit-schema"
+import { clipEnd, editDuration, type EditClip, type EditDoc } from "@/lib/workflow/edit-schema"
 import type { VideoDoc } from "@/lib/video-dsl/schema"
 import type { EditCandidate } from "@/lib/workflow/edit-candidate"
 import { uid } from "@/lib/uid"
@@ -60,7 +60,7 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
   const scene = sourceDoc.scenes.find((scene) => scene.id === origin)
   const line = sourceDoc.scenes.flatMap((scene) => scene.lines).find((line) => line.id === origin)
   const newSource = selectedItem && (selectedItem.kind === "image" || selectedItem.kind === "video") ? scene?.imageUrl
-    : selectedItem?.kind === "audio" ? line?.audioUrl : undefined
+    : selectedItem?.kind === "audio" || selectedItem?.kind === "subtitle" ? line?.audioUrl : undefined
 
   useEffect(() => () => cancelAnimationFrame(raf.current), [])
 
@@ -162,7 +162,20 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
     void audio.play().catch(() => toast("候选音频无法播放", "error"))
   }
 
-  const candidateDoc = candidate ? replaceClip(doc, candidate.id, candidate.clip) : doc
+  // 尚未有人声的字幕可以定向补配，开始帧与选中的字幕对齐。
+  function applyCandidate(next: NonNullable<typeof candidate>) {
+    const target = findClip(doc, next.id)?.clip
+    if (target?.kind !== "subtitle" || next.clip.kind !== "audio") return replaceClip(doc, next.id, next.clip)
+    const voice = doc.tracks.find((row) => row.kind === "voice")
+    if (!voice) return doc
+    const linked = voice.clips.find((clip) => clip.originId && clip.originId === target.originId && clip.startFrame === target.startFrame)
+    if (linked) return replaceClip(doc, linked.id, next.clip)
+    const clip = { ...next.clip, startFrame: target.startFrame, originId: target.originId }
+    if (voice.clips.some((existing) => clipEnd(existing) > clip.startFrame && existing.startFrame < clipEnd(clip))) return doc
+    return insertClip(doc, voice.id, clip)
+  }
+
+  const candidateDoc = candidate ? applyCandidate(candidate) : doc
   const readyCandidate = candidateDoc !== doc
   const mediaKinds: MediaKind[] = track?.kind === "visual" ? ["image", "video"]
     : track?.kind === "voice" || track?.kind === "music" ? ["audio"] : []
@@ -216,9 +229,10 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
                       onPick={(kind, url, name) => void pick(kind, url, name, selectedId)} />
                   ) : <Button variant="outline" size="xs" onClick={() => setReplacing(selectedId)}>替换素材</Button>
                 )}
-                {selectedId && selectedItem && newSource && "asset" in selectedItem && newSource !== selectedItem.asset?.url && (
+                {selectedId && selectedItem && newSource &&
+                  (!("asset" in selectedItem) || newSource !== selectedItem.asset?.url) && (
                   <Button variant="outline" size="xs" disabled={reading}
-                    onClick={() => void pick(selectedItem.kind === "audio" ? "audio" : "image", newSource, "新版初稿素材", selectedId)}>
+                    onClick={() => void pick(selectedItem.kind === "audio" || selectedItem.kind === "subtitle" ? "audio" : "image", newSource, "新版初稿素材", selectedId)}>
                     查看新版初稿素材
                   </Button>
                 )}

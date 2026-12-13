@@ -111,6 +111,8 @@ export const showSettingsSchema = z.object({
   style: stylePackSchema.default("webtoon"),
   /// 文字模型(规范 ID);空 = 注册表默认。对话与管线共用
   chatModel: z.string().default(""),
+  /// 旁白音色使用注册表规范 ID，空值由供应商选择默认音色。
+  narrationVoice: z.string().default(""),
   /// 片头钩子模板(如「今天体验的人生副本是」),每集沿用以保持节目辨识度
   hookTemplate: z.string().default(""),
   /// 角色库:跨集复用的定妆图挂在这里

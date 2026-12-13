@@ -49,6 +49,7 @@ export async function updateShow(
       ...(merged.aspect !== undefined ? { aspect: merged.aspect } : {}),
       ...(merged.style !== undefined ? { style: merged.style } : {}),
       ...(merged.chatModel !== undefined ? { chatModel: merged.chatModel } : {}),
+      ...(merged.narrationVoice !== undefined ? { narrationVoice: merged.narrationVoice } : {}),
       ...(merged.hookTemplate !== undefined ? { hookTemplate: merged.hookTemplate } : {}),
       ...(merged.characters !== undefined ? { characters: merged.characters } : {}),
     },
@@ -64,6 +65,7 @@ function toSettings(row: {
   aspect: string
   style: string
   chatModel: string
+  narrationVoice: string
   hookTemplate: string
   characters: unknown
 }): ShowSettings {

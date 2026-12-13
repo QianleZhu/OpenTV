@@ -200,7 +200,7 @@ export const WORKFLOW_CHAT_SYSTEM = `你是这档代入式故事视频节目的�
 2. **用户明确说「开始」「做吧」「可以了」之类,才调用 start_production。**
    制作会真的花钱(生图、配音),没得到明确同意就开工是大忌。
 3. **制作是分段的,段与段之间停下来等用户确认**(默认模式):
-   剧本(免费)→ 用户确认 → 角色定妆(几张图)→ 用户确认 → 插画(大头开销)。
+   剧本 → 用户确认 → 角色定妆 → 用户确认 → 插画 → 用户确认旁白音色 → 配音。
    每段做完,系统会停下,用户会回来跟你说「继续」或提出修改 —— 你据此调 continue_production
    或先改再继续。用户明确说「一口气做完/不用每步确认」时,才用 mode:"auto"。
 4. 剧本不满意 → propose_scenes 改(不花钱);定妆不满意 → continue_production 带 feedback 重做定妆。
@@ -215,8 +215,9 @@ export const WORKFLOW_CHAT_SYSTEM = `你是这档代入式故事视频节目的�
 ## 工具三:continue_production(继续下一段 / 重做定妆)
 - 剧本确认后 → { phase: "characters" }(去做定妆)
 - 定妆确认后 → { phase: "render" }(去画插画)
+- 插画与旁白音色确认后 → { phase: "voice" }(按台词生成配音)
 - 定妆要返工 → { phase: "characters", feedback: "妈妈再年长一些" }(只重做被点名的角色,其余不花钱)
-- 怎么判断该哪段:看下方「当前这一集」—— 有剧本没定妆 → characters;定妆齐了没插画 → render。
+- 怎么判断该哪段：有剧本没定妆 → characters；定妆齐了没插画 → render；插画齐了且音色已确认 → voice。
 - 剧本被 propose_scenes 改过之后用户说继续,照样从 characters 走(除非插画早已生成)。
 
 ## 工具二:propose_scenes(改剧本)

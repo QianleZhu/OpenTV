@@ -14,10 +14,12 @@ import { cn } from "@/lib/utils"
 import { ASPECT_SIZE, type ShowSettings, type VideoDoc } from "@/lib/video-dsl/schema"
 import { STYLE_PACK_SPECS } from "@/lib/video-dsl/style-packs"
 import { modelOptions, resolveCanonicalModel } from "@/lib/ai/model-registry"
+import { voiceOptions } from "@/lib/ai/voice-registry"
 import { ExportButton } from "./export-button"
 
 /// 文字模型选项来自注册表(和画布侧同一个来源)。规范 ID 存节目设定,运行时解析成供应商 ID。
 const CHAT_MODELS = modelOptions("chat")
+const VOICES = [{ value: "", label: "供应商默认音色" }, ...voiceOptions()]
 
 const ASPECT_LABEL: Record<ShowSettings["aspect"], string> = {
   "16:9": "横屏 16:9",
@@ -78,6 +80,10 @@ export function ShowSettingsPanel({
                 {ASPECT_LABEL[a]}
               </Chip>
             ))}
+          </Row>
+          <Row label="旁白音色">
+            <Select value={show.narrationVoice} options={VOICES}
+              onChange={(narrationVoice) => onShowChange({ narrationVoice })} />
           </Row>
           <Row label="风格包">
             {(Object.keys(STYLE_PACK_SPECS) as ShowSettings["style"][]).map((k) => (

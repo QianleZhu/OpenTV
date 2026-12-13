@@ -82,11 +82,21 @@ export async function runFfmpeg(args: string[]): Promise<void> {
 
 /// 只读容器元数据取得视频时长；不解码画面，也不使用客户端填报的秒数扣费。
 export async function readVideoDuration(videoPath: string): Promise<number> {
-  const info = await run(ffmpegBinary(), ["-hide_banner", "-i", videoPath, "-map", "0:v:0", "-t", "0", "-c", "copy", "-f", "null", "-"])
+  return readStreamDuration(videoPath, "v", "参考视频")
+}
+
+// 读取生成音频的实际秒数，让字幕排期使用真实声音长度。
+export async function readAudioDuration(audioPath: string): Promise<number> {
+  return readStreamDuration(audioPath, "a", "配音")
+}
+
+// FFmpeg 只读取对应媒体流的容器元数据。
+async function readStreamDuration(filePath: string, stream: "a" | "v", label: string): Promise<number> {
+  const info = await run(ffmpegBinary(), ["-hide_banner", "-i", filePath, "-map", `0:${stream}:0`, "-t", "0", "-c", "copy", "-f", "null", "-"])
   const duration = /Duration:\s*(\d+):(\d+):([\d.]+)/.exec(info)
-  if (!duration) throw new Error("无法读取参考视频时长")
+  if (!duration) throw new Error(`无法读取${label}时长`)
   const seconds = Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3])
-  if (!(seconds > 0)) throw new Error("参考视频时长必须大于 0")
+  if (!(seconds > 0)) throw new Error(`${label}时长必须大于 0`)
   return seconds
 }
 
