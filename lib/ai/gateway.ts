@@ -35,10 +35,13 @@ export type AiGateway = {
     imageUrls?: string[]
   }): Promise<string>
 
+  // 按成片目标时长生成纯音乐。
+  createMusicTask(style: string, seconds: number): Promise<string>
+
   /// 提交 TTS 任务,返回 taskId
   createSpeechTask(params: {
     prompt: string
-    /// 供应商真实音色 ID(节点存规范 ID,经音色注册表解析后传入);缺省用供应商默认
+    // 使用音色描述指导朗读
     voice?: string
     speechRate?: number
     format?: string

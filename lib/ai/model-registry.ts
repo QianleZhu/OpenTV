@@ -361,3 +361,6 @@ export function resolveModelId(
   }
   return resolved
 }
+
+// 工作流旁白和纯音乐使用独立的生成模型。
+export const AUDIO_MODELS = { voice: "seed-audio-1.5", music: "evolink-ai-music-v6-beta" } as const

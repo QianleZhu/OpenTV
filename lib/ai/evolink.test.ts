@@ -109,18 +109,28 @@ describe("createImageTask", () => {
   })
 })
 
+// 校验纯音乐请求不携带歌词，短片按供应商最小时长生成。
+it("提交纯音乐任务", async () => {
+  const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+    expect(JSON.parse(String(init?.body))).toEqual({
+      model: "evolink-ai-music-v6-beta", custom_mode: true, instrumental: true,
+      style: "钢琴", title: "节目配乐", duration: 10,
+    })
+    return jsonResponse({ id: "music" })
+  })
+  expect(await client(fetchImpl).createMusicTask("钢琴", 4)).toBe("music")
+})
+
 describe("createSpeechTask", () => {
   it("submits TTS params to the audio endpoint", async () => {
     const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
       expect(url).toBe("https://api.test/v1/audios/generations")
       const body = JSON.parse(String(init?.body))
       expect(body).toMatchObject({
-        model: "doubao-seed-audio-1-0",
-        prompt: "要合成的文案",
-        speech_rate: 1.2,
+        model: "seed-audio-1.5",
+        prompt: expect.stringContaining("“要合成的文案”"),
+        speech_rate: 20,
         format: "mp3",
-        // 音色走 audio_references 数组,不是 voice —— 发成 voice 会被供应商忽略
-        audio_references: ["provider-voice-x"],
       })
       return jsonResponse({ id: "task-a1", status: "pending" })
     })
@@ -128,7 +138,7 @@ describe("createSpeechTask", () => {
     const taskId = await client(fetchImpl).createSpeechTask({
       prompt: "要合成的文案",
       speechRate: 1.2,
-      voice: "provider-voice-x",
+      voice: "沉稳男声",
     })
     expect(taskId).toBe("task-a1")
   })

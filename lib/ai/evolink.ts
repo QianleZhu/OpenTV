@@ -5,7 +5,7 @@
 
 import { currentAiCredentials, requireAiCredentials } from "./credentials"
 import type { AiGateway, ChatMessage } from "./gateway"
-import { canonicalFromProviderId, resolveImageResolution, resolveModelId } from "./model-registry"
+import { AUDIO_MODELS, canonicalFromProviderId, resolveImageResolution, resolveModelId } from "./model-registry"
 
 export type EvolinkFetch = (
   url: string,
@@ -164,30 +164,30 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
       return body.id
     },
 
-    /// 提交 TTS 任务(doubao-seed-audio),返回 taskId
-    async createSpeechTask(params: {
-      prompt: string
-      /// 供应商真实音色 ID;缺省不传,用供应商默认音色
-      voice?: string
-      speechRate?: number
-      format?: string
-    }): Promise<string> {
-      const body = (await request("/v1/audios/generations", {
+    // 纯音乐模式用 style 描述编曲，避免将提示词当成歌词。
+    async createMusicTask(style: string, seconds: number): Promise<string> {
+      const body = await request("/v1/audios/generations", {
         method: "POST",
         body: JSON.stringify({
-          model: "doubao-seed-audio-1-0",
-          prompt: params.prompt,
-          // ⚠️ 音色走 audio_references(数组),**不是** voice。
-          // 之前发的是 voice,供应商直接忽略 —— 所以选什么音色都没变化,一直是默认嗓子。
-          // 文档:该数组可混放预置音色 ID 和自定义音频 URL(克隆),最多 3 项。
-          ...(params.voice ? { audio_references: [params.voice] } : {}),
-          ...(params.speechRate !== undefined
-            ? { speech_rate: params.speechRate }
-            : {}),
+          model: AUDIO_MODELS.music, custom_mode: true, instrumental: true,
+          title: "节目配乐", style, duration: Math.min(360, Math.max(10, Math.ceil(seconds))),
+        }),
+      }) as { id?: string }
+      if (!body.id) throw new Error("Evolink 未返回配乐任务 ID")
+      return body.id
+    },
+
+    // Seed Audio 通过引号识别台词，音色描述放在台词外。
+    async createSpeechTask(params: { prompt: string; voice?: string; speechRate?: number; format?: string }): Promise<string> {
+      const body = await request("/v1/audios/generations", {
+        method: "POST",
+        body: JSON.stringify({
+          model: AUDIO_MODELS.voice,
+          prompt: (params.voice || "自然旁白") + "，只朗读台词，无配乐和音效。台词为：“" + params.prompt + "”",
+          speech_rate: params.speechRate === undefined ? undefined : Math.round((params.speechRate - 1) * 100),
           format: params.format ?? "mp3",
         }),
-      })) as { id?: string }
-
+      }) as { id?: string }
       if (!body.id) throw new Error("Evolink 未返回任务 ID")
       return body.id
     },
