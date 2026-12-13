@@ -1,0 +1,223 @@
+// 逐帧剪辑命令。拖动预览和松手提交使用同一套位置约束。
+import { uid } from "@/lib/uid"
+import { clipEnd, type EditClip, type EditDoc, type EditTrack } from "./edit-schema"
+
+// 所有帧数入口取整，编辑区间始终为整数帧。
+function clampFrame(frame: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, Math.round(frame)))
+}
+
+// 轨道联合类型保留片段类别，调用前已按目标轨检查。
+function setClips(track: EditTrack, clips: EditClip[]): EditTrack {
+  return { ...track, clips } as EditTrack
+}
+
+// 给定片段 ID 查找其位置。
+export function findClip(doc: EditDoc, id: string) {
+  for (const track of doc.tracks) {
+    const clip = track.clips.find((clip) => clip.id === id)
+    if (clip) return { track, clip }
+  }
+}
+
+// 计算所选片段的合法位移，抵达最近邻后停止。
+export function moveClips(doc: EditDoc, ids: ReadonlySet<string>, delta: number, targetTrackId?: string): EditDoc {
+  const entries = [...ids].flatMap((id) => findClip(doc, id) ?? [])
+  if (!entries.length) return doc
+  const [{ track, clip }] = entries
+  if (entries.length === 1 && targetTrackId && targetTrackId !== track.id) {
+    const target = doc.tracks.find((row) => row.id === targetTrackId)
+    const startFrame = clampFrame(clip.startFrame + delta, 0, Infinity)
+    const moved = { ...clip, startFrame }
+    if (track.kind !== "visual" || target?.kind !== "visual" || !fits(target, moved)) return doc
+    return {
+      ...doc,
+      tracks: doc.tracks.map((row) => {
+        if (row === track) return setClips(row, row.clips.filter((c) => c !== clip))
+        if (row === target) return setClips(row, [...row.clips, moved])
+        return row
+      }),
+    }
+  }
+
+  let min = -Infinity
+  let max = Infinity
+  for (const entry of entries) {
+    const { clip, track } = entry
+    min = Math.max(min, -clip.startFrame)
+    for (const neighbor of track.clips) {
+      if (ids.has(neighbor.id)) continue
+      if (clipEnd(neighbor) <= clip.startFrame) min = Math.max(min, clipEnd(neighbor) - clip.startFrame)
+      if (neighbor.startFrame >= clipEnd(clip)) max = Math.min(max, neighbor.startFrame - clipEnd(clip))
+    }
+  }
+  const offset = clampFrame(delta, min, max)
+  return offset ? mapClips(doc, (clip) => ids.has(clip.id) ? { ...clip, startFrame: clip.startFrame + offset } : clip) : doc
+}
+
+// 源入点与幕内动效都随左裁或分割前进。
+function shiftSource(clip: EditClip, offset: number): EditClip {
+  if ("sourceInFrame" in clip) return { ...clip, sourceInFrame: clip.sourceInFrame + offset }
+  if (clip.kind === "image" && clip.scene) {
+    return { ...clip, scene: { ...clip.scene, offset: Math.max(0, clip.scene.offset + offset) } }
+  }
+  return clip
+}
+
+// 调整单侧边界，保留至少一帧并受相邻片段和源素材约束。
+export function trimClip(doc: EditDoc, id: string, side: "start" | "end", frame: number): EditDoc {
+  const entry = findClip(doc, id)
+  if (!entry) return doc
+  const { clip, track } = entry
+  const end = clipEnd(clip)
+  let earliest = 0
+  let latest = Infinity
+  for (const neighbor of track.clips) {
+    if (clipEnd(neighbor) <= clip.startFrame) earliest = Math.max(earliest, clipEnd(neighbor))
+    if (neighbor.startFrame >= end) latest = Math.min(latest, neighbor.startFrame)
+  }
+  if ("sourceInFrame" in clip) {
+    earliest = Math.max(earliest, clip.startFrame - clip.sourceInFrame)
+    latest = Math.min(latest, clip.startFrame + clip.sourceFrames - clip.sourceInFrame)
+  }
+  if (side === "start") {
+    const startFrame = clampFrame(frame, earliest, end - 1)
+    if (startFrame === clip.startFrame) return doc
+    return mapClips(doc, (c) => c === clip
+      ? { ...shiftSource(c, startFrame - c.startFrame), startFrame, durationInFrames: end - startFrame }
+      : c)
+  }
+  const durationInFrames = clampFrame(frame, clip.startFrame + 1, latest) - clip.startFrame
+  return durationInFrames === clip.durationInFrames
+    ? doc
+    : mapClips(doc, (c) => c === clip ? { ...c, durationInFrames } : c)
+}
+
+// 只切经过播放头的选中片段，右段从原源入点和动效进度继续。
+export function splitClips(doc: EditDoc, ids: ReadonlySet<string>, frame: number): EditDoc {
+  let changed = false
+  const tracks = doc.tracks.map((track) => {
+    const clips = (track.clips as EditClip[]).flatMap((clip) => {
+      if (!ids.has(clip.id) || frame <= clip.startFrame || frame >= clipEnd(clip)) return [clip]
+      changed = true
+      const leftLength = frame - clip.startFrame
+      return [
+        { ...clip, durationInFrames: leftLength },
+        {
+          ...shiftSource(clip, leftLength),
+          id: uid(),
+          startFrame: frame,
+          durationInFrames: clip.durationInFrames - leftLength,
+        },
+      ]
+    })
+    return setClips(track, clips)
+  })
+  return changed ? { ...doc, tracks } : doc
+}
+
+// 删除后只合拢原所在轨上的空位。
+export function deleteClips(doc: EditDoc, ids: ReadonlySet<string>, closeGap = false): EditDoc {
+  if (![...ids].some((id) => findClip(doc, id))) return doc
+  return {
+    ...doc,
+    tracks: doc.tracks.map((track) => {
+      let shift = 0
+      const ordered = [...track.clips].sort((a, b) => a.startFrame - b.startFrame)
+      const clips = ordered.flatMap((clip) => {
+        if (ids.has(clip.id)) {
+          if (closeGap) shift += clip.durationInFrames
+          return []
+        }
+        return [shift ? { ...clip, startFrame: clip.startFrame - shift } : clip]
+      })
+      return setClips(track, clips)
+    }),
+  }
+}
+
+// 追加的画面轨显示在主画面上方，合成时也在更高的层级。
+export function addVisualTrack(doc: EditDoc): EditDoc {
+  const count = doc.tracks.filter((track) => track.kind === "visual").length
+  return {
+    ...doc,
+    tracks: [{ id: uid(), kind: "visual", name: `叠加画面 ${count}`, clips: [] }, ...doc.tracks],
+  }
+}
+
+// 新片段从播放头起寻找可放入的第一块空间，已有片段保留位置。
+export function insertClip(doc: EditDoc, trackId: string, incoming: EditClip): EditDoc {
+  const track = doc.tracks.find((row) => row.id === trackId)
+  if (!track || !matches(track, incoming)) return doc
+  let startFrame = incoming.startFrame
+  for (const clip of [...track.clips].sort((a, b) => a.startFrame - b.startFrame)) {
+    if (clipEnd(clip) > startFrame && clip.startFrame < startFrame + incoming.durationInFrames) {
+      startFrame = clipEnd(clip)
+    }
+  }
+  return { ...doc, tracks: doc.tracks.map((row) => row === track ? setClips(row, [...row.clips, { ...incoming, startFrame }]) : row) }
+}
+
+// 替换沿用目标片段的身份、轨道位置和时长。
+export function replaceClip(doc: EditDoc, id: string, incoming: EditClip): EditDoc {
+  const entry = findClip(doc, id)
+  if (!entry || !matches(entry.track, incoming)) return doc
+  const { clip } = entry
+  const timing = { id, originId: clip.originId, startFrame: clip.startFrame, durationInFrames: clip.durationInFrames }
+  const position = "transform" in clip ? clip.transform : undefined
+  const sound = "volume" in clip ? { volume: clip.volume, muted: clip.muted } : {}
+  const sourceInFrame = "sourceInFrame" in clip && clip.kind === incoming.kind ? clip.sourceInFrame : 0
+  if ("sourceFrames" in incoming && sourceInFrame + timing.durationInFrames > incoming.sourceFrames) return doc
+  const replacement = {
+    ...incoming, ...timing, ...sound,
+    ...((incoming.kind === "image" || incoming.kind === "video") && position ? { transform: position } : {}),
+    ...(incoming.kind === "image" && clip.kind === "image" ? { scene: clip.scene } : {}),
+    ...("sourceFrames" in incoming ? { sourceInFrame } : {}),
+  }
+  return mapClips(doc, (item) => item.id === id ? replacement : item)
+}
+
+// 修改属性区的片段字段，时间约束仍由剪辑命令维护。
+export function updateClip(doc: EditDoc, id: string, change: (clip: EditClip) => EditClip): EditDoc {
+  return mapClips(doc, (clip) => clip.id === id ? change(clip) : clip)
+}
+
+// 拖动边缘吸附到播放头和未选片段边界。
+export function snapFrame(doc: EditDoc, frame: number, playhead: number, excluded: ReadonlySet<string>, tolerance: number) {
+  let result = frame
+  let nearest = tolerance + 1
+  const anchors = [playhead, ...doc.tracks.flatMap((track) =>
+    (track.clips as EditClip[]).flatMap((clip) => excluded.has(clip.id) ? [] : [clip.startFrame, clipEnd(clip)]))]
+  for (const anchor of anchors) {
+    const distance = Math.abs(frame - anchor)
+    if (distance <= tolerance && distance < nearest) {
+      result = anchor
+      nearest = distance
+    }
+  }
+  return result
+}
+
+// 用半开区间判断跨轨落点。
+function fits(track: EditTrack, clip: EditClip) {
+  return track.clips.every((c) => clipEnd(c) <= clip.startFrame || c.startFrame >= clipEnd(clip))
+}
+
+// 限定不同类别的片段可放入的轨道。
+function matches(track: EditTrack, clip: EditClip) {
+  if (track.kind === "visual") return clip.kind === "image" || clip.kind === "video"
+  if (track.kind === "subtitle") return clip.kind === "subtitle"
+  return clip.kind === "audio"
+}
+
+// 共享映射保留无变化文档的引用，避免空操作进入撤销历史。
+function mapClips(doc: EditDoc, update: (clip: EditClip) => EditClip): EditDoc {
+  let changed = false
+  const tracks = doc.tracks.map((track) => {
+    const clips = (track.clips as EditClip[]).map(update)
+    if (clips.every((clip, index) => clip === track.clips[index])) return track
+    changed = true
+    return setClips(track, clips)
+  })
+  return changed ? { ...doc, tracks } : doc
+}

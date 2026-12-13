@@ -1,0 +1,42 @@
+// 验证单轨边界与多轨成组剪辑的帧级行为。
+import { expect, it } from "vitest"
+import { addVisualTrack, deleteClips, findClip, moveClips, splitClips, trimClip } from "./edit-commands"
+import { editDocSchema, type EditDoc } from "./edit-schema"
+
+const media = { asset: { url: "https://example.test/clip", name: "素材" }, sourceFrames: 50, sourceInFrame: 5, volume: 1, muted: false }
+const doc: EditDoc = {
+  schemaVersion: 1, fps: 30, aspect: "16:9", style: "news",
+  tracks: [
+    { id: "picture", name: "画面", kind: "visual", clips: [
+      { id: "film", kind: "video", startFrame: 10, durationInFrames: 20, ...media },
+      { id: "next", kind: "image", startFrame: 40, durationInFrames: 10 },
+    ] },
+    { id: "voice", name: "人声", kind: "voice", clips: [{ id: "voice-1", kind: "audio", startFrame: 12, durationInFrames: 20, ...media }] },
+    { id: "music", name: "配乐", kind: "music", clips: [{ id: "music-1", kind: "audio", startFrame: 0, durationInFrames: 40, ...media }] },
+  ],
+}
+
+it("多选共享位移，撞到任意所选片段的邻居即停", () => {
+  const moved = moveClips(doc, new Set(["film", "voice-1"]), 15)
+  expect(findClip(moved, "film")?.clip.startFrame).toBe(20)
+  expect(findClip(moved, "voice-1")?.clip.startFrame).toBe(22)
+  const layered = addVisualTrack(doc)
+  const overlay = layered.tracks[0].id
+  expect(findClip(moveClips(layered, new Set(["film"]), 5, overlay), "film")?.track.id).toBe(overlay)
+})
+
+it("在同一帧分割已选画面和人声，右段承接源入点", () => {
+  const [picture, voice, music] = splitClips(doc, new Set(["film", "voice-1"]), 18).tracks
+  expect(picture.clips.at(-2)).toMatchObject({ startFrame: 18, sourceInFrame: 13, durationInFrames: 12 })
+  expect(voice.clips[1]).toMatchObject({ startFrame: 18, sourceInFrame: 11, durationInFrames: 14 })
+  expect(music.clips).toEqual(doc.tracks[2].clips)
+})
+
+it("左裁不能超出源素材，合缝只移动目标轨", () => {
+  const trimmed = trimClip(doc, "film", "start", 0)
+  expect(findClip(trimmed, "film")?.clip).toMatchObject({ startFrame: 5, sourceInFrame: 0 })
+  const closed = deleteClips(doc, new Set(["film"]), true)
+  expect(findClip(closed, "next")?.clip.startFrame).toBe(20)
+  expect(closed.tracks[1].clips).toEqual(doc.tracks[1].clips)
+  expect(editDocSchema.safeParse(closed).success).toBe(true)
+})
