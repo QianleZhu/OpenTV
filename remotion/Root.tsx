@@ -1,5 +1,6 @@
 // Remotion 合成注册表。时长/尺寸/帧率由 calculateMetadata 从 inputProps 推导，
 // 所以渲染服务只需传 props，无需自己算总时长。
+import { useRenderFont } from "./load-fonts"
 import { Composition } from "remotion"
 import { PromoVideo } from "./PromoVideo"
 import { SubtitleShowcase } from "./SubtitleShowcase"
@@ -50,6 +51,7 @@ const defaultProps: PromoVideoProps = {
 }
 
 export function RemotionRoot() {
+  useRenderFont()
   return (
     <>
       <Composition

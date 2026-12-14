@@ -82,7 +82,7 @@ function runRenderCli(propsPath: string, outPath: string, codec: string, id: str
     child.on("close", (code) =>
       code === 0
         ? resolve()
-        : reject(new Error(`Remotion 渲染子进程退出码 ${code}\n--- 子进程输出(尾部)---\n${buf.slice(-3000)}`)),
+        : reject(new Error(`Remotion 渲染子进程退出码 ${code}\n--- 子进程输出---\n${buf.slice(-8000)}`)),
     )
   })
 }
