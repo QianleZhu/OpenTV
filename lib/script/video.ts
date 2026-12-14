@@ -37,6 +37,7 @@ export async function generateVideo(
   projectId: string,
   params: VideoGenParams,
   onTask?: (taskId: string) => Promise<void>,
+  existingTaskId?: string,
 ): Promise<string> {
   const gateway = getConfiguredProvider()?.gateway()
   if (!gateway) throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 API Key")
@@ -55,7 +56,7 @@ export async function generateVideo(
   }
 
   // 服务端与画布共用模型约束，实际发送与积分报价使用同一分辨率和时长。
-  const taskId = await gateway.createVideoTask({
+  const taskId = existingTaskId ?? await gateway.createVideoTask({
     prompt: params.prompt,
     imageUrls,
     model: resolveVideoProviderId(modelId, params.mode),

@@ -1,5 +1,5 @@
 // 定向生成一份候选素材，剪辑稿和初稿都继续使用原素材。
-import { submit } from "@/lib/workflow/tasks/queue"
+import { followImages, submit } from "@/lib/workflow/tasks/queue"
 import { z } from "zod"
 import { withProjectAi } from "@/lib/credentials/route"
 import { resolveStylePackSpec } from "@/lib/prompts/store"
@@ -11,7 +11,7 @@ import { getEpisode, getOrCreateShow } from "@/lib/workflow/store"
 
 import { editDuration, EDIT_FPS } from "@/lib/workflow/edit-schema"
 
-const requestSchema = z.object({ clipId: z.string().min(1).optional(), audioTrack: z.enum(["voice", "music"]).optional(), prompt: z.string().trim().min(1).max(3000) })
+const requestSchema = z.object({ follow: z.enum(["video", "review"]).optional(), followPrompt: z.string().max(1000).optional(), clipId: z.string().min(1).optional(), audioTrack: z.enum(["voice", "music"]).optional(), prompt: z.string().trim().min(1).max(3000) })
 
 // 使用剪辑稿固定的画幅与风格生成选中画面的新版本。
 export const POST = withProjectAi(async (request, { projectId, session }) => {
@@ -53,8 +53,13 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
       aspect: edit.doc.aspect, prompt: `${style.imageDirection}\n${scene?.imagePrompt ?? ""}\n${prompt}`,
       model: style.imageModel, refUrls,
     }
-    return Response.json(await submit(scope, "image", { clipId, sourceUrl, prompt, image },
-      request.headers.get("x-tool-call-id") ?? undefined, clipId), { status: 202 })
+    const key = request.headers.get("x-tool-call-id") ?? crypto.randomUUID()
+    const { follow, followPrompt } = parsed.data
+    if (!follow) return Response.json(await submit(scope, "image", { clipId, sourceUrl, prompt, image }, key, clipId), { status: 202 })
+    // 一次确认固定整组生成范围，后续操作按已提交的任务编号调度。
+    const sources = await Promise.all(Array.from({ length: follow === "review" ? 3 : 1 }, (_, index) =>
+      submit(scope, "image", { clipId, sourceUrl, prompt, image }, key + "-" + index, clipId)))
+    return Response.json(await followImages(scope, sources.map(source => source.taskId), follow, followPrompt || prompt, key), { status: 202 })
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "生成候选素材失败" }, { status: 502 })
   }

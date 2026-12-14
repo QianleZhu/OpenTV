@@ -23,7 +23,7 @@ import {
   type UIMessage,
 } from "ai"
 import { runAgent } from "@/lib/workflow/agent"
-import { tasks, control, scheduleProduction } from "@/lib/workflow/tasks/queue"
+import { tasks, control, scheduleProduction, followImages } from "@/lib/workflow/tasks/queue"
 import { z } from "zod"
 import { withProjectAi } from "@/lib/credentials/route"
 import { requireProjectAccess } from "@/lib/projects/access"
@@ -160,6 +160,20 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
             : ""),
           messages: history,
           tools: {
+            ...(edit ? {
+              animate_image: tool({
+                description: "用户明确要求用已提交的图片任务生成视频时执行，图片未完成时自动等待。",
+                inputSchema: z.object({ imageTaskId: z.string(), prompt: z.string().min(1) }),
+                execute: async ({ imageTaskId, prompt }, { toolCallId }) =>
+                  followImages(scope, [imageTaskId], "video", prompt, toolCallId),
+              }),
+              review_images: tool({
+                description: "用户要求评选已提交的多个图片任务时执行，等待所有任务结束后统一评审。",
+                inputSchema: z.object({ imageTaskIds: z.array(z.string()).min(2), prompt: z.string().min(1) }),
+                execute: async ({ imageTaskIds, prompt }, { toolCallId }) =>
+                  followImages(scope, imageTaskIds, "review", prompt, toolCallId),
+              }),
+            } : {}),
             get_task_result: tool({
               description: "按任务 ID 查询本集最新状态和实际素材地址",
               inputSchema: z.object({ taskId: z.string() }),
@@ -196,8 +210,8 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
             ...(replacementTarget ? {
               propose_clip_replacement: tool({
                 description: "提议选中片段的替换方案。配音使用实际要念的句子，背景音乐填写纯音乐风格，画面使用画面描述。用户确认生成后可以预览并应用。",
-                inputSchema: z.object({ prompt: z.string().trim().min(1).max(3000) }),
-                execute: async ({ prompt }) => ({ clipId: replacementTarget.id, prompt, audioTrack: replacementKind === "纯音乐" ? "music" : replacementKind === "配音" ? "voice" : undefined }),
+                inputSchema: z.object({ prompt: z.string().trim().min(1).max(3000), follow: z.enum(["video", "review"]).optional().describe("仅画面适用。用户明确要求改图后生成视频用 video，生成三张并评选用 review"), followPrompt: z.string().max(1000).optional() }),
+                execute: async ({ prompt, follow, followPrompt }) => ({ clipId: replacementTarget.id, prompt, follow, followPrompt, audioTrack: replacementKind === "纯音乐" ? "music" : replacementKind === "配音" ? "voice" : undefined }),
               }),
             } : {}),
             // 立即提交后台任务，工具结果只代表受理状态。

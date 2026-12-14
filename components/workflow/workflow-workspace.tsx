@@ -48,7 +48,7 @@ type TaskView = {
   toolCallId?: string
   createdAt: string
   progress?: { phase?: string; next?: string; children?: string[]; finished?: number; affected?: string[] }
-  result?: { candidates?: EditCandidate[] }
+  result?: { candidates?: EditCandidate[]; recommendation?: string; missing?: string[] }
   error?: string
 }
 type SaveState = "idle" | "saving" | "saved" | "conflict" | "error"
@@ -281,7 +281,7 @@ export function WorkflowWorkspace({
   }
 
   const labels: Record<string, string> = {
-    production: "初稿制作", image: "图片", audio: "音频", video: "视频", script: "剧本",
+    review: "图片评选", production: "初稿制作", image: "图片", audio: "音频", video: "视频", script: "剧本",
     characters: "定妆", render: "插画", voice: "配音", queued: "排队中", running: "生成中",
     waiting: "等待确认", completed: "已完成", failed: "失败", cancelling: "取消中", cancelled: "已取消",
   }
@@ -297,6 +297,8 @@ export function WorkflowWorkspace({
           {["queued", "running", "waiting"].includes(job.status) && <Button size="xs" variant="outline" onClick={() => command(job, "cancel")}>取消</Button>}
           {job.status === "failed" && <Button size="xs" onClick={() => command(job, "retry")}>重试</Button>}
           {job.result?.candidates && <Button size="xs" disabled={!editing.edit} onClick={() => preview(job)}>打开候选</Button>}
+          {job.result?.recommendation && <p className="w-full">{job.result.recommendation}</p>}
+          {!!job.result?.missing?.length && <p>有 {job.result.missing.length} 张图片未生成</p>}
           {job.error && <p className="w-full text-vermilion">{job.error}</p>}
           {!!job.progress?.affected?.length && <p>角色调整涉及 {job.progress.affected.length} 幕，确认后重新制作插画</p>}
         </div>)}

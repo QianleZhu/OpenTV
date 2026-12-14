@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db"
 
 export const tasks = prisma.workflowTask
 export type Scope = Pick<WorkflowTask, "projectId" | "episodeId" | "userId">
-const limits = { production: 2, image: 3, audio: 4, video: 2 }
+const limits = { production: 2, image: 3, audio: 4, video: 2, review: 1 }
 export type Lane = keyof typeof limits
 const queues = new Map<string, Queue>()
 const options = {
@@ -85,6 +85,14 @@ export async function startWorkers(processTask: (task: WorkflowTask) => Promise<
     } finally {
       await finishCancellation(key)
       if (task.parentTaskId) await wakeParent(task.parentTaskId)
+      else {
+        // 引用已有图片任务时无需改变其原有父子关系。
+        const dependents = await tasks.findMany({ where: {
+          episodeId: task.episodeId, status: "waiting", type: { in: ["video", "review"] },
+          progress: { path: ["children"], array_contains: [id] },
+        } })
+        for (const dependent of dependents) await wakeParent(dependent.id)
+      }
     }
   }, { ...options, concurrency }))
   for (const worker of workers) worker.on("error", console.error)
@@ -134,4 +142,17 @@ export async function wakeParent(id: string) {
     return
   }
   await control({ projectId: parent.projectId, episodeId: parent.episodeId, userId: parent.userId }, id, "resume", true)
+}
+
+// 先持久化依赖，再检查已完成的上游，支持引用历史候选或正在生成的图片。
+export async function followImages(scope: Scope, ids: string[], type: "video" | "review", prompt: string, toolCallId: string) {
+  const sources = await tasks.findMany({ where: { ...scope, id: { in: ids }, type: "image", parentTaskId: null } })
+  if (!ids.length || sources.length !== ids.length) return { error: "请选择当前集的图片任务" }
+  const task = await tasks.upsert({
+    where: { episodeId_toolCallId: { episodeId: scope.episodeId, toolCallId } },
+    create: { ...scope, type, toolCallId, status: "waiting", progress: { children: ids }, input: { ids, prompt } },
+    update: {},
+  })
+  await wakeParent(task.id)
+  return { taskId: task.id, status: (await tasks.findUniqueOrThrow({ where: { id: task.id } })).status }
 }

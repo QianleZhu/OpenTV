@@ -181,6 +181,7 @@ export function WorkflowAgentPanel({
                     <div key={key} className="space-y-2 rounded-lg border border-border bg-accent/50 p-3 text-xs">
                       <p>{candidate.clipId ? "替换" : "新增"}{candidate.audioTrack === "music" ? "背景音乐 · AI Music V6" : candidate.audioTrack === "voice" ? "人声 · Seed Audio 1.5" : "片段"}建议</p>
                       <p className="text-muted-foreground">{candidate.prompt}</p>
+                      {candidate.follow && <p>{candidate.follow === "review" ? "生成 3 张图片并评选" : "生成 1 张图片后继续生成视频"} · 按实际调用计费</p>}
                       <Button size="xs" variant="outline" disabled={!onCandidate || !!generatingCandidate}
                         onClick={async () => {
                           if (!onCandidate) return
