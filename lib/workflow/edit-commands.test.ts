@@ -68,3 +68,25 @@ it("字幕配音按字幕 ID 对齐并替换", () => {
   expect(findClip(second, "new")?.clip).toMatchObject({ subtitleId: "line", startFrame: 40, durationInFrames: 50, asset: { name: "新版" } })
   expect(findClip(second, "again")).toBeUndefined()
 })
+
+// 旁白生成与重配以真实时长为准，后续字幕与所属插画保持对齐。
+it("自然人声创建关联字幕，重配顺延后句且不动配乐", () => {
+  const input: EditDoc = { ...doc, tracks: [
+    { kind: "visual", id: "picture", name: "画面", clips: [
+      { id: "still", kind: "image", startFrame: 0, durationInFrames: 120,
+        scene: { kind: "story", headline: "", offset: 0, durationInFrames: 120, transitionInFrames: 0 } },
+    ] },
+    { kind: "subtitle", id: "sub", name: "字幕", clips: [
+      { kind: "subtitle", id: "later", text: "后句", startFrame: 95, durationInFrames: 20 },
+    ] },
+    ...doc.tracks.slice(1),
+  ] }
+  const audio = { ...media, kind: "audio" as const, id: "new", startFrame: 40, durationInFrames: 50 }
+  const first = applyGeneratedAudio(input, "voice", audio, undefined, "原文")
+  expect(findClip(first, "subtitle-new")?.clip).toMatchObject({ startFrame: 40, durationInFrames: 50, text: "原文" })
+  const next = applyGeneratedAudio(first, "voice", { ...audio, sourceFrames: 70 }, "subtitle-new")
+  expect(findClip(next, "subtitle-new")?.clip.durationInFrames).toBe(70)
+  expect(findClip(next, "later")?.clip.startFrame).toBe(115)
+  expect(findClip(next, "still")?.clip.durationInFrames).toBe(140)
+  expect(findClip(next, "music-1")?.clip.startFrame).toBe(0)
+})

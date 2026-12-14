@@ -40,12 +40,14 @@ export const POST = withProjectAi(async (request, { projectId }) => {
       if (subtitle && !subtitle.text.trim()) return Response.json({ error: "字幕为空" }, { status: 400 })
       const versions = audioTrack === "music"
         ? await synthesizeMusic(projectId, prompt, seconds)
-        : [await synthesizeVoice(projectId, subtitle?.text ?? prompt, show.narrationVoice, subtitle ? seconds : undefined)]
+        : [await synthesizeVoice(projectId, subtitle?.text ?? prompt, show.narrationVoice)]
       return Response.json(versions.map((version, index): EditCandidate => ({
         clipId, audioTrack, kind: "audio", url: version.audioUrl,
         name: audioTrack === "music" ? "背景音乐 " + (index + 1) : "候选配音",
         subtitleText: subtitle?.text,
-        sourceFrames: subtitle?.durationInFrames ?? Math.max(1, Math.floor(version.durationSec * EDIT_FPS)),
+        // 人声保留完整尾音，背景音乐仍限制在可取用范围内。
+        spokenText: audioTrack === "voice" ? subtitle?.text ?? prompt : undefined,
+        sourceFrames: Math.max(1, (audioTrack === "voice" ? Math.ceil : Math.floor)(version.durationSec * EDIT_FPS)),
       })))
     }
     if (!target) return Response.json({ error: "请选择画面" }, { status: 400 })

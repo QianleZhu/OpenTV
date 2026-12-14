@@ -1,6 +1,6 @@
 // 逐帧剪辑命令。拖动预览和松手提交使用同一套位置约束。
 import { uid } from "@/lib/uid"
-import { clipEnd, editDuration, type EditClip, type EditDoc, type EditTrack } from "./edit-schema"
+import { clipEnd, editDocSchema, editDuration, type EditClip, type EditDoc, type EditTrack } from "./edit-schema"
 
 // 所有帧数入口取整，编辑区间始终为整数帧。
 function clampFrame(frame: number, min: number, max: number) {
@@ -223,7 +223,7 @@ function mapClips(doc: EditDoc, update: (clip: EditClip) => EditClip): EditDoc {
 }
 
 // 新生成的音频从头播放。旁白保留完整台词，配乐以原片段或成片长度为上限。
-export function applyGeneratedAudio(doc: EditDoc, kind: "voice" | "music", incoming: Extract<EditClip, { kind: "audio" }>, targetId?: string): EditDoc {
+export function applyGeneratedAudio(doc: EditDoc, kind: "voice" | "music", incoming: Extract<EditClip, { kind: "audio" }>, targetId?: string, spokenText?: string): EditDoc {
   const track = doc.tracks.find((row) => row.kind === kind)
   if (!track || (track.kind !== "music" && track.kind !== "voice")) return doc
   const target = targetId ? findClip(doc, targetId)?.clip : undefined
@@ -239,6 +239,45 @@ export function applyGeneratedAudio(doc: EditDoc, kind: "voice" | "music", incom
     startFrame: target?.startFrame ?? (kind === "music" ? 0 : incoming.startFrame),
     sourceInFrame: 0, volume: original?.volume ?? (kind === "music" ? 0.2 : 1), muted: original?.muted ?? false,
     durationInFrames: kind === "music" && limit > 1 ? Math.min(limit, incoming.sourceFrames) : incoming.sourceFrames,
+  }
+  if (kind === "voice") {
+    const linked = original?.subtitleId ? findClip(doc, original.subtitleId)?.clip : undefined
+    const line = subtitle ?? (linked?.kind === "subtitle" ? linked : undefined)
+    const captions = doc.tracks.find((row) => row.kind === "subtitle")
+    if (captions && (line || spokenText)) {
+      // 新增旁白直接产生同起止的字幕，重配沿用字幕身份。
+      const caption = {
+        id: line?.id ?? "subtitle-" + clip.id, kind: "subtitle" as const, originId: line?.originId,
+        text: subtitle?.text ?? spokenText ?? line?.text ?? "",
+        startFrame: clip.startFrame, durationInFrames: clip.durationInFrames,
+      }
+      const voice = { ...clip, subtitleId: caption.id }
+      const previous = line ?? original
+      const delta = previous ? clip.durationInFrames - previous.durationInFrames : 0
+      const boundary = previous ? clipEnd(previous) : 0
+      const tracks = doc.tracks.map((row) => {
+        if (row !== track && row !== captions && !(row.kind === "visual" && row.id === "picture")) return row
+        const clips = (row.clips as EditClip[]).map((item): EditClip => {
+          if (item === line) return caption
+          if (item === original) return voice
+          if (!delta) return item
+          // 仅重排初稿插画，保留独立视频、叠加层与音乐的位置。
+          if (row.kind === "visual" && !(item.kind === "image" && item.scene)) return item
+          if (item.startFrame >= boundary) return { ...item, startFrame: item.startFrame + delta }
+          if (item.kind === "image" && item.scene && clipEnd(item) >= boundary && item.startFrame <= caption.startFrame) {
+            return { ...item, durationInFrames: item.durationInFrames + delta,
+              scene: { ...item.scene, durationInFrames: item.scene.durationInFrames + delta } }
+          }
+          return item
+        })
+        if (row === track && !original) clips.push(voice)
+        if (row === captions && !line) clips.push(caption)
+        return setClips(row, clips)
+      })
+      const next = { ...doc, tracks }
+      // 手工剪辑有冲突时保留原稿，整批入轨也能安全撤销。
+      return editDocSchema.safeParse(next).success ? next : doc
+    }
   }
   // 禁止长旁白覆盖下一句或把配乐挤到片尾。
   if (track.clips.some((item) => item !== original && clipEnd(item) > clip.startFrame && item.startFrame < clipEnd(clip))) return doc

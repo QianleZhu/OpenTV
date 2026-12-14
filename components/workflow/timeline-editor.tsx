@@ -182,10 +182,10 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
     // 字幕改字或改时长后不允许应用过期的配音。
     if (next.generated?.subtitleText !== undefined) {
       const line = findClip(doc, next.id)?.clip
-      if (line?.kind !== "subtitle" || line.text !== next.generated.subtitleText || line.durationInFrames !== next.generated.sourceFrames) return doc
+      if (line?.kind !== "subtitle" || line.text !== next.generated.subtitleText) return doc
     }
     if (next.generated?.audioTrack && next.clip.kind === "audio") {
-      return applyGeneratedAudio(doc, next.generated.audioTrack, next.clip, next.generated.clipId)
+      return applyGeneratedAudio(doc, next.generated.audioTrack, next.clip, next.generated.clipId, next.generated.spokenText)
     }
     const target = findClip(doc, next.id)?.clip
     if (target?.kind !== "subtitle" || next.clip.kind !== "audio") return replaceClip(doc, next.id, next.clip)
@@ -266,12 +266,12 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
                     let updated = doc
                     for (const item of agentCandidate) {
                       const line = item.clipId && findClip(updated, item.clipId)?.clip
-                      if (!line || line.kind !== "subtitle" || line.text !== item.subtitleText || line.durationInFrames !== item.sourceFrames) {
+                      if (!line || line.kind !== "subtitle" || line.text !== item.subtitleText || !item.sourceFrames) {
                         return toast("字幕已变化，请重新配音", "error")
                       }
                       const next = applyGeneratedAudio(updated, "voice", {
                         id: uid(), kind: "audio", asset: { url: item.url, name: line.text },
-                        startFrame: line.startFrame, durationInFrames: line.durationInFrames, sourceFrames: line.durationInFrames,
+                        startFrame: line.startFrame, durationInFrames: item.sourceFrames, sourceFrames: item.sourceFrames,
                         sourceInFrame: 0, volume: 1, muted: false,
                       }, line.id)
                       if (next === updated) return toast("人声轨冲突：" + line.text, "error")
@@ -281,7 +281,7 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
                     setCandidate(null)
                     setPreviewing(false)
                     onClearCandidate()
-                  }}>确认全部 {agentCandidate.length} 句入轨</Button>}
+                  }}>按人声重排并应用 {agentCandidate.length} 句</Button>}
                 {agentCandidate?.map((item) => <Button key={item.url} variant="outline" size="xs" disabled={reading}
                   onClick={async () => {
                     if (item.kind === "image") return pick(item.kind, item.url, item.name, item.clipId)
@@ -293,6 +293,7 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
                 </Button>)}
                 {candidate && (
                   <div className="space-y-2 rounded-lg border border-border bg-accent/50 p-2">
+                    {candidate.generated?.spokenText && <p>按自然语速同步字幕，后续台词和对应插画随时长调整。</p>}
                     <p className="font-medium">{candidate.clip.kind !== "subtitle" && candidate.clip.asset?.name}</p>
                     {!readyCandidate && <p className="text-muted-foreground">{candidate.generated ? "请检查目标片段和同轨空位。新增人声从播放头开始，配乐从片头开始。" : "当前片段无法容纳此素材，请先调整取用范围或时长。"}</p>}
                     <div className="flex flex-wrap gap-1">
