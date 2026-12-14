@@ -1,14 +1,18 @@
+import { EDIT_FPS } from "../edit-schema"
 // 每次制作使用独立检查点，人工确认时释放执行进程。
 import { Annotation, Command, END, interrupt, START, StateGraph } from "@langchain/langgraph"
 import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres"
 import type { WorkflowTask } from "@prisma/client"
+import type { CandidateInput } from "./candidate"
+import { applyVoice } from "../voice-lines"
 import { prisma } from "@/lib/db"
 import { nextPhase, runStoryPhase, type PhaseId } from "../graph"
 import { getEpisode, getOrCreateShow, updateShow } from "../store"
-import { tasks } from "./queue"
+import { control, submit, wakeParent, tasks } from "./queue"
 
 const State = Annotation.Root({
   phase: Annotation<PhaseId>(),
+  children: Annotation<string[]>(),
   feedback: Annotation<string>(),
 })
 let saver: Promise<PostgresSaver> | undefined
@@ -30,7 +34,14 @@ async function executePhase(task: WorkflowTask, phase: PhaseId, feedback: string
   const where = { id, status: "running" }
   await tasks.update({ where, data: { progress: { phase } } })
   const warnings: string[] = []
-  const output = await runStoryPhase({
+  const plans: CandidateInput[] = []
+  if (phase === "voice") {
+    for (const scene of episode.doc.scenes) for (const line of scene.lines) {
+      if (!line.audioUrl && line.text.trim()) plans.push({ clipId: line.id, audioTrack: "voice", prompt: line.text, voice: show.narrationVoice })
+    }
+  }
+  const output = phase === "voice" ? { scenes: episode.doc.scenes, characters: show.characters } : await runStoryPhase({
+    planImage: (clipId, image) => plans.push({ clipId, image, prompt: image.prompt }),
     ...input, projectId, phase, style: show.style, aspect: show.aspect, chatModel: show.chatModel,
     narrationVoice: show.narrationVoice, existingCharacters: show.characters, initialScenes: episode.doc.scenes,
     characterFeedback: feedback,
@@ -50,6 +61,15 @@ async function executePhase(task: WorkflowTask, phase: PhaseId, feedback: string
     if (phase === "characters") await updateShow(projectId, { characters: output.characters }, db)
   })
   if (warnings.length) throw new Error(warnings.join("；"))
+  const children: string[] = []
+  const scope = { projectId, episodeId, userId: task.userId }
+  for (const plan of plans) {
+    if (!await tasks.count({ where })) throw new Error("制作已取消")
+    const job = await submit(scope, plan.image ? "image" : "audio", plan,
+      [id, task.attempt, phase, plan.clipId].join("-"), plan.clipId, id)
+    children.push(job.taskId)
+  }
+  return children
 }
 
 // 确认节点不含付费操作，恢复时只重新读取用户决定。
@@ -59,8 +79,15 @@ export async function produce(task: WorkflowTask) {
   const config = { configurable: { thread_id: "production-" + task.id } }
   const graph = new StateGraph(State)
     .addNode("execute", async state => {
-      await executePhase(task, state.phase, state.feedback)
-      return { feedback: "" }
+      const children = await executePhase(task, state.phase, state.feedback)
+      return { feedback: "", children }
+    })
+    .addNode("collect", async state => {
+      if (state.children.length) {
+        interrupt({ children: state.children })
+        await collect(task, state.phase, state.children)
+      }
+      return { children: [] as string[] }
     })
     .addNode("advance", state => {
       const next = nextPhase(state.phase)!
@@ -69,18 +96,76 @@ export async function produce(task: WorkflowTask) {
       return { phase: decision.feedback ? "characters" as const : next, feedback: decision.feedback ?? "" }
     })
     .addEdge(START, "execute")
-    .addConditionalEdges("execute", state => nextPhase(state.phase) ? "advance" : END)
+    .addEdge("execute", "collect")
+    .addConditionalEdges("collect", state => nextPhase(state.phase) ? "advance" : END)
     .addEdge("advance", "execute")
     .compile({ checkpointer })
   const previous = await graph.getState(config)
-  const start: Parameters<typeof graph.invoke>[0] = previous.next?.includes("advance")
-    ? new Command({ resume: { feedback: input.feedback } })
+  // 部分失败时保留已生成的素材，只调度失败项。
+  if (previous.next?.includes("collect")) {
+    const children = previous.values.children as string[]
+    const rows = await tasks.findMany({ where: { id: { in: children } } })
+    // 失败时保持原来的中断点，重试后再完成正式恢复。
+    if (rows.some(row => row.status === "failed") && !task.error) {
+      await collect(task, previous.values.phase, children)
+    }
+    if (rows.some(row => row.status === "failed") && task.error) {
+      for (const row of rows.filter(row => row.status === "failed")) {
+        await control({ projectId: task.projectId, episodeId: task.episodeId, userId: task.userId }, row.id, "retry")
+      }
+      await waitForChildren(task, children, previous.values.phase)
+      return { episodeId: task.episodeId }
+    }
+  }
+  const start: Parameters<typeof graph.invoke>[0] = previous.next?.some(node => node === "advance" || node === "collect")
+    ? new Command({ resume: { feedback: task.attempt && (task.progress as { next?: string })?.next ? input.feedback : "" } })
     : previous.next?.length ? null : { phase: input.phase, feedback: input.feedback ?? "" }
   await graph.invoke(start, config)
   const snapshot = await graph.getState(config)
-  if (snapshot.next.length) {
+  if (snapshot.next.includes("collect")) {
+    await waitForChildren(task, snapshot.values.children, snapshot.values.phase)
+  } else if (snapshot.next.length) {
     await tasks.update({ where: { id: task.id, status: "running" }, data: { status: "waiting" } })
   }
   const episode = await getEpisode(task.projectId, task.episodeId)
   return { episodeId: task.episodeId, version: episode!.updatedAt, phase: snapshot.values.phase as string }
+}
+
+// 最快的子任务可能在父任务挂起前完成，因此挂起后也要检查一次。
+async function waitForChildren(task: WorkflowTask, children: string[], phase: PhaseId) {
+  await tasks.update({ where: { id: task.id, status: "running" }, data: { status: "waiting", error: null, progress: { phase, children } } })
+  await wakeParent(task.id)
+}
+
+// 依据稳定标识合并成功结果，保留其他片段和人工修改。
+async function collect(task: WorkflowTask, phase: PhaseId, children: string[]) {
+  const rows = await tasks.findMany({ where: { id: { in: children } } })
+  const { projectId, episodeId } = task
+  const episode = await getEpisode(projectId, episodeId)
+  if (!episode) throw new Error("集不存在")
+  const show = await getOrCreateShow(projectId)
+  let scenes = episode.doc.scenes
+  const failed: string[] = []
+  for (const row of rows) {
+    const item = (row.result as { candidates?: { url: string; sourceFrames?: number }[] } | null)?.candidates?.[0]
+    if (!item || !row.targetId) {
+      failed.push(row.targetId ?? row.id)
+      continue
+    }
+    if (phase === "characters") {
+      const character = show.characters.find(c => c.id === row.targetId)
+      if (character) character.sheetUrl = item.url
+    } else if (phase === "render") {
+      scenes = scenes.map(scene => scene.id === row.targetId ? { ...scene, imageUrl: item.url } : scene)
+    } else {
+      const scene = scenes.find(scene => scene.lines.some(line => line.id === row.targetId && line.text === (row.input as CandidateInput).prompt))
+      if (scene) scenes = applyVoice(scenes, { sceneId: scene.id, lineId: row.targetId, audioUrl: item.url, durationSec: item.sourceFrames! / EDIT_FPS })
+    }
+  }
+  await prisma.$transaction(async db => {
+    await db.workflowTask.update({ where: { id: task.id, status: "running" }, data: { progress: { phase, next: nextPhase(phase), failed } } })
+    if (phase === "characters") await updateShow(projectId, { characters: show.characters }, db)
+    else await db.episode.update({ where: { id: episodeId, updatedAt: new Date(episode.updatedAt) }, data: { doc: { ...episode.doc, scenes } } })
+  })
+  if (failed.length) throw new Error("素材生成失败：" + failed.join("、"))
 }

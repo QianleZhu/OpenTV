@@ -289,6 +289,7 @@ const State = Annotation.Root({
   /// 被反馈点名的角色改 appearance 并重生成定妆图,其余原样保留(不多花一分钱)。
   characterFeedback: Annotation<string | undefined>(),
   projectId: Annotation<string>(),
+  planImage: Annotation<RunPhaseInput["planImage"]>(),
   onEvent: Annotation<OnEvent>(),
 
   scenes: Annotation<Scene[]>({ reducer: (_, n) => n, default: () => [] }),
@@ -408,12 +409,18 @@ async function castCharacters(state: PipelineState): Promise<Partial<PipelineSta
   for (const c of characters) {
     if (c.sheetUrl) continue // 角色库里复用过来的,已经有定妆图
     try {
-      const url = await generateSceneImage(state.projectId, {
+      const image: Parameters<typeof generateSceneImage>[1] = {
         prompt: buildCharacterSheetPrompt(spec, c.appearance || c.name),
         // 定妆图用方图:它只是参考,不进画面,方图对模型最友好
         aspect: "1:1",
         model: spec.imageModel,
-      })
+      }
+      // 调度模式只产出参数，图片由子任务生成。
+      if (state.planImage) {
+        state.planImage(c.id, image)
+        continue
+      }
+      const url = await generateSceneImage(state.projectId, image)
       c.sheetUrl = url
       state.onEvent({ type: "characterSheet", characterId: c.id, url })
     } catch (error) {
@@ -482,7 +489,7 @@ async function images(state: PipelineState): Promise<Partial<PipelineState>> {
             .map((id) => sheetOf.get(id))
             .filter((u): u is string => Boolean(u))
 
-          const url = await generateSceneImage(state.projectId, {
+          const image: Parameters<typeof generateSceneImage>[1] = {
             // 台词原文一起喂给生图:画面必须画台词说的那个瞬间,这是「搭配」的最后一道保险
             prompt: buildImagePrompt(
               spec,
@@ -492,7 +499,9 @@ async function images(state: PipelineState): Promise<Partial<PipelineState>> {
             aspect: state.aspect,
             refUrls,
             model: spec.imageModel,
-          })
+          }
+          if (state.planImage) return state.planImage(scene.id, image)
+          const url = await generateSceneImage(state.projectId, image)
           urls.set(scene.id, url)
           // 一张一张回吐 —— 这是「逐渐成片」的关键
           state.onEvent({ type: "image", sceneId: scene.id, url })
@@ -530,19 +539,19 @@ const scriptGraph = new StateGraph(State)
   .addEdge("script", "review")
   .addConditionalEdges("review", afterReview, { revise: "revise", done: END })
   .addEdge("revise", "review")
-  .compile()
+  .compile({ checkpointer: false })
 
 const charactersGraph = new StateGraph(State)
   .addNode("castCharacters", castCharacters)
   .addEdge(START, "castCharacters")
   .addEdge("castCharacters", END)
-  .compile()
+  .compile({ checkpointer: false })
 
 const renderGraph = new StateGraph(State)
   .addNode("images", images)
   .addEdge(START, "images")
   .addEdge("images", END)
-  .compile()
+  .compile({ checkpointer: false })
 
 // 三张编译产物的节点名泛型不同,没法收进一个 Record 类型 —— 我们只用 invoke,
 // 且三张图共享同一个 State,按「输入部分状态 → 输出完整状态」收窄即可。
@@ -574,6 +583,7 @@ export interface RunPhaseInput {
   existingCharacters?: Character[]
   /// 定妆返工反馈(只对 characters 段有意义)
   characterFeedback?: string
+  planImage?: (targetId: string, image: Parameters<typeof generateSceneImage>[1]) => void
   onEvent: OnEvent
 }
 
@@ -615,6 +625,7 @@ export async function runStoryPhase(
       characters,
       existingCharacters: characters,
       characterFeedback: phase === "characters" ? input.characterFeedback : undefined,
+      planImage: input.planImage,
       onEvent: input.onEvent,
     })
     scenes = final.scenes

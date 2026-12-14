@@ -1,3 +1,4 @@
+import { currentTask, providerRequest } from "./tasks/provider"
 // 工作流侧的生图:提示词 → 供应商生图 → **转存自己的 OSS** → 返回长期可用 URL。
 //
 // 为什么必须转存:供应商返回的是临时 URL,会过期。而视频文档是持久化的 ——
@@ -44,13 +45,13 @@ export async function generateSceneImage(
   let lastError: unknown
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
-      const taskId = await gateway.createImageTask({
+      const taskId = await providerRequest(() => gateway.createImageTask({
         prompt: input.prompt,
         // 模型 ID 走注册表解析(存的是规范 ID,不 hardcode 供应商 ID)
         model: resolveModelId("image", input.model),
         size: input.aspect,
         ...(refs.length > 0 ? { imageUrls: refs } : {}),
-      })
+      }))
 
       // 生图是长任务,超时 5 分钟(2026-08-05 用户拍板):高并发下供应商排队变长,
       // 3 分钟会把快出图的任务掐死在最后一刻。
@@ -59,6 +60,7 @@ export async function generateSceneImage(
 
       return await persistToOss(projectId, url)
     } catch (error) {
+      if (currentTask.getStore()) throw error
       lastError = error
       // 服务端必须记一笔:之前只把 warn 推给前端,日志里什么都没有,
       // 失败了完全没法查是限流、内容审核还是超时。

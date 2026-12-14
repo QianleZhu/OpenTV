@@ -1,5 +1,6 @@
 // 工作流配音走项目 AI 网关，并把供应商结果转为可持久访问的音频。
 import "server-only"
+import { providerRequest } from "./tasks/provider"
 import { readFile } from "node:fs/promises"
 import { randomUUID } from "node:crypto"
 import { getConfiguredProvider } from "@/lib/ai/providers/registry"
@@ -12,11 +13,11 @@ import { uploadBuffer } from "@/lib/storage/upload"
 export async function synthesizeVoice(projectId: string, text: string, narrationVoice: string) {
   const gateway = getConfiguredProvider()?.gateway()
   if (!gateway) throw new Error("平台尚未配置 AI 服务")
-  const task = await gateway.createSpeechTask({
+  const task = await providerRequest(() => gateway.createSpeechTask({
     prompt: text,
     voice: voiceOptions().find((option) => option.value === narrationVoice)?.label,
     format: "mp3",
-  })
+  }))
   const [url] = await gateway.pollTask(task, { timeoutMs: 180_000 })
   if (!url) throw new Error("配音任务未返回音频")
   return persistAudio(projectId, url, "voice")
@@ -26,7 +27,7 @@ export async function synthesizeVoice(projectId: string, text: string, narration
 export async function synthesizeMusic(projectId: string, style: string, seconds: number) {
   const gateway = getConfiguredProvider()?.gateway()
   if (!gateway) throw new Error("平台尚未配置 AI 服务")
-  const task = await gateway.createMusicTask(style, seconds)
+  const task = await providerRequest(() => gateway.createMusicTask(style, seconds))
   const urls = await gateway.pollTask(task, { timeoutMs: 600_000 })
   const results = await Promise.allSettled(urls.map((url) => persistAudio(projectId, url, "music")))
   const tracks = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : [])

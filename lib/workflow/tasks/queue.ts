@@ -39,15 +39,19 @@ export async function submit(scope: Scope, type: Lane, input: Prisma.InputJsonOb
 }
 
 // 只在状态仍匹配时接受控制指令。
-export async function control(scope: Scope, id: string, action: string) {
+export async function control(scope: Scope, id: string, action: string, internal = false) {
   const task = await tasks.findFirst({ where: { ...scope, id } })
   if (!task) return null
+  if (!internal && action === "resume" && (task.progress as { children?: string[] })?.children?.length) return null
   const where = { id, status: task.status, attempt: task.attempt }
+  if (action === "cancel" && task.type === "production") {
+    await tasks.updateMany({ where: { parentTaskId: id, status: "queued" }, data: { status: "cancelled", completedAt: new Date() } })
+  }
   if (action === "cancel" && ["queued", "waiting", "running"].includes(task.status)) {
     const running = task.status === "running"
     await tasks.updateMany({ where, data: { status: running ? "cancelling" : "cancelled", completedAt: running ? null : new Date() } })
   } else if ((action === "retry" && task.status === "failed") || (action === "resume" && task.status === "waiting")) {
-    const next = await tasks.updateManyAndReturn({ where, data: { status: "queued", attempt: { increment: 1 }, error: null, completedAt: null } })
+    const next = await tasks.updateManyAndReturn({ where, data: { status: "queued", providerTaskId: null, attempt: { increment: 1 }, error: action === "retry" && task.type === "production" ? task.error : null, completedAt: null } })
     if (next[0]) await enqueue(next[0])
   } else return null
   return tasks.findUnique({ where: { id } })
@@ -59,7 +63,7 @@ export async function startWorkers(processTask: (task: WorkflowTask) => Promise<
     const { id, attempt } = job.data as { id: string; attempt: number }
     const key = { id, attempt }
     const [task] = await tasks.updateManyAndReturn({
-      where: { ...key, status: "queued" }, data: { status: "running", startedAt: new Date() },
+      where: { ...key, OR: [{ status: "queued" }, { status: "running", providerTaskId: { not: null } }] }, data: { status: "running", startedAt: new Date() },
     })
     if (!task) {
       // 已领取但失去执行进程的付费任务需显式重试。
@@ -68,19 +72,25 @@ export async function startWorkers(processTask: (task: WorkflowTask) => Promise<
       return
     }
     try {
+      if (task.parentTaskId && !await tasks.count({ where: { id: task.parentTaskId, status: { in: ["running","waiting"] } } })) {
+        await tasks.update({ where: { id }, data: { status: "cancelled", completedAt: new Date() } })
+        return
+      }
       const result = await processTask(task)
-      const saved = await tasks.updateMany({ where: { ...key, status: "running" }, data: { status: "completed", result, completedAt: new Date() } })
+      const saved = await tasks.updateMany({ where: { ...key, status: "running" }, data: { status: "completed", error: null, result, completedAt: new Date() } })
       if (saved.count) return result
     } catch (error) {
       await tasks.updateMany({ where: { ...key, status: "running" }, data: { status: "failed", error: error instanceof Error ? error.message : "任务失败", completedAt: new Date() } })
       throw error
     } finally {
       await finishCancellation(key)
+      if (task.parentTaskId) await wakeParent(task.parentTaskId)
     }
   }, { ...options, concurrency }))
   for (const worker of workers) worker.on("error", console.error)
   // 补投写库后尚未送达 Redis 的作业，相同 jobId 在队列中去重。
   for (const task of await tasks.findMany({ where: { ...recoveryScope, status: "queued" } })) await enqueue(task)
+  for (const task of await tasks.findMany({ where: { ...recoveryScope, status: "waiting" } })) await wakeParent(task.id)
   return workers
 }
 
@@ -108,4 +118,20 @@ export async function scheduleProduction(scope: Scope, input: Prisma.InputJsonOb
   }
   if (input.phase === "script" && !input.topic) return { error: "缺少制作主题" }
   return submit(scope, "production", { targetSeconds: 60, ...input }, callId)
+}
+
+// 仅最后一个结束的子任务触发调度，状态与轮次条件避免重复恢复。
+export async function wakeParent(id: string) {
+  const parent = await tasks.findUnique({ where: { id } })
+  if (!parent || parent.status !== "waiting") return
+  const progress = parent.progress as { children?: string[]; phase?: string }
+  const ids = progress?.children
+  if (!ids?.length) return
+  const children = await tasks.findMany({ where: { id: { in: ids } }, select: { id: true, status: true } })
+  const finished = children.filter(child => ["failed","cancelled","completed"].includes(child.status))
+  if (finished.length !== ids.length) {
+    await tasks.updateMany({ where: { id, status: "waiting", attempt: parent.attempt }, data: { progress: { ...progress, finished: finished.length } } })
+    return
+  }
+  await control({ projectId: parent.projectId, episodeId: parent.episodeId, userId: parent.userId }, id, "resume", true)
 }
