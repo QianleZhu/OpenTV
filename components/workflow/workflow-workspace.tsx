@@ -27,7 +27,7 @@ import {
 import { useToast } from "@/components/ui/toast"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import type { Character, Scene, ShowSettings, VideoDoc } from "@/lib/video-dsl/schema"
+import type { Scene, ShowSettings, VideoDoc } from "@/lib/video-dsl/schema"
 import { EpisodeList, type EpisodeSummaryView } from "./episode-list"
 import { WorkflowAgentPanel } from "./workflow-agent-panel"
 import { VideoPreview } from "./video-preview"
@@ -37,13 +37,13 @@ import { TimelineEditor } from "./timeline-editor"
 import { useEditSession } from "./use-edit-session"
 import { EditExport } from "./edit-export"
 import type { CandidateRequest, EditCandidate } from "@/lib/workflow/edit-candidate"
-import { applyVoice, type VoiceLine } from "@/lib/workflow/voice-lines"
 
 type TaskView = {
   id: string
   taskType: string
   status: string
   targetId?: string
+  progress?: { phase?: string; next?: string }
   result?: { candidates?: EditCandidate[] }
   error?: string
 }
@@ -84,23 +84,35 @@ export function WorkflowWorkspace({
   const [leftOpen, setLeftOpen] = useState(true)
   const [saveState, setSaveState] = useState<SaveState>("idle")
   /// 管线(制作/重配)在跑:服务端是唯一写者,客户端让出自动保存,也禁止切集
-  const [busy, setBusy] = useState(false)
   const [opening, setOpening] = useState(false)
   const [hasOpened, setHasOpened] = useState(hasEdit)
   const [assetMount, setAssetMount] = useState<HTMLDivElement | null>(null)
   const [selectedClipId, setSelectedClipId] = useState<string>()
   // 候选按任务独立保存，乱序完成时也能从历史任务重新打开。
   const [jobs, setJobs] = useState<Record<string, TaskView>>({})
+  const busy = Object.values(jobs).some(job => job.taskType === "production" && ["queued", "running", "cancelling"].includes(job.status))
   const [candidate, setCandidate] = useState<EditCandidate[] | null>(null)
   const taskBase = `/api/projects/${projectId}/episodes/${episode.id}/tasks`
   useEffect(() => {
     const stream = new EventSource(taskBase + "/events")
     stream.onmessage = event => {
       const task = JSON.parse(event.data) as TaskView
+      // 后台提交完成后再读取业务快照，保留尚未保存的本地编辑。
+      if (task.taskType === "production" && task.status !== "queued") {
+        void Promise.all([
+          fetch(`/api/projects/${projectId}/episodes/${episode.id}`).then(r => r.json()),
+          fetch(`/api/projects/${projectId}/show`).then(r => r.json()),
+        ]).then(([data, settings]) => {
+          if (stream.readyState === EventSource.CLOSED || dirtyRef.current || !data.episode) return
+          versionRef.current = data.episode.updatedAt
+          setDoc(data.episode.doc)
+          if (settings.show) setShow(settings.show)
+        })
+      }
       setJobs(previous => ({ ...previous, [task.id]: task }))
     }
     return () => stream.close()
-  }, [taskBase])
+  }, [taskBase, projectId, episode.id])
   const editing = useEditSession(projectId, episode.id)
   const dirtyEpoch = useRef(0)
 
@@ -187,59 +199,12 @@ export function WorkflowWorkspace({
     [projectId, show, toast],
   )
 
-  /* ── 管线回填(全部函数式 setState:多个事件几乎同时到,闭包旧值会互相覆盖)── */
-
-  const applyScenes = useCallback((scenes: Scene[]) => {
-    setDoc((prev) => ({ ...prev, scenes }))
-  }, [])
-
-  const applySceneImage = useCallback((sceneId: string, url: string) => {
-    setDoc((prev) => ({
-      ...prev,
-      scenes: prev.scenes.map((s) => (s.id === sceneId ? { ...s, imageUrl: url } : s)),
-    }))
-  }, [])
-
-  // 配音进度更新初稿，已经保存的剪辑只在用户确认素材替换后更新。
-  const applyLineVoice = useCallback((voice: VoiceLine) => {
-    setDoc((prev) => ({ ...prev, scenes: applyVoice(prev.scenes, voice) }))
-  }, [])
-
-  // 角色库是节目级的:管线抽到的角色写回 show(服务端已同步落库)
-  const applyCharacters = useCallback((characters: Character[]) => {
-    setShow((prev) => ({ ...prev, characters }))
-  }, [])
-
-  const applyCharacterSheet = useCallback((characterId: string, url: string) => {
-    setShow((prev) => ({
-      ...prev,
-      characters: prev.characters.map((c) => (c.id === characterId ? { ...c, sheetUrl: url } : c)),
-    }))
-  }, [])
-
   // Agent 的「应用这版剧本」走的是本地修改路径(要触发自动保存)
   const applyProposal = useCallback((scenes: Scene[]) => {
     dirtyEpoch.current++
     dirtyRef.current = true
     setDoc((prev) => ({ ...prev, scenes }))
   }, [])
-
-  const acceptVersion = useCallback((version: string) => {
-    versionRef.current = version
-    setSaveState("saved")
-  }, [])
-
-  const handleBusy = useCallback(
-    (running: boolean) => {
-      setBusy(running)
-      if (!running) {
-        // 管线期间的改动都是服务端写的,已在库里 —— 客户端不该再存一次
-        dirtyRef.current = false
-        router.refresh() // 集列表的进度(幕数/图/配音)变了
-      }
-    },
-    [router],
-  )
 
   // v0 式渐进布局:空集 → 只有对话;有内容/制作中 → 三栏
   const hasContent = doc.scenes.length > 0 || busy || !!editing.edit || hasOpened
@@ -294,7 +259,11 @@ export function WorkflowWorkspace({
   const agentPanel = (
     <><div className="max-h-40 overflow-auto text-xs">
       {Object.values(jobs).map(job => <div key={job.id} className="flex items-center gap-2 p-2">
-        {job.taskType} · {job.error ?? job.status}
+        {job.taskType} · {job.progress?.phase} {job.error ?? job.status}
+        {job.status === "waiting" && <Button size="xs" onClick={async () => {
+          if (!dirtyRef.current || await save(doc)) await fetch(taskBase + "/" + job.id + "/resume", { method: "POST" })
+        }}>确认继续</Button>}
+        {["queued", "running", "waiting"].includes(job.status) && <Button size="xs" onClick={() => fetch(taskBase + "/" + job.id + "/cancel", { method: "POST" })}>取消</Button>}
         {job.result?.candidates && <Button size="xs" onClick={() => setCandidate(job.result!.candidates!)}>打开候选</Button>}
       </div>)}
     </div><WorkflowAgentPanel
@@ -303,16 +272,9 @@ export function WorkflowWorkspace({
       projectId={projectId}
       episodeId={episode.id}
       initialMessages={initialMessages}
-      onApplyScenes={applyScenes}
       onApplyProposal={applyProposal}
-      onVoice={applyLineVoice}
-      onSceneImage={applySceneImage}
-      onCharacters={applyCharacters}
-      onCharacterSheet={applyCharacterSheet}
-      onSaved={acceptVersion}
-      onRunningChange={handleBusy}
       selectedClipId={editing.edit ? selectedClipId : undefined}
-      beforeTargetedChat={async () => await editing.flush() !== null}
+      beforeTargetedChat={async () => editing.edit ? await editing.flush() !== null : !dirtyRef.current || await save(doc)}
       onCandidate={editing.edit ? generateCandidate : undefined}
     /></>
   )

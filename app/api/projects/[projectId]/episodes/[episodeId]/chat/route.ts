@@ -23,7 +23,7 @@ import {
   type UIMessage,
 } from "ai"
 import { runAgent } from "@/lib/workflow/agent"
-import { tasks, control } from "@/lib/workflow/tasks/queue"
+import { tasks, control, scheduleProduction } from "@/lib/workflow/tasks/queue"
 import { z } from "zod"
 import { withProjectAi } from "@/lib/credentials/route"
 import { requireProjectAccess } from "@/lib/projects/access"
@@ -200,21 +200,19 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
                 execute: async ({ prompt }) => ({ clipId: replacementTarget.id, prompt, audioTrack: replacementKind === "纯音乐" ? "music" : replacementKind === "配音" ? "voice" : undefined }),
               }),
             } : {}),
-            // 开工。服务端不直接跑管线:工具只把参数确认回去,由**客户端**看到这个
-            // 工具调用后去请求 /generate(NDJSON 流)。这样制作进度(todo 卡片)在前端
-            // 有完整的流可渲染,聊天流也不用被一个几分钟的管线占着。
+            // 立即提交后台任务，工具结果只代表受理状态。
             start_production: tool({
               description:
                 "开始制作这一集。默认分段(剧本→确认→定妆→确认→插画→确认音色→配音)。仅在用户明确同意开工后调用;已有内容时等于整体重做。",
               inputSchema: startProductionInput,
-              execute: async ({ topic, targetSeconds, mode }) => ({ ok: true, topic, targetSeconds, mode }),
+              execute: async (input, { toolCallId }) => scheduleProduction(scope, { ...input, phase: "script" }, toolCallId),
             }),
-            // 同 start_production:服务端只确认参数,客户端看到调用后去请求 /generate 对应段
+
             continue_production: tool({
               description:
                 "进入制作的下一段(characters=定妆 / render=插画 / voice=配音),或带 feedback 重做定妆。在用户确认上一段之后调用，生成配音前确认音色。",
               inputSchema: continueProductionInput,
-              execute: async ({ phase, feedback }) => ({ ok: true, phase, feedback }),
+              execute: async (input, { toolCallId }) => scheduleProduction(scope, input, toolCallId),
             }),
             propose_scenes: tool({
               description:

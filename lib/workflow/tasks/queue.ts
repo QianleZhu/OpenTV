@@ -94,3 +94,18 @@ export async function closeQueues() {
   await Promise.all([...queues.values()].map(queue => queue.close()))
   queues.clear()
 }
+
+// 同一集按当前等待点恢复，定妆反馈允许回到角色阶段。
+export async function scheduleProduction(scope: Scope, input: Prisma.InputJsonObject, callId?: string) {
+  const current = await tasks.findFirst({ where: { episodeId: scope.episodeId, type: "production", status: { in: ["queued", "running", "waiting", "cancelling"] } } })
+  if (current) {
+    if (current.toolCallId === callId) return { taskId: current.id, status: current.status }
+    if (current.status !== "waiting" || current.userId !== scope.userId) return { error: "本集正在制作" }
+    if (input.phase !== (current.progress as { next?: string })?.next && !(input.phase === "characters" && input.feedback)) return { error: "请先确认当前阶段或取消旧任务" }
+    await tasks.update({ where: { id: current.id }, data: { input: { ...current.input as Prisma.InputJsonObject, feedback: input.feedback ?? "" } } })
+    const task = await control(scope, current.id, "resume")
+    return task ? { taskId: task.id, status: task.status } : { error: "任务状态已改变" }
+  }
+  if (input.phase === "script" && !input.topic) return { error: "缺少制作主题" }
+  return submit(scope, "production", { targetSeconds: 60, ...input }, callId)
+}
