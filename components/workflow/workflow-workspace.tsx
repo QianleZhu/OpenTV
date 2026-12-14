@@ -39,6 +39,14 @@ import { EditExport } from "./edit-export"
 import type { CandidateRequest, EditCandidate } from "@/lib/workflow/edit-candidate"
 import { applyVoice, type VoiceLine } from "@/lib/workflow/voice-lines"
 
+type TaskView = {
+  id: string
+  taskType: string
+  status: string
+  targetId?: string
+  result?: { candidates?: EditCandidate[] }
+  error?: string
+}
 type SaveState = "idle" | "saving" | "saved" | "conflict" | "error"
 
 /// 自动保存的防抖窗口。
@@ -81,7 +89,18 @@ export function WorkflowWorkspace({
   const [hasOpened, setHasOpened] = useState(hasEdit)
   const [assetMount, setAssetMount] = useState<HTMLDivElement | null>(null)
   const [selectedClipId, setSelectedClipId] = useState<string>()
+  // 候选按任务独立保存，乱序完成时也能从历史任务重新打开。
+  const [jobs, setJobs] = useState<Record<string, TaskView>>({})
   const [candidate, setCandidate] = useState<EditCandidate[] | null>(null)
+  const taskBase = `/api/projects/${projectId}/episodes/${episode.id}/tasks`
+  useEffect(() => {
+    const stream = new EventSource(taskBase + "/events")
+    stream.onmessage = event => {
+      const task = JSON.parse(event.data) as TaskView
+      setJobs(previous => ({ ...previous, [task.id]: task }))
+    }
+    return () => stream.close()
+  }, [taskBase])
   const editing = useEditSession(projectId, episode.id)
   const dirtyEpoch = useRef(0)
 
@@ -252,30 +271,19 @@ export function WorkflowWorkspace({
   // 生成候选后送入预览，点击确认时才更新剪辑稿。
   async function generateCandidate(request: CandidateRequest) {
     if (await editing.flush() === null) return false
-    // 每句单独请求，避免整集配音超过单次请求时限。
-    async function generateOne(input: CandidateRequest): Promise<EditCandidate[]> {
-      const response = await fetch(`/api/projects/${projectId}/episodes/${episode.id}/edit/candidate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      })
-      const result = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(result.error ?? "无法生成候选")
-      return result
-    }
-    const collected: EditCandidate[] = []
+    // 只等待受理，后续结果由当前集的订阅接收。
+    const inputs = request.subtitleIds?.map(clipId => ({ clipId, prompt: "字幕原文", audioTrack: "voice" })) ?? [request]
     try {
-      if (request.subtitleIds) {
-        for (const clipId of request.subtitleIds) {
-          collected.push(...await generateOne({ clipId, prompt: "字幕原文", audioTrack: "voice" }))
-        }
-      } else collected.push(...await generateOne(request))
-      setCandidate(collected)
-      toast("候选素材已生成，可在片段属性中预览", "success")
+      for (const input of inputs) {
+        const response = await fetch(`/api/projects/${projectId}/episodes/${episode.id}/edit/candidate`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+        })
+        if (!response.ok) throw new Error((await response.json()).error)
+      }
+      toast("已提交，生成后可在任务列表打开候选", "success")
       return true
     } catch (error) {
-      if (collected.length) setCandidate(collected)
-      toast((request.subtitleIds ? "第 " + (collected.length + 1) + " 句失败，已保留成功候选。" : "") + (error instanceof Error ? error.message : "无法生成候选"), "error")
+      toast(error instanceof Error ? error.message : "无法提交候选", "error")
       return false
     }
   }
@@ -284,7 +292,12 @@ export function WorkflowWorkspace({
     onDocChange={updateDoc} onShowChange={updateShow} />
 
   const agentPanel = (
-    <WorkflowAgentPanel
+    <><div className="max-h-40 overflow-auto text-xs">
+      {Object.values(jobs).map(job => <div key={job.id} className="flex items-center gap-2 p-2">
+        {job.taskType} · {job.error ?? job.status}
+        {job.result?.candidates && <Button size="xs" onClick={() => setCandidate(job.result!.candidates!)}>打开候选</Button>}
+      </div>)}
+    </div><WorkflowAgentPanel
       // 换集时整个面板重建(useChat 状态、制作状态都不该跨集残留)
       key={episode.id}
       projectId={projectId}
@@ -301,7 +314,7 @@ export function WorkflowWorkspace({
       selectedClipId={editing.edit ? selectedClipId : undefined}
       beforeTargetedChat={async () => await editing.flush() !== null}
       onCandidate={editing.edit ? generateCandidate : undefined}
-    />
+    /></>
   )
 
   return (

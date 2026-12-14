@@ -4,9 +4,14 @@ import { expect, it, vi } from "vitest"
 import { POST } from "./route"
 import { synthesizeMusic, synthesizeVoice } from "@/lib/workflow/speech"
 
+vi.mock("@/lib/workflow/tasks/queue", () => ({
+  // 用内存派发连接路由与实际候选处理器。
+  submit: async (_scope: unknown, _lane: string, input: import("@/lib/workflow/tasks/candidate").CandidateInput) =>
+    (await (await import("@/lib/workflow/tasks/candidate")).generateCandidate("project", input)).candidates,
+}))
 vi.mock("@/lib/credentials/route", () => ({
-  withProjectAi: (handler: (request: NextRequest, args: { projectId: string }) => Promise<Response>) =>
-    (request: NextRequest) => handler(request, { projectId: "project" }),
+  withProjectAi: (handler: (request: NextRequest, args: { projectId: string; session: { user: { id: string } } }) => Promise<Response>) =>
+    (request: NextRequest) => handler(request, { projectId: "project", session: { user: { id: "user" } } }),
 }))
 vi.mock("@/lib/prompts/store", () => ({}))
 vi.mock("@/lib/workflow/image", () => ({}))

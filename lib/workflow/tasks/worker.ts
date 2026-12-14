@@ -1,3 +1,4 @@
+import { generateCandidate, type CandidateInput } from "./candidate"
 // 独立进程按任务恢复操作者的计费与平台凭证。
 import { runWithAiCredentials } from "@/lib/ai/credentials"
 import { runWithBilling } from "@/lib/credits/context"
@@ -8,6 +9,7 @@ startWorkers(async task => {
   const credentials = await resolvePlatformCredentials()
   if (!credentials) throw new Error("平台未配置 AI 凭证")
   return runWithAiCredentials(credentials, () => runWithBilling({ projectId: task.projectId, userId: task.userId }, async () => {
+    if (task.type === "image" || task.type === "audio") return generateCandidate(task.projectId, task.input as CandidateInput)
     throw new Error("未注册的任务类型")
   }))
 }).then(workers => {
