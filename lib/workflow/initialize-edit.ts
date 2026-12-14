@@ -30,22 +30,20 @@ export function initializeEdit(doc: VideoDoc, settings: CompileSettings): EditDo
     scene.lines.forEach((line, lineIndex) => {
       const key = `${sceneIndex}-${lineIndex}`
       const range = { originId: line.id, startFrame: line.fromFrame, durationInFrames: line.durationInFrames }
-      subtitles.push({ id: `subtitle-${key}`, kind: "subtitle", text: line.text, ...range })
-      if (!line.audioUrl) return
-      const seconds = doc.scenes[sceneIndex].lines[lineIndex].durationSec
-      // 字幕包含句间留白。音频只占实际播出的时间，老稿缺实测值时沿用原预览窗口。
-      const measuredFrames = seconds ? Math.max(1, Math.ceil(seconds * EDIT_FPS)) : line.durationInFrames
-      voice.push({
+      const subtitleId = "subtitle-" + key
+      // 编译时已按实测人声时长排定区间，未配音台词保留为可编辑草稿。
+      if (line.audioUrl) voice.push({
         ...range,
         id: `voice-${key}`,
         kind: "audio",
+        subtitleId,
         asset: { url: line.audioUrl, name: line.text || "旁白" },
-        durationInFrames: Math.min(measuredFrames, line.durationInFrames),
         sourceInFrame: 0,
-        sourceFrames: measuredFrames,
+        sourceFrames: line.durationInFrames,
         volume: 1,
         muted: false,
       })
+      subtitles.push({ id: subtitleId, kind: "subtitle", text: line.text, ...range })
     })
   })
 

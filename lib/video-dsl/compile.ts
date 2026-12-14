@@ -105,7 +105,8 @@ export function compile(
         text: line.text,
         audioUrl: line.audioUrl,
         fromFrame: sceneStart + inner,
-        durationInFrames,
+        // 句间停顿只占画面时间，字幕随人声结束。
+        durationInFrames: line.audioUrl && line.durationSec ? Math.ceil(seconds * fps) : durationInFrames,
       })
       inner += durationInFrames
     }

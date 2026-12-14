@@ -25,7 +25,7 @@ describe("初稿铺轨", () => {
     expect(picture.clips[1]).toMatchObject({ startFrame: 75, scene: { transitionInFrames: 12 } })
     expect(picture.clips[1]).not.toHaveProperty("asset")
     expect(subtitle.clips[0]).toMatchObject({ originId: "line", startFrame: 75, durationInFrames: original.scenes[1].lines[0].durationInFrames })
-    expect(voice.clips[0]).toMatchObject({ originId: "line", startFrame: 75, durationInFrames: 60 })
+    expect(voice.clips[0]).toMatchObject({ subtitleId: subtitle.clips[0].id, originId: "line", startFrame: 75, durationInFrames: 60 })
     expect(music.clips).toHaveLength(0)
   })
 })
