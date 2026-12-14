@@ -532,6 +532,7 @@ model Episode {
   messages EpisodeMessage[]
   edit     EpisodeEdit?
   exports  EpisodeExportJob[]
+  tasks    WorkflowTask[]
 
   @@index([projectId, order])
   @@map("episode")
@@ -1187,4 +1188,33 @@ model PlatformCredential {
   updatedAt DateTime @updatedAt
 
   @@map("platform_credential")
+}
+
+/// 生产与剪辑共用的异步任务，队列清理后仍可读取结果。
+model WorkflowTask {
+  id String @id @default(cuid())
+  projectId String
+  episodeId String
+  episode Episode @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  userId String
+  type String
+  status String @default("queued")
+  toolCallId String?
+  parentTaskId String?
+  targetId String?
+  providerTaskId String?
+  input Json
+  result Json?
+  progress Json?
+  error String?
+  attempt Int @default(0)
+  startedAt DateTime?
+  completedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([episodeId, toolCallId])
+  @@index([episodeId, createdAt])
+  @@index([parentTaskId])
+  @@map("workflow_task")
 }

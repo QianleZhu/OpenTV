@@ -111,7 +111,7 @@ COPY --from=builder --chown=node:node /app/.next ./.next
 COPY --from=builder /app/public ./public
 COPY next.config.mjs remotion.config.ts tsconfig.json ./
 COPY remotion ./remotion
-COPY lib/video-dsl ./lib/video-dsl
+COPY lib ./lib
 COPY lib/workflow/edit-schema.ts lib/workflow/initialize-edit.ts ./lib/workflow/
 COPY lib/uid.ts ./lib/uid.ts
 
