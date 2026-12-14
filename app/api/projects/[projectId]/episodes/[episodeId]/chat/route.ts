@@ -17,12 +17,13 @@ import {
   convertToModelMessages,
   createUIMessageStream,
   createUIMessageStreamResponse,
-  stepCountIs,
   streamText,
   tool,
   toUIMessageStream,
   type UIMessage,
 } from "ai"
+import { runAgent } from "@/lib/workflow/agent"
+import { tasks, control } from "@/lib/workflow/tasks/queue"
 import { z } from "zod"
 import { withProjectAi } from "@/lib/credentials/route"
 import { requireProjectAccess } from "@/lib/projects/access"
@@ -99,7 +100,7 @@ export async function GET(request: NextRequest, { params }: Ctx) {
   return NextResponse.json({ messages: await listEpisodeMessages(episodeId) })
 }
 
-export const POST = withProjectAi(async (request, { projectId }) => {
+export const POST = withProjectAi(async (request, { projectId, session }) => {
   // withProjectAi 只透传 projectId,episodeId 从路径里自己取
   const episodeId = request.nextUrl.pathname.split("/").at(-2) ?? ""
 
@@ -143,91 +144,111 @@ export const POST = withProjectAi(async (request, { projectId }) => {
       }).catch((e) => console.error("[workflow/chat] 助手消息落库失败:", e))
     },
     execute: async ({ writer }) => {
-      const result = streamText({
-        // 文字模型是节目设定:对话和管线共用一个脑子,在右栏「节目设定」里选
-        model: getAgentModel(show.chatModel || undefined),
-        // SYSTEM 默认值在 lib/workflow/prompts.ts,可被 /prompts 管理页覆盖(改完即生效)
-        system: (await getPrompt("workflow.chat.system")) + buildContext(episode.doc, show) + (edit ? "\n剪辑模式下，要求按已有字幕配音必须使用 dub_subtitles，不要自行撰写台词。只有独立旁白或背景音乐用 propose_audio，选中片段需要替换时用 propose_clip_replacement。配乐只描述音乐风格。用户点击后才生成。" : "") + (replacementTarget
-          ? `\n用户在时间轴选中${replacementKind}片段 ${replacementTarget.id}。用户要求定向替换时用 propose_clip_replacement 提议新的${replacementKind}，沿用剪辑位置。生成配音时 prompt 填实际要念的句子。${replacementTarget.kind === "subtitle" ? "当前字幕原文：" + JSON.stringify(replacementTarget.text) : ""}`
-          : ""),
-        messages: modelMessages,
-        tools: {
-          // 空音轨也可以提议生成，用户确认后才请求音频模型。
-          ...(edit ? {
-            // 按剪辑顺序固定字幕范围，模型只选择范围，不提供台词。
-            dub_subtitles: tool({
-              description: "按当前字幕轨逐句配音。默认全部，明确要求选中一句时用 selected。",
-              inputSchema: z.object({ scope: z.enum(["all", "selected"]) }),
-              execute: async ({ scope }) => {
-                const row = edit.doc.tracks.find((track) => track.kind === "subtitle")
-                const lines = (row?.clips ?? []).filter((line) => line.text.trim() && (scope === "all" || line.id === replacementTarget?.id))
-                  .sort((a, b) => a.startFrame - b.startFrame)
-                if (!lines.length) return { error: "没有可配音的字幕，请检查选区" }
-                return { audioTrack: "voice", subtitleIds: lines.map((line) => line.id),
-                  prompt: "逐句朗读 " + lines.length + " 条字幕，按句计费。首句：" + lines[0].text }
-              },
-            }),
-            propose_audio: tool({
-              description: "仅新增独立人声或背景音乐。已有字幕配音必须用 dub_subtitles。voice 填要朗读的原文，music 描述纯音乐风格、乐器和情绪。",
-              inputSchema: z.object({ audioTrack: z.enum(["voice", "music"]), prompt: z.string().trim().min(1).max(1000) }),
-              execute: async ({ audioTrack, prompt }) => ({ audioTrack, prompt }),
-            }),
-          } : {}),
-          ...(replacementTarget ? {
-            propose_clip_replacement: tool({
-              description: "提议选中片段的替换方案。配音使用实际要念的句子，背景音乐填写纯音乐风格，画面使用画面描述。用户确认生成后可以预览并应用。",
-              inputSchema: z.object({ prompt: z.string().trim().min(1).max(3000) }),
-              execute: async ({ prompt }) => ({ clipId: replacementTarget.id, prompt, audioTrack: replacementKind === "纯音乐" ? "music" : replacementKind === "配音" ? "voice" : undefined }),
-            }),
-          } : {}),
-          // 开工。服务端不直接跑管线:工具只把参数确认回去,由**客户端**看到这个
-          // 工具调用后去请求 /generate(NDJSON 流)。这样制作进度(todo 卡片)在前端
-          // 有完整的流可渲染,聊天流也不用被一个几分钟的管线占着。
-          start_production: tool({
-            description:
-              "开始制作这一集。默认分段(剧本→确认→定妆→确认→插画→确认音色→配音)。仅在用户明确同意开工后调用;已有内容时等于整体重做。",
-            inputSchema: startProductionInput,
-            execute: async ({ topic, targetSeconds, mode }) => ({ ok: true, topic, targetSeconds, mode }),
-          }),
-          // 同 start_production:服务端只确认参数,客户端看到调用后去请求 /generate 对应段
-          continue_production: tool({
-            description:
-              "进入制作的下一段(characters=定妆 / render=插画 / voice=配音),或带 feedback 重做定妆。在用户确认上一段之后调用，生成配音前确认音色。",
-            inputSchema: continueProductionInput,
-            execute: async ({ phase, feedback }) => ({ ok: true, phase, feedback }),
-          }),
-          propose_scenes: tool({
-            description:
-              "提议新的幕数组(整份替换)。修改已有幕/句时沿用其原 id,新增才生成新 id。",
-            inputSchema: proposeScenesInput,
-            // 服务端不落库:只把提议原样回给客户端,由用户所在页面决定是否应用
-            execute: async ({ scenes, summary }) => ({ ok: true, count: scenes.length, summary }),
-          }),
-        },
-        // 一轮里最多两步:调一次工具 + 说一句话。防失控。
-        stopWhen: stepCountIs(2),
+      const scope = { projectId, episodeId, userId: session.user.id }
+      const recent = await tasks.findMany({
+        where: { ...scope, parentTaskId: null }, orderBy: { createdAt: "desc" }, take: 10,
+        select: { id: true, type: true, targetId: true, status: true },
       })
+      const prompt = await getPrompt("workflow.chat.system")
+      await runAgent(modelMessages, async (history, first) => {
+        const result = streamText({
+          // 文字模型是节目设定:对话和管线共用一个脑子,在右栏「节目设定」里选
+          model: getAgentModel(show.chatModel || undefined),
+          // SYSTEM 默认值在 lib/workflow/prompts.ts,可被 /prompts 管理页覆盖(改完即生效)
+          system: prompt + "\n最近任务（最新在前）：" + JSON.stringify(recent) + "\n任务受理后立即回复，不能把排队说成完成。需要素材时调用 get_task_result。" + buildContext(episode.doc, show) + (edit ? "\n剪辑模式下，要求按已有字幕配音必须使用 dub_subtitles，不要自行撰写台词。只有独立旁白或背景音乐用 propose_audio，选中片段需要替换时用 propose_clip_replacement。配乐只描述音乐风格。用户点击后才生成。" : "") + (replacementTarget
+            ? `\n用户在时间轴选中${replacementKind}片段 ${replacementTarget.id}。用户要求定向替换时用 propose_clip_replacement 提议新的${replacementKind}，沿用剪辑位置。生成配音时 prompt 填实际要念的句子。${replacementTarget.kind === "subtitle" ? "当前字幕原文：" + JSON.stringify(replacementTarget.text) : ""}`
+            : ""),
+          messages: history,
+          tools: {
+            get_task_result: tool({
+              description: "按任务 ID 查询本集最新状态和实际素材地址",
+              inputSchema: z.object({ taskId: z.string() }),
+              execute: async ({ taskId }) => tasks.findFirst({
+                where: { ...scope, id: taskId }, select: { status: true, result: true, progress: true, error: true },
+              }),
+            }),
+            control_task: tool({
+              description: "用户明确要求取消或重试指定任务时执行",
+              inputSchema: z.object({ taskId: z.string(), action: z.enum(["cancel", "retry"]) }),
+              execute: async ({ taskId, action }) => ({ status: (await control(scope, taskId, action))?.status ?? "不可操作" }),
+            }),
+            // 空音轨也可以提议生成，用户确认后才请求音频模型。
+            ...(edit ? {
+              // 按剪辑顺序固定字幕范围，模型只选择范围，不提供台词。
+              dub_subtitles: tool({
+                description: "按当前字幕轨逐句配音。默认全部，明确要求选中一句时用 selected。",
+                inputSchema: z.object({ scope: z.enum(["all", "selected"]) }),
+                execute: async ({ scope }) => {
+                  const row = edit.doc.tracks.find((track) => track.kind === "subtitle")
+                  const lines = (row?.clips ?? []).filter((line) => line.text.trim() && (scope === "all" || line.id === replacementTarget?.id))
+                    .sort((a, b) => a.startFrame - b.startFrame)
+                  if (!lines.length) return { error: "没有可配音的字幕，请检查选区" }
+                  return { audioTrack: "voice", subtitleIds: lines.map((line) => line.id),
+                    prompt: "逐句朗读 " + lines.length + " 条字幕，按句计费。首句：" + lines[0].text }
+                },
+              }),
+              propose_audio: tool({
+                description: "仅新增独立人声或背景音乐。已有字幕配音必须用 dub_subtitles。voice 填要朗读的原文，music 描述纯音乐风格、乐器和情绪。",
+                inputSchema: z.object({ audioTrack: z.enum(["voice", "music"]), prompt: z.string().trim().min(1).max(1000) }),
+                execute: async ({ audioTrack, prompt }) => ({ audioTrack, prompt }),
+              }),
+            } : {}),
+            ...(replacementTarget ? {
+              propose_clip_replacement: tool({
+                description: "提议选中片段的替换方案。配音使用实际要念的句子，背景音乐填写纯音乐风格，画面使用画面描述。用户确认生成后可以预览并应用。",
+                inputSchema: z.object({ prompt: z.string().trim().min(1).max(3000) }),
+                execute: async ({ prompt }) => ({ clipId: replacementTarget.id, prompt, audioTrack: replacementKind === "纯音乐" ? "music" : replacementKind === "配音" ? "voice" : undefined }),
+              }),
+            } : {}),
+            // 开工。服务端不直接跑管线:工具只把参数确认回去,由**客户端**看到这个
+            // 工具调用后去请求 /generate(NDJSON 流)。这样制作进度(todo 卡片)在前端
+            // 有完整的流可渲染,聊天流也不用被一个几分钟的管线占着。
+            start_production: tool({
+              description:
+                "开始制作这一集。默认分段(剧本→确认→定妆→确认→插画→确认音色→配音)。仅在用户明确同意开工后调用;已有内容时等于整体重做。",
+              inputSchema: startProductionInput,
+              execute: async ({ topic, targetSeconds, mode }) => ({ ok: true, topic, targetSeconds, mode }),
+            }),
+            // 同 start_production:服务端只确认参数,客户端看到调用后去请求 /generate 对应段
+            continue_production: tool({
+              description:
+                "进入制作的下一段(characters=定妆 / render=插画 / voice=配音),或带 feedback 重做定妆。在用户确认上一段之后调用，生成配音前确认音色。",
+              inputSchema: continueProductionInput,
+              execute: async ({ phase, feedback }) => ({ ok: true, phase, feedback }),
+            }),
+            propose_scenes: tool({
+              description:
+                "提议新的幕数组(整份替换)。修改已有幕/句时沿用其原 id,新增才生成新 id。",
+              inputSchema: proposeScenesInput,
+              // 服务端不落库:只把提议原样回给客户端,由用户所在页面决定是否应用
+              execute: async ({ scenes, summary }) => ({ ok: true, count: scenes.length, summary }),
+            }),
+          },
+        })
 
-      const reader = toUIMessageStream({
-        stream: result.stream,
-        onError: (e) => (e instanceof Error ? e.message : String(e)),
-      }).getReader()
+        const reader = toUIMessageStream({
+          stream: result.stream, sendStart: first, sendFinish: false,
+          onError: (e) => (e instanceof Error ? e.message : String(e)),
+        }).getReader()
 
-      try {
-        for (;;) {
-          const { done, value } = await reader.read()
-          if (done) break
-          if (value.type === "error") {
-            writer.write({ type: "text-start", id: "err" })
-            writer.write({ type: "text-delta", id: "err", delta: `⚠️ 生成失败:${value.errorText}` })
-            writer.write({ type: "text-end", id: "err" })
-            return
+        try {
+          for (;;) {
+            const { done, value } = await reader.read()
+            if (done) break
+            if (value.type === "error") {
+              writer.write({ type: "text-start", id: "err" })
+              writer.write({ type: "text-delta", id: "err", delta: `⚠️ 生成失败:${value.errorText}` })
+              writer.write({ type: "text-end", id: "err" })
+              return { replies: [], again: false }
+            }
+            writer.write(value)
           }
-          writer.write(value)
+        } finally {
+          reader.releaseLock()
         }
-      } finally {
-        reader.releaseLock()
-      }
+        return { replies: (await result.response).messages, again: (await result.toolResults).length > 0 }
+      })
+      writer.write({ type: "finish" })
     },
   })
 
