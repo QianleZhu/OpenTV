@@ -35,13 +35,17 @@ export const POST = withProjectAi(async (request, { projectId }) => {
         return Response.json({ error: "配乐描述请控制在 1000 字以内" }, { status: 400 })
       }
       const seconds = (target?.durationInFrames ?? editDuration(edit.doc)) / EDIT_FPS
+      // 字幕原文只从已保存的剪辑稿读取，模型不能改写台词。
+      const subtitle = target?.kind === "subtitle" ? target : undefined
+      if (subtitle && !subtitle.text.trim()) return Response.json({ error: "字幕为空" }, { status: 400 })
       const versions = audioTrack === "music"
         ? await synthesizeMusic(projectId, prompt, seconds)
-        : [await synthesizeVoice(projectId, prompt, show.narrationVoice)]
+        : [await synthesizeVoice(projectId, subtitle?.text ?? prompt, show.narrationVoice, subtitle ? seconds : undefined)]
       return Response.json(versions.map((version, index): EditCandidate => ({
         clipId, audioTrack, kind: "audio", url: version.audioUrl,
         name: audioTrack === "music" ? "背景音乐 " + (index + 1) : "候选配音",
-        sourceFrames: Math.max(1, Math.floor(version.durationSec * EDIT_FPS)),
+        subtitleText: subtitle?.text,
+        sourceFrames: subtitle?.durationInFrames ?? Math.max(1, Math.floor(version.durationSec * EDIT_FPS)),
       })))
     }
     if (!target) return Response.json({ error: "请选择画面" }, { status: 400 })

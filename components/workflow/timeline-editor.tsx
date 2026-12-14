@@ -179,6 +179,11 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
 
   // 尚未有人声的字幕可以定向补配，开始帧与选中的字幕对齐。
   function applyCandidate(next: NonNullable<typeof candidate>) {
+    // 字幕改字或改时长后不允许应用过期的配音。
+    if (next.generated?.subtitleText !== undefined) {
+      const line = findClip(doc, next.id)?.clip
+      if (line?.kind !== "subtitle" || line.text !== next.generated.subtitleText || line.durationInFrames !== next.generated.sourceFrames) return doc
+    }
     if (next.generated?.audioTrack && next.clip.kind === "audio") {
       return applyGeneratedAudio(doc, next.generated.audioTrack, next.clip, next.generated.clipId)
     }
@@ -255,6 +260,28 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
                     查看新版初稿素材
                   </Button>
                 )}
+                {agentCandidate && agentCandidate.length > 1 && agentCandidate.every((item) => item.subtitleText) &&
+                  <Button size="xs" onClick={() => {
+                    // 整批成功才发布，撤销一次即可还原整条人声轨。
+                    let updated = doc
+                    for (const item of agentCandidate) {
+                      const line = item.clipId && findClip(updated, item.clipId)?.clip
+                      if (!line || line.kind !== "subtitle" || line.text !== item.subtitleText || line.durationInFrames !== item.sourceFrames) {
+                        return toast("字幕已变化，请重新配音", "error")
+                      }
+                      const next = applyGeneratedAudio(updated, "voice", {
+                        id: uid(), kind: "audio", asset: { url: item.url, name: line.text },
+                        startFrame: line.startFrame, durationInFrames: line.durationInFrames, sourceFrames: line.durationInFrames,
+                        sourceInFrame: 0, volume: 1, muted: false,
+                      }, line.id)
+                      if (next === updated) return toast("人声轨冲突：" + line.text, "error")
+                      updated = next
+                    }
+                    commit(updated)
+                    setCandidate(null)
+                    setPreviewing(false)
+                    onClearCandidate()
+                  }}>确认全部 {agentCandidate.length} 句入轨</Button>}
                 {agentCandidate?.map((item) => <Button key={item.url} variant="outline" size="xs" disabled={reading}
                   onClick={async () => {
                     if (item.kind === "image") return pick(item.kind, item.url, item.name, item.clipId)
@@ -262,7 +289,7 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
                     setPreviewing(false)
                     setCandidate({ id: item.clipId ?? clip.id, clip, generated: item })
                   }}>
-                  打开 {item.name}
+                  打开 {item.subtitleText?.slice(0, 12) ?? item.name}
                 </Button>)}
                 {candidate && (
                   <div className="space-y-2 rounded-lg border border-border bg-accent/50 p-2">
@@ -280,7 +307,7 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
                       }}>{previewing ? "退出预览" : "预览效果"}</Button>
                       <Button size="xs" disabled={!readyCandidate} onClick={() => {
                         commit(candidateDoc)
-                        if (candidate.generated) onClearCandidate()
+                        if (candidate.generated && !(candidate.generated.subtitleText && (agentCandidate?.length ?? 0) > 1)) onClearCandidate()
                         setPreviewing(false)
                         setCandidate(null)
                       }}>{candidate.generated && !candidate.generated.clipId ? "确认入轨" : "确认替换"}</Button>

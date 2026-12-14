@@ -363,8 +363,9 @@ export function WorkflowAgentPanel({
               </div>
             ) : (
               m.parts.map((part, i) => {
-                if ((part.type === "tool-propose_clip_replacement" || part.type === "tool-propose_audio") && "output" in part) {
+                if ((part.type === "tool-propose_clip_replacement" || part.type === "tool-propose_audio" || part.type === "tool-dub_subtitles") && "output" in part) {
                   const candidate = part.output as CandidateRequest | undefined
+                  if (candidate && "error" in candidate) return <p key={i}>{String(candidate.error)}</p>
                   if (!candidate?.prompt || (!candidate.clipId && !candidate.audioTrack)) return null
                   const key = `${m.id}-${i}`
                   return (

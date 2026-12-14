@@ -15,6 +15,7 @@ vi.mock("@/lib/workflow/edit-store", () => ({
   readEdit: async () => ({ doc: { tracks: [
     { kind: "music", clips: [{ id: "bg", kind: "audio", startFrame: 30, durationInFrames: 600 }] },
     { kind: "voice", clips: [] },
+    { kind: "subtitle", clips: [{ id: "line", kind: "subtitle", text: "这是原文", startFrame: 90, durationInFrames: 45 }] },
   ] } }),
 }))
 vi.mock("@/lib/workflow/speech", () => ({
@@ -37,10 +38,16 @@ it("配乐替换按目标时长生成并保留两个版本的实际帧数", asyn
 
 it("空人声轨沿用节目音色", async () => {
   const response = await generate({ audioTrack: "voice", prompt: "你好" })
-  expect(synthesizeVoice).toHaveBeenCalledWith("project", "你好", "pangbai-male-1")
+  expect(synthesizeVoice).toHaveBeenCalledWith("project", "你好", "pangbai-male-1", undefined)
   expect(await response.json()).toMatchObject([{ audioTrack: "voice", sourceFrames: 60 }])
 })
 
 it("目标已删除时不再提交任务", async () => {
   expect((await generate({ clipId: "missing", prompt: "钢琴" })).status).toBe(404)
+})
+
+it("配字幕只朗读已保存原文，时长按字幕帧数确定", async () => {
+  const response = await generate({ clipId: "line", prompt: "请根据字幕配音" })
+  expect(synthesizeVoice).toHaveBeenCalledWith("project", "这是原文", "pangbai-male-1", 1.5)
+  expect(await response.json()).toMatchObject([{ clipId: "line", sourceFrames: 45, subtitleText: "这是原文" }])
 })

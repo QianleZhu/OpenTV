@@ -252,19 +252,30 @@ export function WorkflowWorkspace({
   // 生成候选后送入预览，点击确认时才更新剪辑稿。
   async function generateCandidate(request: CandidateRequest) {
     if (await editing.flush() === null) return false
-    try {
+    // 每句单独请求，避免整集配音超过单次请求时限。
+    async function generateOne(input: CandidateRequest): Promise<EditCandidate[]> {
       const response = await fetch(`/api/projects/${projectId}/episodes/${episode.id}/edit/candidate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(request),
+        body: JSON.stringify(input),
       })
       const result = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(result.error ?? "无法生成候选")
-      setCandidate(result)
+      return result
+    }
+    const collected: EditCandidate[] = []
+    try {
+      if (request.subtitleIds) {
+        for (const clipId of request.subtitleIds) {
+          collected.push(...await generateOne({ clipId, prompt: "字幕原文", audioTrack: "voice" }))
+        }
+      } else collected.push(...await generateOne(request))
+      setCandidate(collected)
       toast("候选素材已生成，可在片段属性中预览", "success")
       return true
     } catch (error) {
-      toast(error instanceof Error ? error.message : "无法生成候选", "error")
+      if (collected.length) setCandidate(collected)
+      toast((request.subtitleIds ? "第 " + (collected.length + 1) + " 句失败，已保留成功候选。" : "") + (error instanceof Error ? error.message : "无法生成候选"), "error")
       return false
     }
   }

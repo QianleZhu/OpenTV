@@ -147,15 +147,28 @@ export const POST = withProjectAi(async (request, { projectId }) => {
         // 文字模型是节目设定:对话和管线共用一个脑子,在右栏「节目设定」里选
         model: getAgentModel(show.chatModel || undefined),
         // SYSTEM 默认值在 lib/workflow/prompts.ts,可被 /prompts 管理页覆盖(改完即生效)
-        system: (await getPrompt("workflow.chat.system")) + buildContext(episode.doc, show) + (edit ? "\n剪辑模式下，新增旁白或背景音乐用 propose_audio，选中片段需要替换时用 propose_clip_replacement。配乐只描述音乐风格。用户点击后才生成。" : "") + (replacementTarget
+        system: (await getPrompt("workflow.chat.system")) + buildContext(episode.doc, show) + (edit ? "\n剪辑模式下，要求按已有字幕配音必须使用 dub_subtitles，不要自行撰写台词。只有独立旁白或背景音乐用 propose_audio，选中片段需要替换时用 propose_clip_replacement。配乐只描述音乐风格。用户点击后才生成。" : "") + (replacementTarget
           ? `\n用户在时间轴选中${replacementKind}片段 ${replacementTarget.id}。用户要求定向替换时用 propose_clip_replacement 提议新的${replacementKind}，沿用剪辑位置。生成配音时 prompt 填实际要念的句子。${replacementTarget.kind === "subtitle" ? "当前字幕原文：" + JSON.stringify(replacementTarget.text) : ""}`
           : ""),
         messages: modelMessages,
         tools: {
           // 空音轨也可以提议生成，用户确认后才请求音频模型。
           ...(edit ? {
+            // 按剪辑顺序固定字幕范围，模型只选择范围，不提供台词。
+            dub_subtitles: tool({
+              description: "按当前字幕轨逐句配音。默认全部，明确要求选中一句时用 selected。",
+              inputSchema: z.object({ scope: z.enum(["all", "selected"]) }),
+              execute: async ({ scope }) => {
+                const row = edit.doc.tracks.find((track) => track.kind === "subtitle")
+                const lines = (row?.clips ?? []).filter((line) => line.text.trim() && (scope === "all" || line.id === replacementTarget?.id))
+                  .sort((a, b) => a.startFrame - b.startFrame)
+                if (!lines.length) return { error: "没有可配音的字幕，请检查选区" }
+                return { audioTrack: "voice", subtitleIds: lines.map((line) => line.id),
+                  prompt: "逐句朗读 " + lines.length + " 条字幕，按句计费。首句：" + lines[0].text }
+              },
+            }),
             propose_audio: tool({
-              description: "新增人声或背景音乐。voice 填要朗读的原文，music 描述纯音乐风格、乐器和情绪。",
+              description: "仅新增独立人声或背景音乐。已有字幕配音必须用 dub_subtitles。voice 填要朗读的原文，music 描述纯音乐风格、乐器和情绪。",
               inputSchema: z.object({ audioTrack: z.enum(["voice", "music"]), prompt: z.string().trim().min(1).max(1000) }),
               execute: async ({ audioTrack, prompt }) => ({ audioTrack, prompt }),
             }),

@@ -57,3 +57,14 @@ it("新旁白沿播放头插入，遇到已有台词时拒绝覆盖", () => {
   expect(findClip(applyGeneratedAudio(doc, "voice", audio), "new")?.clip.startFrame).toBe(32)
   expect(applyGeneratedAudio(doc, "voice", { ...audio, startFrame: 31 })).toBe(doc)
 })
+
+// 手工新增的字幕没有初稿来源，重复配音仍应更新同一个片段。
+it("字幕配音按字幕 ID 对齐并替换", () => {
+  const line = { id: "line", kind: "subtitle" as const, startFrame: 40, durationInFrames: 50, text: "台词" }
+  const input: EditDoc = { ...doc, tracks: [...doc.tracks, { kind: "subtitle", name: "字幕", id: "sub", clips: [line] }] }
+  const audio = { ...media, kind: "audio" as const, id: "new", startFrame: 0, durationInFrames: 50 }
+  const first = applyGeneratedAudio(input, "voice", audio, line.id)
+  const second = applyGeneratedAudio(first, "voice", { ...audio, id: "again", asset: { ...media.asset, name: "新版" } }, line.id)
+  expect(findClip(second, "new")?.clip).toMatchObject({ subtitleId: "line", startFrame: 40, durationInFrames: 50, asset: { name: "新版" } })
+  expect(findClip(second, "again")).toBeUndefined()
+})

@@ -230,12 +230,12 @@ export function applyGeneratedAudio(doc: EditDoc, kind: "voice" | "music", incom
   if (targetId && !target) return doc
   const subtitle = target?.kind === "subtitle" && kind === "voice" ? target : undefined
   const original = subtitle
-    ? track.clips.find((item) => item.originId && item.originId === subtitle.originId && item.startFrame === subtitle.startFrame)
+    ? track.clips.find((item) => item.subtitleId === subtitle.id || (!item.subtitleId && item.originId && item.originId === subtitle.originId && item.startFrame === subtitle.startFrame))
     : track.clips.find((item) => item.id === targetId)
   if (target && !subtitle && !original) return doc
   const limit = original?.durationInFrames ?? editDuration(doc)
   const clip = {
-    ...incoming, id: original?.id ?? incoming.id, originId: target?.originId,
+    ...incoming, subtitleId: subtitle?.id ?? original?.subtitleId, id: original?.id ?? incoming.id, originId: target?.originId,
     startFrame: target?.startFrame ?? (kind === "music" ? 0 : incoming.startFrame),
     sourceInFrame: 0, volume: original?.volume ?? (kind === "music" ? 0.2 : 1), muted: original?.muted ?? false,
     durationInFrames: kind === "music" && limit > 1 ? Math.min(limit, incoming.sourceFrames) : incoming.sourceFrames,
