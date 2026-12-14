@@ -1,3 +1,3 @@
 // Agent 提出新增或替换素材，应用由剪辑工作区确认。
-export type CandidateRequest = { clipId?: string; audioTrack?: "music" | "voice"; subtitleIds?: string[]; prompt: string }
+export type CandidateRequest = { toolCallId?: string; clipId?: string; audioTrack?: "music" | "voice"; subtitleIds?: string[]; prompt: string }
 export type EditCandidate = { sourceUrl?: string; clipId?: string; audioTrack?: "music" | "voice"; kind: "image" | "audio"; url: string; name: string; spokenText?: string; subtitleText?: string; sourceFrames?: number }

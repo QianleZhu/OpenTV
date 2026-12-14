@@ -128,7 +128,7 @@ export function WorkflowAgentPanel({
 
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-card">
+    <div className="flex min-h-0 flex-1 flex-col bg-card">
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
         {/* 真品牌标,不是 lucide 的装饰图标 */}
         <BrandMark className="h-3.5 w-3.5 text-ink" />
@@ -186,7 +186,7 @@ export function WorkflowAgentPanel({
                           if (!onCandidate) return
                           setGeneratingCandidate(key)
                           try {
-                            await onCandidate(candidate)
+                            await onCandidate({ ...candidate, toolCallId: part.toolCallId })
                           } finally {
                             setGeneratingCandidate(null)
                           }

@@ -1,5 +1,7 @@
 "use client"
 
+import { uid } from "@/lib/uid"
+
 // 工作流工作台 —— 对话驱动的渐进式布局(v0 的模式):
 //
 //   这一集还是空的  →  只有对话,居中放大(先聊,聊成熟才开工)
@@ -43,7 +45,9 @@ type TaskView = {
   taskType: string
   status: string
   targetId?: string
-  progress?: { phase?: string; next?: string }
+  toolCallId?: string
+  createdAt: string
+  progress?: { phase?: string; next?: string; children?: string[]; finished?: number; affected?: string[] }
   result?: { candidates?: EditCandidate[] }
   error?: string
 }
@@ -83,42 +87,44 @@ export function WorkflowWorkspace({
   const [selectedSceneId, setSelectedSceneId] = useState<string | null>(null)
   const [leftOpen, setLeftOpen] = useState(true)
   const [saveState, setSaveState] = useState<SaveState>("idle")
-  /// 管线(制作/重配)在跑:服务端是唯一写者,客户端让出自动保存,也禁止切集
   const [opening, setOpening] = useState(false)
   const [hasOpened, setHasOpened] = useState(hasEdit)
   const [assetMount, setAssetMount] = useState<HTMLDivElement | null>(null)
   const [selectedClipId, setSelectedClipId] = useState<string>()
   // 候选按任务独立保存，乱序完成时也能从历史任务重新打开。
   const [jobs, setJobs] = useState<Record<string, TaskView>>({})
-  const busy = Object.values(jobs).some(job => job.taskType === "production" && ["queued", "running", "cancelling"].includes(job.status))
+  const ordered = Object.values(jobs).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const busy = ordered.some(job => job.taskType === "production" && ["queued", "running", "cancelling"].includes(job.status))
   const [candidate, setCandidate] = useState<EditCandidate[] | null>(null)
-  const taskBase = `/api/projects/${projectId}/episodes/${episode.id}/tasks`
-  useEffect(() => {
-    const stream = new EventSource(taskBase + "/events")
-    stream.onmessage = event => {
-      const task = JSON.parse(event.data) as TaskView
-      // 后台提交完成后再读取业务快照，保留尚未保存的本地编辑。
-      if (task.taskType === "production" && task.status !== "queued") {
-        void Promise.all([
-          fetch(`/api/projects/${projectId}/episodes/${episode.id}`).then(r => r.json()),
-          fetch(`/api/projects/${projectId}/show`).then(r => r.json()),
-        ]).then(([data, settings]) => {
-          if (stream.readyState === EventSource.CLOSED || dirtyRef.current || !data.episode) return
-          versionRef.current = data.episode.updatedAt
-          setDoc(data.episode.doc)
-          if (settings.show) setShow(settings.show)
-        })
-      }
-      setJobs(previous => ({ ...previous, [task.id]: task }))
-    }
-    return () => stream.close()
-  }, [taskBase, projectId, episode.id])
   const editing = useEditSession(projectId, episode.id)
   const dirtyEpoch = useRef(0)
 
   const versionRef = useRef<string | null>(episode.updatedAt)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const dirtyRef = useRef(false)
+  const taskBase = `/api/projects/${projectId}/episodes/${episode.id}/tasks`
+  useEffect(() => {
+    let latest = 0
+    const stream = new EventSource(taskBase + "/events")
+    stream.onmessage = event => {
+      const task = JSON.parse(event.data) as TaskView
+      // 后台提交完成后再读取业务快照，保留尚未保存的本地编辑。
+      if (task.taskType === "production" && task.status !== "queued") {
+        const ticket = ++latest
+        void Promise.all([
+          fetch(`/api/projects/${projectId}/episodes/${episode.id}`).then(r => r.json()),
+          fetch(`/api/projects/${projectId}/show`).then(r => r.json()),
+        ]).then(([data, settings]) => {
+          if (ticket !== latest || stream.readyState === EventSource.CLOSED || dirtyRef.current || !data.episode) return
+          versionRef.current = data.episode.updatedAt
+          setDoc(data.episode.doc)
+          if (settings.show) setShow(settings.show)
+        }).catch(() => toast("作品同步失败，请刷新页面", "error"))
+      }
+      setJobs(previous => ({ ...previous, [task.id]: task }))
+    }
+    return () => stream.close()
+  }, [taskBase, projectId, episode.id, toast])
 
   /* ── 保存这一集 ── */
 
@@ -239,9 +245,10 @@ export function WorkflowWorkspace({
     // 只等待受理，后续结果由当前集的订阅接收。
     const inputs = request.subtitleIds?.map(clipId => ({ clipId, prompt: "字幕原文", audioTrack: "voice" })) ?? [request]
     try {
-      for (const input of inputs) {
+      const group = request.toolCallId ?? uid()
+      for (const [index, input] of inputs.entries()) {
         const response = await fetch(`/api/projects/${projectId}/episodes/${episode.id}/edit/candidate`, {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+          method: "POST", headers: { "Content-Type": "application/json", "x-tool-call-id": group + "/" + index }, body: JSON.stringify(input),
         })
         if (!response.ok) throw new Error((await response.json()).error)
       }
@@ -256,17 +263,45 @@ export function WorkflowWorkspace({
   const settings = <ShowSettingsPanel projectId={projectId} episodeId={episode.id} doc={doc} show={show}
     onDocChange={updateDoc} onShowChange={updateShow} />
 
+  // 确认时先提交手改，失败时保持原有等待状态。
+  async function command(job: TaskView, action: string) {
+    if (action === "resume" && dirtyRef.current && !await save(doc)) return
+    const response = await fetch(taskBase + "/" + job.id + "/" + action, { method: "POST" })
+    if (!response.ok) toast("任务状态已变化，请查看列表", "error")
+  }
+
+  // 同一条字幕配音建议产生的片段按原始字幕顺序一起打开。
+  function preview(job: TaskView) {
+    const group = job.toolCallId?.split("/")[0]
+    const batch = job.result?.candidates?.[0]?.subtitleText && group
+      ? ordered.filter(item => item.toolCallId?.startsWith(group + "/"))
+        .sort((a,b) => a.createdAt.localeCompare(b.createdAt))
+      : [job]
+    setCandidate(batch.flatMap(item => item.result?.candidates ?? []))
+  }
+
+  const labels: Record<string, string> = {
+    production: "初稿制作", image: "图片", audio: "音频", video: "视频", script: "剧本",
+    characters: "定妆", render: "插画", voice: "配音", queued: "排队中", running: "生成中",
+    waiting: "等待确认", completed: "已完成", failed: "失败", cancelling: "取消中", cancelled: "已取消",
+  }
   const agentPanel = (
-    <><div className="max-h-40 overflow-auto text-xs">
-      {Object.values(jobs).map(job => <div key={job.id} className="flex items-center gap-2 p-2">
-        {job.taskType} · {job.progress?.phase} {job.error ?? job.status}
-        {job.status === "waiting" && <Button size="xs" onClick={async () => {
-          if (!dirtyRef.current || await save(doc)) await fetch(taskBase + "/" + job.id + "/resume", { method: "POST" })
-        }}>确认继续</Button>}
-        {["queued", "running", "waiting"].includes(job.status) && <Button size="xs" onClick={() => fetch(taskBase + "/" + job.id + "/cancel", { method: "POST" })}>取消</Button>}
-        {job.result?.candidates && <Button size="xs" onClick={() => setCandidate(job.result!.candidates!)}>打开候选</Button>}
-      </div>)}
-    </div><WorkflowAgentPanel
+    <div className="flex h-full min-h-0 flex-col">
+      {!!ordered.length && <details open className="max-h-44 shrink-0 overflow-auto border-b border-border bg-card text-xs">
+        <summary className="cursor-pointer px-3 py-2 font-medium">本集任务 · {ordered.length}</summary>
+        {ordered.map(job => <div key={job.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
+          <span>{labels[job.taskType]} {labels[job.progress?.phase ?? ""]} · {job.progress?.children && job.status === "waiting"
+            ? `${job.progress.finished ?? 0}/${job.progress.children.length}` : labels[job.status]}</span>
+          <time className="text-muted-foreground">{new Date(job.createdAt).toLocaleTimeString()}</time>
+          {job.status === "waiting" && !job.progress?.children && <Button size="xs" onClick={() => command(job, "resume")}>继续{labels[job.progress?.next ?? ""]}</Button>}
+          {["queued", "running", "waiting"].includes(job.status) && <Button size="xs" variant="outline" onClick={() => command(job, "cancel")}>取消</Button>}
+          {job.status === "failed" && <Button size="xs" onClick={() => command(job, "retry")}>重试</Button>}
+          {job.result?.candidates && <Button size="xs" disabled={!editing.edit} onClick={() => preview(job)}>打开候选</Button>}
+          {job.error && <p className="w-full text-vermilion">{job.error}</p>}
+          {!!job.progress?.affected?.length && <p>角色调整涉及 {job.progress.affected.length} 幕，确认后重新制作插画</p>}
+        </div>)}
+      </details>}
+    <WorkflowAgentPanel
       // 换集时整个面板重建(useChat 状态、制作状态都不该跨集残留)
       key={episode.id}
       projectId={projectId}
@@ -276,7 +311,7 @@ export function WorkflowWorkspace({
       selectedClipId={editing.edit ? selectedClipId : undefined}
       beforeTargetedChat={async () => editing.edit ? await editing.flush() !== null : !dirtyRef.current || await save(doc)}
       onCandidate={editing.edit ? generateCandidate : undefined}
-    /></>
+    /></div>
   )
 
   return (

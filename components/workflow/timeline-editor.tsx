@@ -179,6 +179,11 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
 
   // 尚未有人声的字幕可以定向补配，开始帧与选中的字幕对齐。
   function applyCandidate(next: NonNullable<typeof candidate>) {
+    // 预览期间改换了原素材，候选不能覆盖新素材。
+    if (next.generated?.sourceUrl) {
+      const source = findClip(doc, next.id)?.clip
+      if (!source || source.kind === "subtitle" || source.asset?.url !== next.generated.sourceUrl) return doc
+    }
     // 字幕改字或改时长后不允许应用过期的配音。
     if (next.generated?.subtitleText !== undefined) {
       const line = findClip(doc, next.id)?.clip
@@ -284,8 +289,7 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
                   }}>按人声重排并应用 {agentCandidate.length} 句</Button>}
                 {agentCandidate?.map((item) => <Button key={item.url} variant="outline" size="xs" disabled={reading}
                   onClick={async () => {
-                    if (item.kind === "image") return pick(item.kind, item.url, item.name, item.clipId)
-                    const clip = await mediaClip("audio", item.url, item.name, shownFrame, item.sourceFrames)
+                    const clip = await mediaClip(item.kind, item.url, item.name, shownFrame, item.sourceFrames)
                     setPreviewing(false)
                     setCandidate({ id: item.clipId ?? clip.id, clip, generated: item })
                   }}>

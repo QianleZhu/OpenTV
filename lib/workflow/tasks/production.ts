@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util"
 import { EDIT_FPS } from "../edit-schema"
 // 每次制作使用独立检查点，人工确认时释放执行进程。
 import { Annotation, Command, END, interrupt, START, StateGraph } from "@langchain/langgraph"
@@ -65,7 +66,11 @@ async function executePhase(task: WorkflowTask, phase: PhaseId, feedback: string
   const scope = { projectId, episodeId, userId: task.userId }
   for (const plan of plans) {
     if (!await tasks.count({ where })) throw new Error("制作已取消")
-    const job = await submit(scope, plan.image ? "image" : "audio", plan,
+    const source = phase === "render" ? output.scenes.find(scene => scene.id === plan.clipId) : undefined
+    const character = phase === "characters" ? output.characters.find(item => item.id === plan.clipId) : undefined
+    const job = await submit(scope, plan.image ? "image" : "audio", {
+      ...plan, original: source ?? character,
+    },
       [id, task.attempt, phase, plan.clipId].join("-"), plan.clipId, id)
     children.push(job.taskId)
   }
@@ -146,6 +151,7 @@ async function collect(task: WorkflowTask, phase: PhaseId, children: string[]) {
   const show = await getOrCreateShow(projectId)
   let scenes = episode.doc.scenes
   const failed: string[] = []
+  const changed = new Set<string>()
   for (const row of rows) {
     const item = (row.result as { candidates?: { url: string; sourceFrames?: number }[] } | null)?.candidates?.[0]
     if (!item || !row.targetId) {
@@ -154,16 +160,20 @@ async function collect(task: WorkflowTask, phase: PhaseId, children: string[]) {
     }
     if (phase === "characters") {
       const character = show.characters.find(c => c.id === row.targetId)
-      if (character) character.sheetUrl = item.url
+      if (character && isDeepStrictEqual(JSON.parse(JSON.stringify(character)), (row.input as { original: unknown }).original)) {
+        character.sheetUrl = item.url
+        changed.add(character.id)
+      }
     } else if (phase === "render") {
-      scenes = scenes.map(scene => scene.id === row.targetId ? { ...scene, imageUrl: item.url } : scene)
+      scenes = scenes.map(scene => scene.id === row.targetId && isDeepStrictEqual(JSON.parse(JSON.stringify(scene)), (row.input as { original: unknown }).original) ? { ...scene, imageUrl: item.url } : scene)
     } else {
       const scene = scenes.find(scene => scene.lines.some(line => line.id === row.targetId && line.text === (row.input as CandidateInput).prompt))
       if (scene) scenes = applyVoice(scenes, { sceneId: scene.id, lineId: row.targetId, audioUrl: item.url, durationSec: item.sourceFrames! / EDIT_FPS })
     }
   }
+  const affected = scenes.filter(scene => scene.characterIds.some(id => changed.has(id))).map(scene => scene.id)
   await prisma.$transaction(async db => {
-    await db.workflowTask.update({ where: { id: task.id, status: "running" }, data: { progress: { phase, next: nextPhase(phase), failed } } })
+    await db.workflowTask.update({ where: { id: task.id, status: "running" }, data: { progress: { phase, next: nextPhase(phase), failed, affected } } })
     if (phase === "characters") await updateShow(projectId, { characters: show.characters }, db)
     else await db.episode.update({ where: { id: episodeId, updatedAt: new Date(episode.updatedAt) }, data: { doc: { ...episode.doc, scenes } } })
   })
