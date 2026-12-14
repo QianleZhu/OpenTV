@@ -53,10 +53,13 @@ async function claim() {
 // 渲染器报出的素材 URL 映射回剪辑中的素材名，便于更换失效源。
 function describeFailure(error: unknown, doc?: EditDoc) {
   const text = error instanceof Error ? error.message : String(error)
+  // 跳过打包、进度和堆栈，优先保留渲染器的原始错误。
+  const detail = text.split("\n").find((line) => /Error:|delayRender\(\)|timed out/i.test(line))
+  if (detail?.includes("load-noto-sans-sc")) return "中文字幕字体加载超时，请检查渲染包中的 NotoSansSC.ttf"
   const source = doc?.tracks.flatMap((track) => track.clips.flatMap((clip) =>
     "asset" in clip && clip.asset && text.includes(clip.asset.url) ? [clip.asset] : []))[0]
   return source ? `素材「${source.name}」读取或解码失败，请检查素材后重试`
-    : text.split("\n").filter(Boolean).slice(0, 3).join("\n").slice(0, 400)
+    : (detail ?? text.split("\n").filter((line) => line && !line.startsWith("RENDER_PROGRESS")).slice(0, 4).join("\n")).slice(0, 400)
 }
 
 // 心跳与进度共用一次更新；停止心跳的任务可在重启后找回。
