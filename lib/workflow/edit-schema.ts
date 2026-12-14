@@ -46,7 +46,7 @@ export const visualClipSchema = z.discriminatedUnion("kind", [
   z.object({ ...base, ...sound, ...visual, kind: z.literal("video") }),
 ])
 export const subtitleClipSchema = z.object({ ...base, kind: z.literal("subtitle"), text: z.string() })
-export const audioClipSchema = z.object({ ...base, ...sound, subtitleId: id.optional(), kind: z.literal("audio") })
+export const audioClipSchema = z.object({ ...base, ...sound, subtitleId: id.nullish(), kind: z.literal("audio") })
 
 const track = z.discriminatedUnion("kind", [
   z.object({ id, kind: z.literal("visual"), name: id, clips: z.array(visualClipSchema) }),

@@ -1,6 +1,6 @@
 // 验证单轨边界与多轨成组剪辑的帧级行为。
 import { expect, it } from "vitest"
-import { applyGeneratedAudio, addVisualTrack, deleteClips, findClip, moveClips, splitClips, trimClip } from "./edit-commands"
+import { applyGeneratedAudio, addVisualTrack, deleteClips, findClip, moveClips, splitClips, trimClip, updateClip } from "./edit-commands"
 import { editDocSchema, type EditDoc } from "./edit-schema"
 
 const media = { asset: { url: "https://example.test/clip", name: "素材" }, sourceFrames: 50, sourceInFrame: 5, volume: 1, muted: false }
@@ -67,6 +67,10 @@ it("字幕配音按字幕 ID 对齐并替换", () => {
   const second = applyGeneratedAudio(first, "voice", { ...audio, id: "again", asset: { ...media.asset, name: "新版" } }, line.id)
   expect(findClip(second, "new")?.clip).toMatchObject({ subtitleId: "line", startFrame: 40, durationInFrames: 50, asset: { name: "新版" } })
   expect(findClip(second, "again")).toBeUndefined()
+  // 已解绑的人声即使和字幕具有同一初稿来源也不能被静默替换。
+  const detached = updateClip(second, "new", (item) => ({ ...item, originId: "source", subtitleId: null }))
+  const sameSource = updateClip(detached, "line", (item) => ({ ...item, originId: "source" }))
+  expect(applyGeneratedAudio(sameSource, "voice", { ...audio, id: "third" }, line.id)).toBe(sameSource)
 })
 
 // 旁白生成与重配以真实时长为准，后续字幕与所属插画保持对齐。
@@ -89,4 +93,21 @@ it("自然人声创建关联字幕，重配顺延后句且不动配乐", () => {
   expect(findClip(next, "later")?.clip.startFrame).toBe(115)
   expect(findClip(next, "still")?.clip.durationInFrames).toBe(140)
   expect(findClip(next, "music-1")?.clip.startFrame).toBe(0)
+})
+
+// 关联字幕复用人声裁剪后的真实区间，分割后左右两组独立联动。
+it("人声驱动移动、裁剪和分割，删除单独字幕保留配音", () => {
+  const input: EditDoc = { ...doc, tracks: [...doc.tracks, { kind: "subtitle", id: "sub", name: "字幕", clips: [] }] }
+  const audio = { ...media, kind: "audio" as const, id: "new", startFrame: 40, durationInFrames: 50 }
+  const first = applyGeneratedAudio(input, "voice", audio, undefined, "台词")
+  const moved = moveClips(first, new Set(["new"]), 10)
+  expect(findClip(moved, "subtitle-new")?.clip.startFrame).toBe(50)
+  const trimmed = trimClip(moved, "subtitle-new", "start", 55)
+  expect(findClip(trimmed, "new")?.clip).toMatchObject({ sourceInFrame: 5, startFrame: 55, durationInFrames: 45 })
+  const split = splitClips(trimmed, new Set(["new"]), 80)
+  const right = split.tracks.find((row) => row.kind === "voice")?.clips.find((clip) => clip.startFrame === 80)
+  if (right?.kind !== "audio" || !right.subtitleId) throw new Error("右侧未关联")
+  expect(findClip(split, right.subtitleId)?.clip).toMatchObject({ kind: "subtitle", startFrame: 80, durationInFrames: 20 })
+  expect(findClip(deleteClips(split, new Set([right.subtitleId])), right.id)?.clip).toMatchObject({ subtitleId: undefined })
+  expect(editDocSchema.safeParse(split).success).toBe(true)
 })

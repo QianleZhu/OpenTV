@@ -4,7 +4,7 @@
 import { Input } from "@base-ui/react/input"
 import { Button } from "@/components/ui/button"
 import { clipEnd, type EditClip, type EditDoc } from "@/lib/workflow/edit-schema"
-import { findClip, moveClips, trimClip, updateClip } from "@/lib/workflow/edit-commands"
+import { findClip, linkedVoice, moveClips, trimClip, updateClip } from "@/lib/workflow/edit-commands"
 import { clipLabel, timecode } from "./edit-timeline"
 
 const field = "h-8 w-full appearance-none rounded-md border border-border bg-background px-2.5 text-xs focus-visible:outline-2 focus-visible:outline-ring"
@@ -37,6 +37,7 @@ export function EditInspector({ doc, ids, onCommit, onSplit }: {
 }) {
   const selection = [...ids].flatMap((id) => findClip(doc, id) ?? [])
   const item = selection.length === 1 ? selection[0].clip : null
+  const voice = item && linkedVoice(doc, item.id)
   const rect = item && "transform" in item && item.transform
     ? item.transform : { x: 0, y: 0, width: 1, height: 1 }
   const patch = (change: (clip: EditClip) => EditClip) => {
@@ -64,6 +65,12 @@ export function EditInspector({ doc, ids, onCommit, onSplit }: {
           <NumberValue label="出点帧" value={clipEnd(item)} min={item.startFrame + 1}
             onChange={(value) => onCommit(trimClip(doc, item.id, "end", value))} />
         </div>
+        {voice && <div className="space-y-1 text-xs">
+          <p>人声与字幕已关联，移动、裁剪和分割同步。</p>
+          <p className="text-muted-foreground">修改字幕仅更改显示文字。删除并合缝会同时删除两段。</p>
+          <Button size="xs" variant="outline" onClick={() => onCommit(updateClip(doc, voice.id,
+            (clip) => clip.kind === "audio" ? { ...clip, subtitleId: null } : clip))}>解除关联</Button>
+        </div>}
         {item.kind === "subtitle" && (
           <label className="flex flex-col gap-1 text-muted-foreground">
             字幕文字
