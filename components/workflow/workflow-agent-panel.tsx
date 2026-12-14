@@ -1,7 +1,7 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
-import type { CandidateRequest } from "@/lib/workflow/edit-candidate"
+import type { CandidateRequest, SubtitleProposal } from "@/lib/workflow/edit-candidate"
 // 对话只展示工具返回值，后台任务由服务端调度。
 import { useEffect, useRef, useState } from "react"
 import { useChat } from "@ai-sdk/react"
@@ -85,6 +85,8 @@ export function WorkflowAgentPanel({
   initialMessages,
   onApplyProposal,
   onCandidate,
+  onSubtitle,
+  taskLabels,
   selectedClipId,
   beforeTargetedChat,
 }: {
@@ -93,6 +95,8 @@ export function WorkflowAgentPanel({
   /// 服务端读出来的历史 —— 「切会话 = 切集」,每集自带自己的对话
   initialMessages: UIMessage[]
   onApplyProposal: (scenes: Scene[]) => void
+  onSubtitle?: (proposal: SubtitleProposal) => void
+  taskLabels: Record<string, string>
   onCandidate?: (candidate: CandidateRequest) => Promise<boolean>
   selectedClipId?: string
   beforeTargetedChat?: () => Promise<boolean>
@@ -172,6 +176,17 @@ export function WorkflowAgentPanel({
               </div>
             ) : (
               m.parts.map((part, i) => {
+                if (part.type === "tool-edit_subtitle" && "output" in part && part.output) {
+                  const proposal = part.output as SubtitleProposal
+                  return <div key={i} className="space-y-2 text-xs">
+                    <p>{proposal.text}</p>
+                    <Button size="xs" disabled={!onSubtitle} onClick={() => onSubtitle?.(proposal)}>应用字幕</Button>
+                  </div>
+                }
+                if ("output" in part && part.output && typeof part.output === "object" && "taskId" in part.output) {
+                  const label = taskLabels[String(part.output.taskId)]
+                  if (label) return <p key={i} className="text-xs text-muted-foreground">{label}</p>
+                }
                 if ((part.type === "tool-propose_clip_replacement" || part.type === "tool-propose_audio" || part.type === "tool-dub_subtitles") && "output" in part) {
                   const candidate = part.output as CandidateRequest | undefined
                   if (candidate && "error" in candidate) return <p key={i}>{String(candidate.error)}</p>
@@ -182,7 +197,8 @@ export function WorkflowAgentPanel({
                       <p>{candidate.clipId ? "替换" : "新增"}{candidate.audioTrack === "music" ? "背景音乐 · AI Music V6" : candidate.audioTrack === "voice" ? "人声 · Seed Audio 1.5" : "片段"}建议</p>
                       <p className="text-muted-foreground">{candidate.prompt}</p>
                       {candidate.follow && <p>{candidate.follow === "review" ? "生成 3 张图片并评选" : "生成 1 张图片后继续生成视频"} · 按实际调用计费</p>}
-                      <Button size="xs" variant="outline" disabled={!onCandidate || !!generatingCandidate}
+                      {taskLabels[part.toolCallId] && <p>{taskLabels[part.toolCallId]}</p>}
+                      <Button size="xs" variant="outline" disabled={!onCandidate || !!generatingCandidate || !!taskLabels[part.toolCallId]}
                         onClick={async () => {
                           if (!onCandidate) return
                           setGeneratingCandidate(key)

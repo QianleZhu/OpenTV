@@ -29,6 +29,6 @@ export async function generateCandidate(projectId: string, input: CandidateInput
     clipId, sourceUrl, audioTrack, kind: "audio", url: version.audioUrl,
     name: audioTrack === "music" ? "背景音乐 " + (index + 1) : "候选配音",
     spokenText: audioTrack === "voice" ? subtitleText ?? prompt : undefined,
-    subtitleText, sourceFrames: Math.max(1, (audioTrack === "voice" ? Math.ceil : Math.floor)(version.durationSec * EDIT_FPS)),
+    subtitleText, durationSec: version.durationSec, sourceFrames: Math.max(1, (audioTrack === "voice" ? Math.ceil : Math.floor)(version.durationSec * EDIT_FPS)),
   })) }
 }

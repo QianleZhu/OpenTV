@@ -59,7 +59,13 @@ async function executePhase(task: WorkflowTask, phase: PhaseId, feedback: string
       data: { doc, docVersion: doc.version },
     })
     if (!saved.count) throw new Error("初稿已修改，请按最新内容重新制作")
-    if (phase === "characters") await updateShow(projectId, { characters: output.characters }, db)
+    if (phase === "characters") {
+      // 节目共享的其他角色在本集未出场时仍要保留。
+      const latest = await getOrCreateShow(projectId, db)
+      const cast = new Map(latest.characters.map(character => [character.id, character]))
+      for (const character of output.characters) cast.set(character.id, character)
+      await updateShow(projectId, { characters: Array.from(cast.values()) }, db)
+    }
   })
   if (warnings.length) throw new Error(warnings.join("；"))
   const children: string[] = []
@@ -123,14 +129,14 @@ export async function produce(task: WorkflowTask) {
     }
   }
   const start: Parameters<typeof graph.invoke>[0] = previous.next?.some(node => node === "advance" || node === "collect")
-    ? new Command({ resume: { feedback: task.attempt && (task.progress as { next?: string })?.next ? input.feedback : "" } })
+    ? new Command({ resume: { feedback: previous.next.includes("advance") ? input.feedback : "" } })
     : previous.next?.length ? null : { phase: input.phase, feedback: input.feedback ?? "" }
   await graph.invoke(start, config)
   const snapshot = await graph.getState(config)
   if (snapshot.next.includes("collect")) {
     await waitForChildren(task, snapshot.values.children, snapshot.values.phase)
   } else if (snapshot.next.length) {
-    await tasks.update({ where: { id: task.id, status: "running" }, data: { status: "waiting" } })
+    await tasks.update({ where: { id: task.id, status: "running" }, data: { status: "waiting", input: { ...input, feedback: "" } } })
   }
   const episode = await getEpisode(task.projectId, task.episodeId)
   return { episodeId: task.episodeId, version: episode!.updatedAt, phase: snapshot.values.phase as string }
@@ -153,7 +159,7 @@ async function collect(task: WorkflowTask, phase: PhaseId, children: string[]) {
   const failed: string[] = []
   const changed = new Set<string>()
   for (const row of rows) {
-    const item = (row.result as { candidates?: { url: string; sourceFrames?: number }[] } | null)?.candidates?.[0]
+    const item = (row.result as { candidates?: { url: string; durationSec?: number; sourceFrames?: number }[] } | null)?.candidates?.[0]
     if (!item || !row.targetId) {
       failed.push(row.targetId ?? row.id)
       continue
@@ -168,7 +174,7 @@ async function collect(task: WorkflowTask, phase: PhaseId, children: string[]) {
       scenes = scenes.map(scene => scene.id === row.targetId && isDeepStrictEqual(JSON.parse(JSON.stringify(scene)), (row.input as { original: unknown }).original) ? { ...scene, imageUrl: item.url } : scene)
     } else {
       const scene = scenes.find(scene => scene.lines.some(line => line.id === row.targetId && line.text === (row.input as CandidateInput).prompt))
-      if (scene) scenes = applyVoice(scenes, { sceneId: scene.id, lineId: row.targetId, audioUrl: item.url, durationSec: item.sourceFrames! / EDIT_FPS })
+      if (scene) scenes = applyVoice(scenes, { sceneId: scene.id, lineId: row.targetId, audioUrl: item.url, durationSec: item.durationSec ?? item.sourceFrames! / EDIT_FPS })
     }
   }
   const affected = scenes.filter(scene => scene.characterIds.some(id => changed.has(id))).map(scene => scene.id)

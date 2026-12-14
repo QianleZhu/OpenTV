@@ -1,17 +1,17 @@
 "use client"
 
 // 剪辑区布局：预览和属性在时间轴上方，历史记录按完整操作提交。
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, useImperativeHandle, type ReactNode, type Ref } from "react"
 import { createPortal } from "react-dom"
 import dynamic from "next/dynamic"
 import type { PlayerRef } from "@remotion/player"
 import { Expand, ListPlus, Magnet, Minus, Pause, Play, Plus, Redo2, Scissors, SkipBack, SkipForward, Trash2, Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useToast } from "@/components/ui/toast"
-import { applyGeneratedAudio, addVisualTrack, deleteClips, findClip, insertClip, replaceClip, splitClips } from "@/lib/workflow/edit-commands"
+import { updateClip, applyGeneratedAudio, addVisualTrack, deleteClips, findClip, insertClip, replaceClip, splitClips } from "@/lib/workflow/edit-commands"
 import { clipEnd, editDuration, type EditClip, type EditDoc } from "@/lib/workflow/edit-schema"
 import type { VideoDoc } from "@/lib/video-dsl/schema"
-import type { EditCandidate } from "@/lib/workflow/edit-candidate"
+import type { EditCandidate, SubtitleProposal } from "@/lib/workflow/edit-candidate"
 import { uid } from "@/lib/uid"
 import { EditInspector } from "./edit-inspector"
 import { EditTimeline, timecode } from "./edit-timeline"
@@ -23,7 +23,8 @@ const Player = dynamic(() => import("./edit-player"), {
 })
 
 // 编辑器将已完成的命令交给上层保存，候选稿仅更新当前显示。
-export function TimelineEditor({ initialDoc, settings, onChange, projectId, sourceDoc, onSelectClip, assetMount, agentCandidate, onClearCandidate }: {
+export function TimelineEditor({ subtitleEdit, initialDoc, settings, onChange, projectId, sourceDoc, onSelectClip, assetMount, agentCandidate, onClearCandidate }: {
+  subtitleEdit: Ref<(proposal: SubtitleProposal) => void>
   initialDoc: EditDoc
   settings: ReactNode
   onChange: (doc: EditDoc) => void
@@ -202,6 +203,16 @@ export function TimelineEditor({ initialDoc, settings, onChange, projectId, sour
     if (voice.clips.some((existing) => clipEnd(existing) > clip.startFrame && existing.startFrame < clipEnd(clip))) return doc
     return insertClip(doc, voice.id, clip)
   }
+
+  // 文字提案沿用编辑器历史记录，一次撤销还原原字幕。
+  useImperativeHandle(subtitleEdit, () => proposal => {
+    const target = findClip(doc, proposal.clipId)?.clip
+    if (target?.kind !== "subtitle" || target.text !== proposal.original) {
+      toast("原字幕已变化，请重新提出修改", "error")
+      return
+    }
+    commit(updateClip(doc, target.id, clip => clip.kind === "subtitle" ? { ...clip, text: proposal.text } : clip))
+  })
 
   const candidateDoc = candidate ? applyCandidate(candidate) : doc
   const readyCandidate = candidateDoc !== doc

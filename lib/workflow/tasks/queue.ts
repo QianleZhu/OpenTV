@@ -22,9 +22,17 @@ async function enqueue(task: WorkflowTask) {
     queues.set(lane, queue)
   }
   const jobId = task.id + "-" + task.attempt
-  await queue.add(lane, { id: task.id, attempt: task.attempt }, {
-    jobId, removeOnComplete: 100, removeOnFail: 100, priority: task.parentTaskId ? 2 : 1,
-  })
+  try {
+    await queue.add(lane, { id: task.id, attempt: task.attempt }, {
+      jobId, removeOnComplete: 100, removeOnFail: 100, priority: task.parentTaskId ? 2 : 1,
+    })
+  } catch (error) {
+    await tasks.updateMany({
+      where: { id: task.id, status: "queued", attempt: task.attempt },
+      data: { status: "failed", error: "任务入队失败，请重试", completedAt: new Date() },
+    })
+    throw error
+  }
 }
 
 // 同一工具调用只受理一次，重放历史消息不会重复扣费。
@@ -34,12 +42,14 @@ export async function submit(scope: Scope, type: Lane, input: Prisma.InputJsonOb
     where: { episodeId_toolCallId: { episodeId: scope.episodeId, toolCallId } },
     create: data, update: {},
   })
+  if (task.userId !== scope.userId) throw new Error("任务编号已被使用")
   if (task.status === "queued") await enqueue(task)
   return { taskId: task.id, status: task.status }
 }
 
 // 只在状态仍匹配时接受控制指令。
 export async function control(scope: Scope, id: string, action: string, internal = false) {
+  if (!id) return null
   const task = await tasks.findFirst({ where: { ...scope, id } })
   if (!task) return null
   if (!internal && action === "resume" && (task.progress as { children?: string[] })?.children?.length) return null
@@ -153,6 +163,7 @@ export async function followImages(scope: Scope, ids: string[], type: "video" | 
     create: { ...scope, type, toolCallId, status: "waiting", progress: { children: ids }, input: { ids, prompt } },
     update: {},
   })
+  if (task.userId !== scope.userId) throw new Error("任务编号已被使用")
   await wakeParent(task.id)
   return { taskId: task.id, status: (await tasks.findUniqueOrThrow({ where: { id: task.id } })).status }
 }

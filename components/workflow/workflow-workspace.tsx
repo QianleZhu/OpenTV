@@ -38,7 +38,7 @@ import { ExportButton } from "./export-button"
 import { TimelineEditor } from "./timeline-editor"
 import { useEditSession } from "./use-edit-session"
 import { EditExport } from "./edit-export"
-import type { CandidateRequest, EditCandidate } from "@/lib/workflow/edit-candidate"
+import type { CandidateRequest, EditCandidate, SubtitleProposal } from "@/lib/workflow/edit-candidate"
 
 type TaskView = {
   id: string
@@ -90,6 +90,7 @@ export function WorkflowWorkspace({
   const [opening, setOpening] = useState(false)
   const [hasOpened, setHasOpened] = useState(hasEdit)
   const [assetMount, setAssetMount] = useState<HTMLDivElement | null>(null)
+  const subtitleEdit = useRef<(proposal: SubtitleProposal) => void>(null)
   const [selectedClipId, setSelectedClipId] = useState<string>()
   // 候选按任务独立保存，乱序完成时也能从历史任务重新打开。
   const [jobs, setJobs] = useState<Record<string, TaskView>>({})
@@ -310,6 +311,11 @@ export function WorkflowWorkspace({
       episodeId={episode.id}
       initialMessages={initialMessages}
       onApplyProposal={applyProposal}
+      onSubtitle={editing.edit ? proposal => subtitleEdit.current?.(proposal) : undefined}
+      taskLabels={Object.fromEntries(ordered.flatMap(job => {
+        const label = labels[job.taskType] + " · " + labels[job.status]
+        return [[job.id, label], [job.toolCallId?.split("/")[0] ?? job.id, label]]
+      }))}
       selectedClipId={editing.edit ? selectedClipId : undefined}
       beforeTargetedChat={async () => editing.edit ? await editing.flush() !== null : !dirtyRef.current || await save(doc)}
       onCandidate={editing.edit ? generateCandidate : undefined}
@@ -390,7 +396,7 @@ export function WorkflowWorkspace({
             </aside>
 
           {editing.edit ? (
-            <TimelineEditor initialDoc={editing.edit.doc} settings={settings} onChange={editing.change}
+            <TimelineEditor subtitleEdit={subtitleEdit} initialDoc={editing.edit.doc} settings={settings} onChange={editing.change}
               projectId={projectId} sourceDoc={doc} onSelectClip={setSelectedClipId} assetMount={leftOpen ? assetMount : null}
               agentCandidate={candidate} onClearCandidate={() => setCandidate(null)} />
           ) : <>

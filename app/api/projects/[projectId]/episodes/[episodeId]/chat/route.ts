@@ -147,7 +147,7 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
       const scope = { projectId, episodeId, userId: session.user.id }
       const recent = await tasks.findMany({
         where: { ...scope, parentTaskId: null }, orderBy: { createdAt: "desc" }, take: 10,
-        select: { id: true, type: true, targetId: true, status: true },
+        select: { id: true, type: true, targetId: true, status: true, progress: true },
       })
       const prompt = await getPrompt("workflow.chat.system")
       await runAgent(modelMessages, async (history, first) => {
@@ -156,7 +156,7 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
           model: getAgentModel(show.chatModel || undefined),
           // SYSTEM 默认值在 lib/workflow/prompts.ts,可被 /prompts 管理页覆盖(改完即生效)
           system: prompt + "\n最近任务（最新在前）：" + JSON.stringify(recent) + "\n任务受理后立即回复，不能把排队说成完成。需要素材时调用 get_task_result。" + buildContext(episode.doc, show) + (edit ? "\n剪辑模式下，要求按已有字幕配音必须使用 dub_subtitles，不要自行撰写台词。只有独立旁白或背景音乐用 propose_audio，选中片段需要替换时用 propose_clip_replacement。配乐只描述音乐风格。用户点击后才生成。" : "") + (replacementTarget
-            ? `\n用户在时间轴选中${replacementKind}片段 ${replacementTarget.id}。用户要求定向替换时用 propose_clip_replacement 提议新的${replacementKind}，沿用剪辑位置。生成配音时 prompt 填实际要念的句子。${replacementTarget.kind === "subtitle" ? "当前字幕原文：" + JSON.stringify(replacementTarget.text) : ""}`
+            ? `\n用户在时间轴选中${replacementKind}片段 ${replacementTarget.id}。修改字幕文字使用 edit_subtitle。用户要求定向替换素材时用 propose_clip_replacement 提议新的${replacementKind}，沿用剪辑位置。生成配音时 prompt 填实际要念的句子。${replacementTarget.kind === "subtitle" ? "当前字幕原文：" + JSON.stringify(replacementTarget.text) : ""}`
             : ""),
           messages: history,
           tools: {
@@ -205,6 +205,13 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
                 description: "仅新增独立人声或背景音乐。已有字幕配音必须用 dub_subtitles。voice 填要朗读的原文，music 描述纯音乐风格、乐器和情绪。",
                 inputSchema: z.object({ audioTrack: z.enum(["voice", "music"]), prompt: z.string().trim().min(1).max(1000) }),
                 execute: async ({ audioTrack, prompt }) => ({ audioTrack, prompt }),
+              }),
+            } : {}),
+            ...(replacementTarget?.kind === "subtitle" ? {
+              edit_subtitle: tool({
+                description: "改写或翻译选中字幕，保留原时长和音轨，用户确认后应用",
+                inputSchema: z.object({ text: z.string().trim().min(1) }),
+                execute: async ({ text }) => ({ clipId: replacementTarget.id, original: replacementTarget.text, text }),
               }),
             } : {}),
             ...(replacementTarget ? {
