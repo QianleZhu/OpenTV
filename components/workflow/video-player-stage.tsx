@@ -3,11 +3,12 @@
 // Remotion Player 的挂载点。**绝不能被服务端渲染** —— DslVideo → load-fonts 在模块顶层
 // 就 new FontFace / 摸 document.fonts,SSR 阶段 import 的瞬间就抛。
 // 所以调用方必须 dynamic(..., { ssr: false }),见 video-preview.tsx。
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Player, type PlayerRef } from "@remotion/player"
 import { DslVideo } from "@/remotion/dsl/DslVideo"
 import type { Timeline } from "@/lib/video-dsl/compile"
 
+// 播放初稿并回传帧号，让上层更新当前幕和播放进度。
 export default function VideoPlayerStage({
   timeline,
   onFrame,
@@ -18,6 +19,8 @@ export default function VideoPlayerStage({
 }) {
   const ref = useRef<PlayerRef>(null)
   const [ready, setReady] = useState(false)
+  // 帧号变化时保留合成入参，只有重新编译时间轴才更新播放器配置。
+  const inputProps = useMemo(() => ({ timeline }), [timeline])
 
   useEffect(() => {
     const player = ref.current
@@ -33,7 +36,7 @@ export default function VideoPlayerStage({
     <Player
       ref={ref}
       component={DslVideo}
-      inputProps={{ timeline }}
+      inputProps={inputProps}
       durationInFrames={timeline.durationInFrames}
       fps={timeline.fps}
       compositionWidth={timeline.width}

@@ -2,7 +2,7 @@
 
 // Player 只挂在浏览器，和时间轴共享整数帧位置。
 import { Player, type PlayerRef } from "@remotion/player"
-import { useEffect, type RefObject } from "react"
+import { useEffect, useMemo, type RefObject } from "react"
 import { ASPECT_SIZE } from "@/lib/video-dsl/schema"
 import { editDuration, type EditDoc } from "@/lib/workflow/edit-schema"
 import { EpisodeEditVideo } from "@/remotion/dsl/EpisodeEditVideo"
@@ -16,6 +16,8 @@ export default function EditPlayer({ doc, playerRef, onFrame, onPlay, initialFra
   initialFrame: number
 }) {
   const size = ASPECT_SIZE[doc.aspect]
+  // 播放头逐帧回传时复用合成入参，避免重置 Remotion 的播放计时，导致音频回跳。
+  const inputProps = useMemo(() => ({ doc }), [doc])
   useEffect(() => {
     const player = playerRef.current
     if (!player) return
@@ -35,7 +37,7 @@ export default function EditPlayer({ doc, playerRef, onFrame, onPlay, initialFra
   }, [playerRef, onFrame, onPlay])
 
   return (
-    <Player ref={playerRef} component={EpisodeEditVideo} inputProps={{ doc }}
+    <Player ref={playerRef} component={EpisodeEditVideo} inputProps={inputProps}
       fps={doc.fps} durationInFrames={editDuration(doc)}
       initialFrame={Math.min(initialFrame, editDuration(doc) - 1)}
       compositionWidth={size.width} compositionHeight={size.height}

@@ -35,10 +35,10 @@ import { WorkflowAgentPanel } from "./workflow-agent-panel"
 import { VideoPreview } from "./video-preview"
 import { ShowSettingsPanel } from "./show-settings-panel"
 import { ExportButton } from "./export-button"
-import { TimelineEditor } from "./timeline-editor"
+import { TimelineEditor, type TimelineEditorActions } from "./timeline-editor"
 import { useEditSession } from "./use-edit-session"
 import { EditExport } from "./edit-export"
-import type { CandidateRequest, EditCandidate, SubtitleProposal } from "@/lib/workflow/edit-candidate"
+import type { CandidateRequest, EditCandidate } from "@/lib/workflow/edit-candidate"
 
 type TaskView = {
   id: string
@@ -90,13 +90,12 @@ export function WorkflowWorkspace({
   const [opening, setOpening] = useState(false)
   const [hasOpened, setHasOpened] = useState(hasEdit)
   const [assetMount, setAssetMount] = useState<HTMLDivElement | null>(null)
-  const subtitleEdit = useRef<(proposal: SubtitleProposal) => void>(null)
+  const timeline = useRef<TimelineEditorActions>(null)
   const [selectedClipId, setSelectedClipId] = useState<string>()
   // 候选按任务独立保存，乱序完成时也能从历史任务重新打开。
   const [jobs, setJobs] = useState<Record<string, TaskView>>({})
   const ordered = Object.values(jobs).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const busy = ordered.some(job => job.taskType === "production" && ["queued", "running", "cancelling"].includes(job.status))
-  const [candidate, setCandidate] = useState<EditCandidate[] | null>(null)
   const editing = useEditSession(projectId, episode.id)
   const dirtyEpoch = useRef(0)
 
@@ -224,7 +223,6 @@ export function WorkflowWorkspace({
       if (dirtyRef.current && !await save(doc)) return
       await editing.open()
       setSelectedClipId(undefined)
-      setCandidate(null)
       setHasOpened(true)
     } catch (error) {
       toast(error instanceof Error ? error.message : "无法打开剪辑稿", "error")
@@ -273,12 +271,12 @@ export function WorkflowWorkspace({
 
   // 同一条字幕配音建议产生的片段按原始字幕顺序一起打开。
   function preview(job: TaskView) {
-    const group = job.toolCallId?.split("/")[0]
+    const group = job.toolCallId?.includes("/") ? job.toolCallId.split("/")[0] : undefined
     const batch = job.result?.candidates?.[0]?.subtitleText && group
       ? ordered.filter(item => item.toolCallId?.startsWith(group + "/"))
-        .sort((a,b) => a.createdAt.localeCompare(b.createdAt))
+        .sort((a, b) => Number(a.toolCallId?.split("/")[1]) - Number(b.toolCallId?.split("/")[1]))
       : [job]
-    setCandidate(batch.flatMap(item => item.result?.candidates ?? []))
+    timeline.current?.openCandidates(batch.flatMap(item => item.result?.candidates ?? []))
   }
 
   const labels: Record<string, string> = {
@@ -297,7 +295,7 @@ export function WorkflowWorkspace({
           {job.status === "waiting" && !job.progress?.children && <Button size="xs" onClick={() => command(job, "resume")}>继续{labels[job.progress?.next ?? ""]}</Button>}
           {["queued", "running", "waiting"].includes(job.status) && <Button size="xs" variant="outline" onClick={() => command(job, "cancel")}>取消</Button>}
           {job.status === "failed" && <Button size="xs" onClick={() => command(job, "retry")}>重试</Button>}
-          {job.result?.candidates && <Button size="xs" disabled={!editing.edit} onClick={() => preview(job)}>打开候选</Button>}
+          {!!job.result?.candidates?.length && <Button size="xs" disabled={!editing.edit} onClick={() => preview(job)}>打开候选</Button>}
           {job.result?.recommendation && <p className="w-full">{job.result.recommendation}</p>}
           {!!job.result?.missing?.length && <p>有 {job.result.missing.length} 张图片未生成</p>}
           {job.error && <p className="w-full text-vermilion">{job.error}</p>}
@@ -311,7 +309,7 @@ export function WorkflowWorkspace({
       episodeId={episode.id}
       initialMessages={initialMessages}
       onApplyProposal={applyProposal}
-      onSubtitle={editing.edit ? proposal => subtitleEdit.current?.(proposal) : undefined}
+      onSubtitle={editing.edit ? proposal => timeline.current?.applySubtitle(proposal) : undefined}
       taskLabels={Object.fromEntries(ordered.flatMap(job => {
         const label = labels[job.taskType] + " · " + labels[job.status]
         return [[job.id, label], [job.toolCallId?.split("/")[0] ?? job.id, label]]
@@ -396,9 +394,8 @@ export function WorkflowWorkspace({
             </aside>
 
           {editing.edit ? (
-            <TimelineEditor subtitleEdit={subtitleEdit} initialDoc={editing.edit.doc} settings={settings} onChange={editing.change}
-              projectId={projectId} sourceDoc={doc} onSelectClip={setSelectedClipId} assetMount={leftOpen ? assetMount : null}
-              agentCandidate={candidate} onClearCandidate={() => setCandidate(null)} />
+            <TimelineEditor actions={timeline} initialDoc={editing.edit.doc} settings={settings} onChange={editing.change}
+              projectId={projectId} sourceDoc={doc} onSelectClip={setSelectedClipId} assetMount={leftOpen ? assetMount : null} />
           ) : <>
           <main className="min-w-0 flex-1 p-4">
             <VideoPreview
