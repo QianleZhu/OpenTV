@@ -1,12 +1,14 @@
 "use client"
 
+import { useCanvasStore } from "../canvas-context"
+
 // 文本节点:富文本剧本 / 文案 / 灵感(Tiptap)。
 // 拖动:顶部把手(整条 cursor-grab)拖节点;编辑区留给打字(nodrag)。
 // 尺寸:选中时 NodeResizer 四边四角可拽,上下左右拉伸(尺寸随节点持久化)。
 // data = { title, content(HTML) }。
 
 import { memo, useEffect, useReducer, type ReactNode } from "react"
-import { NodeResizeControl, NodeToolbar, Position, useReactFlow, type NodeProps } from "@xyflow/react"
+import { NodeResizeControl, NodeToolbar, Position, type NodeProps } from "@xyflow/react"
 import { EditorContent, useEditor } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
 import { NodePorts } from "./node-ports"
@@ -72,7 +74,7 @@ export function shouldAdoptExternalContent(
 }
 
 export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps) {
-  const { updateNodeData } = useReactFlow()
+  const { updateNodeData } = useCanvasStore(s => s.graph)
   const d = (data ?? {}) as TextNodeData
   const [, force] = useReducer((x: number) => x + 1, 0)
 

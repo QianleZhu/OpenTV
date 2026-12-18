@@ -1,110 +1,73 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { AnimatePresence, motion } from "motion/react"
-import {
-  ReactFlow,
-  ReactFlowProvider,
-  Background,
-  BackgroundVariant,
-  Controls,
-  addEdge,
-  SelectionMode,
-  useNodesState,
-  useEdgesState,
-  useReactFlow,
-  type Node,
-  type Edge,
-  type Connection,
-} from "@xyflow/react"
+import { ReactFlowProvider, useReactFlow, type Node } from "@xyflow/react"
+import { createCanvasStore, type CanvasProject } from "./store/canvas-store"
+import { CanvasViewport } from "./canvas-viewport"
+import { useCanvasSave } from "./store/use-canvas-save"
+export type { CanvasGraph } from "./store/canvas-store"
 import "@xyflow/react/dist/style.css"
 import { ArrowLeft, ChevronLeft, ChevronRight, Clock, FolderOpen, Plus, Sparkles, Upload } from "lucide-react"
 import { animate, stagger } from "animejs"
 import { uid } from "@/lib/uid"
 import { CanvasAgentPanel } from "./canvas-agent-panel"
 import { AssetLibrary } from "./asset-library"
-import { CanvasContext, uploadMedia } from "./canvas-context"
-import { nodeTypes, edgeTypes, NODE_CATALOG, NODE_PORTS } from "./nodes/registry"
-
-/// 画布图:节点 / 连线 / 视口。节点 = { id, type, position, data },data 形状由节点 type 决定。
-export type CanvasGraph = {
-  nodes: unknown[]
-  edges: unknown[]
-  viewport?: { x: number; y: number; zoom: number }
-}
+import { CanvasContext, useCanvasStore, uploadMedia } from "./canvas-context"
+import { NODE_CATALOG } from "./nodes/registry"
 
 /// Agent 侧栏宽度。下限保证输入框和 chips 还排得开,上限别把画布挤没了
 const AGENT_WIDTH_MIN = 320
 const AGENT_WIDTH_MAX = 720
-const AGENT_WIDTH_DEFAULT = 384
 const AGENT_WIDTH_KEY = "opentv.canvas.agentWidth"
 
 const clampAgentWidth = (w: number) => Math.min(AGENT_WIDTH_MAX, Math.max(AGENT_WIDTH_MIN, Math.round(w)))
 
-export function InfiniteCanvas(props: {
-  projectId: string
-  projectName: string
-  initialGraph: CanvasGraph
-  graphVersion?: string | null
-}) {
+/// 项目切换时同时重建业务状态和 React Flow 内部测量缓存。
+export function InfiniteCanvas(props: CanvasProject) {
+  return <CanvasProvider key={props.projectId} {...props} />
+}
+
+/// 首次挂载时使用服务端图初始化，避免父级刷新覆盖本地编辑。
+function CanvasProvider(props: CanvasProject) {
+  const [store] = useState(() => createCanvasStore(props))
   return (
-    <ReactFlowProvider>
-      <CanvasInner {...props} />
-    </ReactFlowProvider>
+    <CanvasContext.Provider value={store}>
+      <ReactFlowProvider>
+        <CanvasInner />
+      </ReactFlowProvider>
+    </CanvasContext.Provider>
   )
 }
 
-function CanvasInner({
-  projectId,
-  projectName,
-  initialGraph,
-  graphVersion,
-}: {
-  projectId: string
-  projectName: string
-  initialGraph: CanvasGraph
-  graphVersion?: string | null
-}) {
-  const [nodes, setNodes, onNodesChange] = useNodesState<Node>((initialGraph.nodes as Node[]) ?? [])
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>((initialGraph.edges as Edge[]) ?? [])
-  const [agentOpen, setAgentOpen] = useState(true)
+/// 工作区只订阅共享面板与空画布状态。
+function CanvasInner() {
+  useCanvasSave()
+  const projectId = useCanvasStore(s => s.projectId)
+  const projectName = useCanvasStore(s => s.projectName)
+  const isEmpty = useCanvasStore(s => !s.nodes.length)
+  const saveConflict = useCanvasStore(s => s.saveStatus === "conflict")
+  const { insertGraph } = useCanvasStore(s => s.graph)
+  const { agentOpen, agentWidth, assetLibOpen, addOpen, ctxMenu, ctxView } = useCanvasStore(s => s.ui)
+  const setUI = useCanvasStore(s => s.setUI)
   // 侧栏宽度:先用默认值渲染,挂载后再读 localStorage —— 服务端没有 window,
   // 直接在 useState 里读会让首屏和客户端不一致(hydration 报错)
-  const [agentWidth, setAgentWidth] = useState(AGENT_WIDTH_DEFAULT)
   const [resizing, setResizing] = useState(false)
   useEffect(() => {
     // 异步一跳再 setState:effect 体内同步 setState 有 lint 规则拦(会引发级联渲染)。
     // 不在 useState 初值里读 localStorage —— 那会让服务端渲染出的宽度和客户端不一致
     const t = setTimeout(() => {
       const saved = Number(window.localStorage.getItem(AGENT_WIDTH_KEY))
-      if (Number.isFinite(saved) && saved > 0) setAgentWidth(clampAgentWidth(saved))
+      if (Number.isFinite(saved) && saved > 0) setUI({ agentWidth: clampAgentWidth(saved) })
     }, 0)
     return () => clearTimeout(t)
-  }, [])
-  useEffect(() => {
-    // 拖动过程中不写,松手才存:mousemove 很密,每帧写一次 localStorage 是同步 IO
-    if (resizing) return
-    window.localStorage.setItem(AGENT_WIDTH_KEY, String(agentWidth))
-  }, [resizing, agentWidth])
-  const [assetLibOpen, setAssetLibOpen] = useState(false)
-  const [addOpen, setAddOpen] = useState(false)
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null)
-  const [ctxView, setCtxView] = useState<"main" | "nodes">("main")
+  }, [setUI])
   const introRef = useRef<HTMLDivElement>(null)
   const addRef = useRef<HTMLDivElement>(null)
   const uploadInputRef = useRef<HTMLInputElement>(null)
   const pendingPosRef = useRef<{ x: number; y: number } | null>(null)
   const rf = useReactFlow()
-  const isEmpty = nodes.length === 0
-
-  // 选中的节点 → 传给侧边 Agent 作「节点引用」。**支持多选**(框选 / ⌘ 点选):
-  // 跨镜头的活(景别有没有重复、主色一致不一致)必须同时看见几个节点才判得了。
-  // 只给 id,快照与画面由 Agent 面板按需序列化 —— 这里不做任何取数。
-  const selectedNodeIds = useMemo(
-    () => nodes.filter((n) => n.selected).map((n) => n.id),
-    [nodes],
-  )
 
   // 空状态入场动效(anime.js v4)
   useEffect(() => {
@@ -124,96 +87,12 @@ function CanvasInner({
   useEffect(() => {
     if (!addOpen) return
     const onDown = (e: PointerEvent) => {
-      if (!addRef.current?.contains(e.target as HTMLElement)) setAddOpen(false)
+      if (!addRef.current?.contains(e.target as HTMLElement)) setUI({ addOpen: false })
     }
     window.addEventListener("pointerdown", onDown)
     return () => window.removeEventListener("pointerdown", onDown)
-  }, [addOpen])
+  }, [addOpen, setUI])
 
-  // 自动保存:节点 / 连线变化后防抖写回 Canvas.graph(顺带存当前视口);跳过首帧。
-  // 乐观锁:带上加载时的版本(updatedAt),库里更新则 409 拒绝——防止开着的旧页签
-  // 把后台迁移/其它页签的修改整张盖掉;冲突后本页签停止保存并提示刷新。
-  const firstSave = useRef(true)
-  const versionRef = useRef<string | null>(graphVersion ?? null)
-  const [saveConflict, setSaveConflict] = useState(false)
-  useEffect(() => {
-    if (firstSave.current) {
-      firstSave.current = false
-      return
-    }
-    if (saveConflict) return // 已冲突:停手,等用户刷新
-    const t = setTimeout(async () => {
-      try {
-        const obj = rf.toObject()
-        const res = await fetch(`/api/projects/${projectId}/canvas`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            graph: { nodes: obj.nodes, edges: obj.edges, viewport: obj.viewport },
-            baseVersion: versionRef.current,
-          }),
-        })
-        if (res.status === 409) {
-          setSaveConflict(true)
-          return
-        }
-        if (res.ok) {
-          const j = (await res.json().catch(() => null)) as { version?: string } | null
-          if (j?.version) versionRef.current = j.version
-        }
-      } catch {
-        /* 网络抖动:下次变化再存 */
-      }
-    }, 800)
-    return () => clearTimeout(t)
-  }, [nodes, edges, projectId, rf, saveConflict])
-
-  const onConnect = useCallback(
-    (c: Connection) => setEdges((eds) => addEdge({ ...c, type: "flow", zIndex: -1 }, eds)),
-    [setEdges],
-  )
-
-  // 组壳里的子节点拖出壳边界 → 自动脱离父子关系(转为画布绝对坐标),不再被框在组里
-  const onNodeDragStop = useCallback(
-    (_e: unknown, node: Node) => {
-      if (!node.parentId) return
-      const parent = rf.getNode(node.parentId)
-      if (!parent) return
-      const pw = parent.width ?? parent.measured?.width ?? 0
-      const ph = parent.height ?? parent.measured?.height ?? 0
-      const nw = node.measured?.width ?? 0
-      const nh = node.measured?.height ?? 0
-      // 以节点中心是否仍在壳内判定
-      const cx = node.position.x + nw / 2
-      const cy = node.position.y + nh / 2
-      if (cx >= 0 && cy >= 0 && cx <= pw && cy <= ph) return
-      setNodes((nds) =>
-        nds.map((n) =>
-          n.id === node.id
-            ? {
-                ...n,
-                parentId: undefined,
-                extent: undefined,
-                position: { x: parent.position.x + n.position.x, y: parent.position.y + n.position.y },
-              }
-            : n,
-        ),
-      )
-    },
-    [rf, setNodes],
-  )
-
-  // 连线类型校验:仅当「源节点的 out 类型」∈「目标节点的 in 类型集合」才允许连接。
-  // 拖线时不匹配的端点会被 React Flow 置灰、无法落线。
-  const isValidConnection = useCallback(
-    (c: Connection | Edge) => {
-      if (c.source === c.target) return false
-      const srcOut = NODE_PORTS[rf.getNode(c.source)?.type ?? ""]?.out
-      const tgtIn = NODE_PORTS[rf.getNode(c.target)?.type ?? ""]?.in ?? []
-      return !!srcOut && tgtIn.includes(srcOut)
-    },
-    [rf],
-  )
 
   const addNode = useCallback(
     (type: string, screen?: { x: number; y: number }) => {
@@ -228,19 +107,18 @@ function CanvasInner({
         node.width = 340
         node.height = 260
       }
-      setNodes((nds) => [...nds, node])
-      setAddOpen(false)
-      setCtxMenu(null)
+      insertGraph(node)
+      setUI({ addOpen: false, ctxMenu: null })
     },
-    [rf, setNodes],
+    [rf, insertGraph, setUI],
   )
 
   // 右键「上传」:选文件 → 上传 OSS → 按 kind 在该位置建对应媒体节点
   const startUpload = useCallback((screen: { x: number; y: number }) => {
     pendingPosRef.current = screen
-    setCtxMenu(null)
+    setUI({ ctxMenu: null })
     uploadInputRef.current?.click()
-  }, [])
+  }, [setUI])
 
   const onUploadFile = useCallback(
     async (file?: File | null) => {
@@ -252,8 +130,7 @@ function CanvasInner({
           y: window.innerHeight / 2 - 120,
         }
         const position = rf.screenToFlowPosition(screen)
-        setNodes((nds) => [
-          ...nds,
+        insertGraph([
           {
             id: uid(),
             type: r.kind,
@@ -266,7 +143,7 @@ function CanvasInner({
         /* 上传失败:节点不创建(节点内上传有错误提示;这里静默) */
       }
     },
-    [projectId, rf, setNodes],
+    [projectId, rf, insertGraph],
   )
 
   // 「添加节点 / 添加资源」面板(顶栏下拉 + 右键二级复用)。screen = 落点(缺省视口中心)
@@ -304,7 +181,7 @@ function CanvasInner({
       <p className="px-2.5 py-1 text-[11px] tracking-wide text-muted-foreground">添加资源</p>
       <button
         onClick={() => {
-          setAddOpen(false)
+          setUI({ addOpen: false })
           startUpload(screen ?? { x: window.innerWidth / 2 - 200, y: window.innerHeight / 2 - 120 })
         }}
         className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent"
@@ -330,59 +207,10 @@ function CanvasInner({
   )
 
   return (
-    <CanvasContext.Provider value={{ projectId }}>
       <div className="fixed inset-0 flex bg-background">
       {/* 画布主区 */}
       <div className="relative min-w-0 flex-1">
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          edgeTypes={edgeTypes}
-          defaultEdgeOptions={{ type: "flow", zIndex: -1 }}
-          connectionRadius={34}
-          connectionLineStyle={{ stroke: "var(--foreground)", strokeWidth: 1.5 }}
-          isValidConnection={isValidConnection}
-          onNodeDragStop={onNodeDragStop}
-          // Figma 式交互:滚动/双指 = 平移画布(捏合缩放保留),左键拖空白 = 框选,中/右键拖 = 平移
-          panOnScroll
-          zoomOnScroll={false}
-          selectionOnDrag
-          panOnDrag={[1, 2]}
-          selectionMode={SelectionMode.Partial}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onConnect={onConnect}
-          onPaneContextMenu={(e) => {
-            e.preventDefault()
-            setCtxView("main")
-            setCtxMenu({ x: e.clientX, y: e.clientY })
-          }}
-          onPaneClick={() => {
-            setCtxMenu(null)
-            setAddOpen(false)
-          }}
-          defaultViewport={initialGraph.viewport ?? { x: 0, y: 0, zoom: 1 }}
-          minZoom={0.2}
-          maxZoom={2.5}
-          proOptions={{ hideAttribution: true }}
-          className="!bg-transparent"
-        >
-          <Background
-            id="grid-lines"
-            variant={BackgroundVariant.Lines}
-            gap={112}
-            lineWidth={1}
-            color="var(--border)"
-            style={{ opacity: 0.5 }}
-          />
-          <Background id="grid-dots" variant={BackgroundVariant.Dots} gap={28} size={1} color="var(--border)" />
-          <Controls
-            showInteractive={false}
-            position="bottom-right"
-            className="!rounded-xl !border !border-border !bg-card/90 !shadow-sm !backdrop-blur-xl [&>button]:!border-border [&>button]:!bg-transparent [&>button:hover]:!bg-accent"
-          />
-        </ReactFlow>
+        <CanvasViewport />
 
         {/* 极轻的中心柔光 + 边缘压暗 */}
         <div
@@ -428,7 +256,7 @@ function CanvasInner({
             {/* 添加节点 */}
             <div ref={addRef} className="pointer-events-auto relative">
               <button
-                onClick={() => setAddOpen((v) => !v)}
+                onClick={() => setUI({ addOpen: !addOpen })}
                 className="flex items-center gap-1.5 rounded-full border border-border bg-card/70 px-3.5 py-2 text-xs font-medium text-ink shadow-sm ring-1 ring-foreground/[0.02] backdrop-blur-xl transition-all hover:border-foreground/20 hover:shadow-md"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -444,7 +272,7 @@ function CanvasInner({
 
           {!agentOpen && (
             <button
-              onClick={() => setAgentOpen(true)}
+              onClick={() => setUI({ agentOpen: true })}
               className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-border bg-card/70 px-3.5 py-2 text-xs font-medium text-ink shadow-sm ring-1 ring-foreground/[0.02] backdrop-blur-xl transition-all hover:border-foreground/20 hover:shadow-md"
             >
               <Sparkles className="h-3.5 w-3.5 text-vermilion" />
@@ -502,7 +330,7 @@ function CanvasInner({
               </button>
               <div className="my-1 h-px bg-border" />
               <button
-                onClick={() => setCtxView("nodes")}
+                onClick={() => setUI({ ctxView: "nodes" })}
                 className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm text-ink transition-colors hover:bg-accent"
               >
                 添加节点
@@ -523,7 +351,7 @@ function CanvasInner({
           ) : (
             <>
               <button
-                onClick={() => setCtxView("main")}
+                onClick={() => setUI({ ctxView: "main" })}
                 className="mb-0.5 flex w-full items-center gap-1 rounded-lg px-2.5 py-1.5 text-left text-[11px] tracking-wide text-muted-foreground transition-colors hover:text-ink"
               >
                 <ChevronLeft className="h-3 w-3" /> 返回
@@ -558,10 +386,12 @@ function CanvasInner({
               onPointerMove={(e) => {
                 if (!resizing) return
                 // 面板贴右边缘:宽度 = 视口右边到指针的距离
-                setAgentWidth(clampAgentWidth(window.innerWidth - e.clientX))
+                setUI({ agentWidth: clampAgentWidth(window.innerWidth - e.clientX) })
               }}
               onPointerUp={(e) => {
                 e.currentTarget.releasePointerCapture(e.pointerId)
+                // 只在拖动结束时写入，避免首次挂载用默认宽度覆盖用户偏好。
+                window.localStorage.setItem(AGENT_WIDTH_KEY, String(agentWidth))
                 setResizing(false)
               }}
               className="absolute inset-y-0 left-0 z-20 w-2 -translate-x-1/2 cursor-col-resize"
@@ -570,8 +400,7 @@ function CanvasInner({
             <div className="absolute inset-y-0 right-0" style={{ width: agentWidth }}>
               <CanvasAgentPanel
                 projectId={projectId}
-                selectedNodeIds={selectedNodeIds}
-                onClose={() => setAgentOpen(false)}
+                onClose={() => setUI({ agentOpen: false })}
               />
             </div>
           </motion.aside>
@@ -592,7 +421,7 @@ function CanvasInner({
 
       {/* 左下角:资产库 */}
       <button
-        onClick={() => setAssetLibOpen(true)}
+        onClick={() => setUI({ assetLibOpen: true })}
         className="fixed bottom-4 left-4 z-30 flex items-center gap-1.5 rounded-full border border-border bg-card/80 px-3.5 py-2 text-sm text-muted-foreground shadow-sm backdrop-blur-xl transition-colors hover:text-ink"
       >
         <FolderOpen className="h-4 w-4" />
@@ -601,14 +430,13 @@ function CanvasInner({
       {assetLibOpen && (
         <AssetLibrary
           projectId={projectId}
-          onClose={() => setAssetLibOpen(false)}
+          onClose={() => setUI({ assetLibOpen: false })}
           onAdd={(item) => {
             const position = rf.screenToFlowPosition({
               x: window.innerWidth / 2 - 160,
               y: window.innerHeight / 2 - 120,
             })
-            setNodes((nds) => [
-              ...nds,
+            insertGraph([
               {
                 id: uid(),
                 type: item.kind,
@@ -617,11 +445,10 @@ function CanvasInner({
                 data: { title: "", url: item.url, uploaded: true },
               },
             ])
-            setAssetLibOpen(false)
+            setUI({ assetLibOpen: false })
           }}
         />
       )}
       </div>
-    </CanvasContext.Provider>
   )
 }

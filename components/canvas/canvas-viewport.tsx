@@ -1,0 +1,107 @@
+"use client"
+
+import { memo, useCallback } from "react"
+import {
+  ReactFlow,
+  Background,
+  BackgroundVariant,
+  Controls,
+  SelectionMode,
+  useReactFlow,
+  type Node,
+  type Edge,
+  type Connection,
+} from "@xyflow/react"
+import { useCanvasStore } from "./canvas-context"
+import { nodeTypes, edgeTypes, NODE_PORTS } from "./nodes/registry"
+
+/// 高频图变化只更新视图，工具栏和 Agent 按各自选择器订阅。
+export const CanvasViewport = memo(function CanvasViewport() {
+  const nodes = useCanvasStore(s => s.nodes)
+  const edges = useCanvasStore(s => s.edges)
+  const initialViewport = useCanvasStore(s => s.initialViewport)
+  const setUI = useCanvasStore(s => s.setUI)
+  const { onNodesChange, onEdgesChange, onConnect, detachNode } = useCanvasStore(s => s.graph)
+  const rf = useReactFlow()
+
+  // 组壳里的子节点拖出壳边界 → 自动脱离父子关系(转为画布绝对坐标),不再被框在组里
+  const onNodeDragStop = useCallback(
+    (_e: unknown, node: Node) => {
+      if (!node.parentId) return
+      const parent = rf.getNode(node.parentId)
+      if (!parent) return
+      const pw = parent.width ?? parent.measured?.width ?? 0
+      const ph = parent.height ?? parent.measured?.height ?? 0
+      const nw = node.measured?.width ?? 0
+      const nh = node.measured?.height ?? 0
+      // 以节点中心是否仍在壳内判定
+      const cx = node.position.x + nw / 2
+      const cy = node.position.y + nh / 2
+      if (cx >= 0 && cy >= 0 && cx <= pw && cy <= ph) return
+      detachNode(node.id, { x: parent.position.x + node.position.x, y: parent.position.y + node.position.y })
+    },
+    [rf, detachNode],
+  )
+
+  // 连线类型校验:仅当「源节点的 out 类型」∈「目标节点的 in 类型集合」才允许连接。
+  // 拖线时不匹配的端点会被 React Flow 置灰、无法落线。
+  const isValidConnection = useCallback(
+    (c: Connection | Edge) => {
+      if (c.source === c.target) return false
+      const srcOut = NODE_PORTS[rf.getNode(c.source)?.type ?? ""]?.out
+      const tgtIn = NODE_PORTS[rf.getNode(c.target)?.type ?? ""]?.in ?? []
+      return !!srcOut && tgtIn.includes(srcOut)
+    },
+    [rf],
+  )
+
+  return (
+    <ReactFlow
+      nodes={nodes}
+      edges={edges}
+      nodeTypes={nodeTypes}
+      edgeTypes={edgeTypes}
+      defaultEdgeOptions={{ type: "flow", zIndex: -1 }}
+      connectionRadius={34}
+      connectionLineStyle={{ stroke: "var(--foreground)", strokeWidth: 1.5 }}
+      isValidConnection={isValidConnection}
+      onNodeDragStop={onNodeDragStop}
+      // Figma 式交互:滚动/双指 = 平移画布(捏合缩放保留),左键拖空白 = 框选,中/右键拖 = 平移
+      panOnScroll
+      zoomOnScroll={false}
+      selectionOnDrag
+      panOnDrag={[1, 2]}
+      selectionMode={SelectionMode.Partial}
+      onNodesChange={onNodesChange}
+      onEdgesChange={onEdgesChange}
+      onConnect={onConnect}
+      onPaneContextMenu={(e) => {
+        e.preventDefault()
+        setUI({ ctxView: "main", ctxMenu: { x: e.clientX, y: e.clientY } })
+      }}
+      onPaneClick={() => {
+        setUI({ ctxMenu: null, addOpen: false })
+      }}
+      defaultViewport={initialViewport ?? { x: 0, y: 0, zoom: 1 }}
+      minZoom={0.2}
+      maxZoom={2.5}
+      proOptions={{ hideAttribution: true }}
+      className="!bg-transparent"
+    >
+      <Background
+        id="grid-lines"
+        variant={BackgroundVariant.Lines}
+        gap={112}
+        lineWidth={1}
+        color="var(--border)"
+        style={{ opacity: 0.5 }}
+      />
+      <Background id="grid-dots" variant={BackgroundVariant.Dots} gap={28} size={1} color="var(--border)" />
+      <Controls
+        showInteractive={false}
+        position="bottom-right"
+        className="!rounded-xl !border !border-border !bg-card/90 !shadow-sm !backdrop-blur-xl [&>button]:!border-border [&>button]:!bg-transparent [&>button:hover]:!bg-accent"
+      />
+    </ReactFlow>
+  )
+})

@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport, lastAssistantMessageIsCompleteWithToolCalls } from "ai"
 import type { FileUIPart, UIMessage } from "ai"
-import { useReactFlow } from "@xyflow/react"
+import { useCanvasStore } from "./canvas-context"
 import { gsap } from "gsap"
 import {
   ArrowUp,
@@ -85,12 +85,9 @@ type AttachItem = {
 
 export function CanvasAgentPanel({
   projectId,
-  selectedNodeIds,
   onClose,
 }: {
   projectId: string
-  /// 画布上唯一选中的节点(节点引用:Agent 感知/可更新它)
-  selectedNodeIds?: string[]
   onClose: () => void
 }) {
   const toast = useToast()
@@ -126,7 +123,8 @@ export function CanvasAgentPanel({
   //   ② update_node 是**写**操作,认错节点就是静默改错东西 —— 这是爆炸半径问题,
   //      模型变强只降低概率、不降低代价;
   //   ③ 人选的节点无歧义,「把这个改一下」不需要它猜。
-  const rf = useReactFlow()
+  const rf = useCanvasStore(s => s.graph)
+  const selectedNodeIds = useCanvasStore(s => s.selectedNodeIds)
   const [nodeRefs, setNodeRefs] = useState<string[]>([])
   const [prevSel, setPrevSel] = useState("")
   const selKey = (selectedNodeIds ?? []).join(",")
@@ -933,8 +931,7 @@ function NodeRefChip({
   onToggleEye: () => void
   onRemove: () => void
 }) {
-  const rf = useReactFlow()
-  const node = rf.getNode(nodeId)
+  const node = useCanvasStore(s => s.graph.getNode(nodeId))
   const data = (node?.data ?? {}) as { title?: string; url?: string; filename?: string }
   const contract = contractFor(node)
   const label = data.title || data.filename || contract?.label || "节点"

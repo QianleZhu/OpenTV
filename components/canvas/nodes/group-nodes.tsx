@@ -9,7 +9,7 @@ import { NodeToolbar, Position, type NodeProps } from "@xyflow/react"
 import { Clapperboard, Download, Images, Loader2, Sparkles } from "lucide-react"
 import { useToast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
-import { useCanvas } from "../canvas-context"
+import { useCanvasStore } from "../canvas-context"
 import { NodePorts } from "./node-ports"
 import { generateShotMedia, useStoryboard } from "./storyboard-store"
 
@@ -17,7 +17,7 @@ type ShellData = { scriptNodeId?: string; kind?: "frames" | "videos"; title?: st
 
 function GroupShellInner({ data, selected }: NodeProps) {
   const d = (data ?? {}) as ShellData
-  const { projectId } = useCanvas()
+  const projectId = useCanvasStore(s => s.projectId)
   const toast = useToast()
   const { record, busy } = useStoryboard(projectId, d.scriptNodeId)
   const kind = d.kind // frames | videos | undefined(资产组)

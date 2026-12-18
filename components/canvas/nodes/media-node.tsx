@@ -11,7 +11,7 @@
 
 import { memo, useRef, useState, type ComponentType } from "react"
 import { createPortal } from "react-dom"
-import { NodeToolbar, Position, useNodeConnections, useNodesData, useReactFlow, type NodeProps } from "@xyflow/react"
+import { NodeToolbar, Position, useNodeConnections, useNodesData, type NodeProps } from "@xyflow/react"
 import {
   ArrowUp,
   AudioLines,
@@ -88,7 +88,7 @@ import {
   visiblePresetParams,
   type NodePreset,
 } from "@/lib/canvas/node-presets"
-import { useCanvas, uploadMedia } from "../canvas-context"
+import { useCanvasStore, uploadMedia } from "../canvas-context"
 import { NodePorts } from "./node-ports"
 import { isTextSource } from "./text-source"
 import { Dropdown, RichDropdown } from "./dropdown"
@@ -230,8 +230,8 @@ const CONFIG: Record<
 
 function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }) {
   const toast = useToast()
-  const { updateNodeData, addNodes, addEdges, getNode, getNodes, setNodes, setEdges } = useReactFlow()
-  const { projectId } = useCanvas()
+  const { updateNodeData, insertGraph, getNode, getNodes, removeNode: deleteNode } = useCanvasStore(s => s.graph)
+  const projectId = useCanvasStore(s => s.projectId)
   const d = (data ?? {}) as MediaData
   const cfg = CONFIG[kind]
   const fileRef = useRef<HTMLInputElement>(null)
@@ -602,7 +602,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   // 创建副本:在右下偏移处复制一个同类型节点(去掉绑定,作为独立节点)
   function duplicate() {
     const pos = getNode(id)?.position ?? { x: 0, y: 0 }
-    addNodes({
+    insertGraph({
       id: uid(),
       type: kind,
       position: { x: pos.x + 40, y: pos.y + 40 },
@@ -612,8 +612,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   }
 
   function removeNode() {
-    setEdges((eds) => eds.filter((e) => e.source !== id && e.target !== id))
-    setNodes((nds) => nds.filter((n) => n.id !== id))
+    deleteNode(id)
   }
 
   // 下载:fetch → blob 触发下载;跨域失败则新窗口打开
@@ -656,7 +655,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
       if (!res.ok || !j?.url) throw new Error(j?.error || "提取音频失败")
       const pos = getNode(id)?.position ?? { x: 0, y: 0 }
       const newId = uid()
-      addNodes({
+      insertGraph({
         id: newId,
         type: "audio",
         position: { x: pos.x + 380 + 140, y: pos.y + 260 },
@@ -666,8 +665,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
           mediaType: "audio/mpeg",
           uploaded: true, // 展示型节点(非生成),不显示 composer
         },
-      })
-      addEdges({ id: `e-${id}-${newId}`, source: id, target: newId, type: "flow", zIndex: -1 })
+      }, [{ id: `e-${id}-${newId}`, source: id, target: newId, type: "flow", zIndex: -1 }])
     } catch (e) {
       const message = e instanceof Error ? e.message : "提取音频失败"
       setErr(message)
@@ -684,13 +682,12 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
     setMenu(null)
     const pos = getNode(id)?.position ?? { x: 0, y: 0 }
     const newId = uid()
-    addNodes({
+    insertGraph({
       id: newId,
       type: "videoScript",
       position: { x: pos.x + 380 + 140, y: pos.y },
       data: { sourceVideoUrl: url, sourceName: title },
-    })
-    addEdges({ id: `e-${id}-${newId}`, source: id, target: newId, type: "flow", zIndex: -1 })
+    }, [{ id: `e-${id}-${newId}`, source: id, target: newId, type: "flow", zIndex: -1 }])
   }
 
   // 衍生 / 抽帧:以本节点为源,右侧拉出一个带内置预设的图片节点,连线。
@@ -701,7 +698,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
     setMenu(null)
     const pos = getNode(id)?.position ?? { x: 0, y: 0 }
     const newId = uid()
-    addNodes({
+    const derived = {
       id: newId,
       type: "image",
       position: { x: pos.x + (kind === "video" ? 380 : 320) + 140, y: pos.y },
@@ -724,8 +721,8 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
             }
           : {}),
       },
-    })
-    addEdges({ id: `e-${id}-${newId}`, source: id, target: newId, type: "flow", zIndex: -1 })
+    }
+    const links = [{ id: `e-${id}-${newId}`, source: id, target: newId, type: "flow", zIndex: -1 }]
 
     // 需要连线补齐的槽位:画布上正好只有一个「合适的产出节点」时直接连上,
     // 省掉「拉出来还得自己再连一根线」。多于一个就不猜——槽位 UI 会告诉用户该连什么。
@@ -737,7 +734,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
           return n.type === "image" && nd.presetKey === slot.preferFrom && !!nd.url
         })
         if (candidates.length === 1) {
-          addEdges({
+          links.push({
             id: `e-${candidates[0].id}-${newId}`,
             source: candidates[0].id,
             target: newId,
@@ -747,6 +744,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
         }
       }
     }
+    insertGraph(derived, links)
   }
 
   return (

@@ -1,14 +1,22 @@
 "use client"
 
-// 画布上下文:把 projectId 提供给所有自定义节点(节点组件靠它上传媒体等)。
-// React Flow 自定义节点只能拿到 data,项目级信息经 Context 下发。
-
 import { createContext, useContext } from "react"
+import { useStore } from "zustand"
+import type { createCanvasStore } from "./store/canvas-store"
 
-export const CanvasContext = createContext<{ projectId: string }>({ projectId: "" })
+type CanvasStore = ReturnType<typeof createCanvasStore>
+export const CanvasContext = createContext<CanvasStore | null>(null)
 
-export function useCanvas() {
-  return useContext(CanvasContext)
+/// Context 只提供稳定的实例，业务订阅由选择器控制。
+export function useCanvasApi() {
+  const store = useContext(CanvasContext)
+  if (!store) throw new Error("画布组件必须位于画布上下文内")
+  return store
+}
+
+/// 只订阅当前组件使用的状态。
+export function useCanvasStore<T>(selector: (state: ReturnType<CanvasStore["getState"]>) => T) {
+  return useStore(useCanvasApi(), selector)
 }
 
 /// 画布内上传媒体(图片/视频/音频),返回 { url, mediaType, filename, kind }

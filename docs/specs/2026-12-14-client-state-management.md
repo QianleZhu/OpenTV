@@ -43,14 +43,19 @@ Zustand 持有唯一可写的业务图。页面初始图只用于创建 Store，
 | 工具栏、脚本建组、Agent | insertGraph | 一次 set 追加有序节点与关联边，支持单节点 |
 | 文本、媒体、生成回填 | updateNodeData | 按 ID 合并最新 data，仅替换目标节点。异步结果返回时节点已删除则忽略 |
 | 节点拖出分组 | detachNode | 同次更新绝对位置并清除 parentId 和 extent |
-| 业务删除 | removeNodes | 一次更新节点、关联边和选中信息，沿用现有分组删除规则 |
+| 业务删除 | removeNode | 一次更新节点、关联边和选中信息，沿用现有分组删除规则 |
 
 组件调用具名动作。异步请求在业务逻辑中执行，完成后对发起请求的项目 Store 提交结果。动作通过函数式 set 读取最新图，保留无关节点和边的对象引用。迁移时按入口逐个替换实例写入方法，保留坐标转换、视口控制等实例调用。
 
 参考 [React Flow 状态管理](https://reactflow.dev/learn/advanced-use/state-management)和[渲染性能建议](https://reactflow.dev/learn/advanced-use/performance)。
 
-## 实施与验收待办
+## 受控画布实现与验收
 
-- [ ] 创建项目级 Store 和 Provider，接入受控数组与选择订阅。
-- [ ] 迁移节点、工具栏、Agent 和异步回填，验证建组、脱组、删除和连线结果。
-- [ ] 验证拖动时无关面板的渲染次数，以及切换项目后的状态隔离。
+[项目 Store](../../components/canvas/store/canvas-store.ts) 持有项目标识、共享面板状态、图动作和保存状态。[画布视图](../../components/canvas/canvas-viewport.tsx) 独立订阅节点和连线。Agent 引用选择通过面板自身订阅更新。拖动侧栏的瞬时状态留在组件，松手时记忆宽度。
+
+[保存逻辑](../../components/canvas/store/use-canvas-save.ts) 订阅图数组变化，沿用 800ms 防抖和整图 PUT。请求串行执行，遇到 409 停写并提示刷新。分镜缓存独立。
+
+- [x] 工具栏、节点、Agent 契约和生成回填共用图动作。
+- [x] Store 测试覆盖批量插入、脱组、删除、项目隔离和延迟回填。
+- [x] React Profiler 验证连续 20 次位置更新没有触发只订阅选中 ID 的测试组件提交，取消选中后提交一次。
+- [x] 模拟慢请求验证新版本补存与冲突停写。独立 Chrome 环境验证文本节点创建、拖动、坐标保存与项目切换，使用模拟接口。

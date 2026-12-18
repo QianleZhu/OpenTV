@@ -7,6 +7,7 @@
 // 但也不能让它一直跟着鼠标——那样越靠近它越躲开,永远点不到。所以「出现时取一次指针位置」。
 
 import { memo, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react"
+import { useCanvasStore } from "../canvas-context"
 import { EdgeLabelRenderer, getBezierPath, useReactFlow, useStore, type EdgeProps } from "@xyflow/react"
 import { Scissors } from "lucide-react"
 
@@ -21,7 +22,8 @@ export const FlowEdge = memo(function FlowEdge({
   sourcePosition,
   targetPosition,
 }: EdgeProps) {
-  const { setEdges, screenToFlowPosition } = useReactFlow()
+  const { onEdgesChange } = useCanvasStore(s => s.graph)
+  const { screenToFlowPosition } = useReactFlow()
   const [edgePath, labelX, labelY] = getBezierPath({
     sourceX,
     sourceY,
@@ -122,7 +124,7 @@ export const FlowEdge = memo(function FlowEdge({
             type="button"
             onMouseEnter={() => setOverCut(true)}
             onMouseLeave={() => setOverCut(false)}
-            onClick={() => setEdges((es) => es.filter((e) => e.id !== id))}
+            onClick={() => onEdgesChange([{ type: "remove", id }])}
             title="删除连线"
             aria-label="删除连线"
             className="nodrag nopan pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-md transition-colors hover:border-destructive/40 hover:text-destructive"

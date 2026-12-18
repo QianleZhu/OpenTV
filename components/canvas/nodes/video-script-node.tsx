@@ -11,7 +11,7 @@
 // 一个都没有时直接把按钮禁掉并说明,不静默降级成抽帧。
 
 import { memo, useRef, useState } from "react"
-import { NodeToolbar, Position, useNodeConnections, useNodesData, useReactFlow, type NodeProps } from "@xyflow/react"
+import { NodeToolbar, Position, useNodeConnections, useNodesData, type NodeProps } from "@xyflow/react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { Check, Copy, Download, Loader2, RotateCcw, ScanText, Send, Video } from "lucide-react"
@@ -22,7 +22,7 @@ import {
   findScriptTemplate,
   scriptTemplateOptions,
 } from "@/lib/video-script/templates"
-import { useCanvas } from "../canvas-context"
+import { useCanvasStore } from "../canvas-context"
 import { NodePorts } from "./node-ports"
 import { Dropdown, RichDropdown } from "./dropdown"
 import { HighlightArea } from "./highlight-area"
@@ -49,8 +49,8 @@ const PROSE =
 
 export const VideoScriptNode = memo(function VideoScriptNode({ id, data, selected }: NodeProps) {
   const toast = useToast()
-  const { updateNodeData } = useReactFlow()
-  const { projectId } = useCanvas()
+  const { updateNodeData } = useCanvasStore(s => s.graph)
+  const projectId = useCanvasStore(s => s.projectId)
   const d = (data ?? {}) as VideoScriptData
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)

@@ -7,14 +7,14 @@
 // 空态给三种输入形式(目前仅「剧本生成分镜脚本」)。
 
 import { memo, useCallback, useEffect, useRef, useState } from "react"
-import { NodeToolbar, Position, useNodeConnections, useNodesData, useReactFlow, type Edge, type Node, type NodeProps } from "@xyflow/react"
+import { NodeToolbar, Position, useNodeConnections, useNodesData, type Edge, type Node, type NodeProps } from "@xyflow/react"
 import { ArrowRight, ArrowUp, Check, ChevronDown, Clapperboard, FileText, Image as ImageIcon, Images, Languages, List, Loader2, Palette, ScrollText, Sparkles, User, Wand2, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { uid } from "@/lib/uid"
 import { modelOptions, resolveCanonicalModel } from "@/lib/ai/model-registry"
 import type { AssetKind, ScriptAsset, ScriptData, Shot, StepSkills, StoryboardRecord } from "@/lib/script/types"
 import { collectAssetRefs } from "@/lib/script/refs"
-import { useCanvas, uploadMedia } from "../canvas-context"
+import { useCanvasStore, uploadMedia } from "../canvas-context"
 import { NodePorts } from "./node-ports"
 import { isTextSource } from "./text-source"
 import { HighlightArea } from "./highlight-area"
@@ -59,8 +59,8 @@ function stripHtml(html: string) {
 
 function ScriptNodeInner({ id, data, selected }: NodeProps) {
   const toast = useToast()
-  const { updateNodeData, addNodes, addEdges, getNode, getNodes } = useReactFlow()
-  const { projectId } = useCanvas()
+  const { updateNodeData, insertGraph, getNode, getNodes } = useCanvasStore(s => s.graph)
+  const projectId = useCanvasStore(s => s.projectId)
   const d = (data ?? {}) as ScriptData
   const [text, setText] = useState(DEFAULT_PROMPT)
   const [modelOpen, setModelOpen] = useState(false)
@@ -407,8 +407,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       })
       edges.push({ id: `e-${nid}-${id}`, source: nid, target: id, type: "flow", zIndex: -1 })
     })
-    addNodes(nodes)
-    addEdges(edges)
+    insertGraph(nodes, edges)
     return map
   }
 
@@ -460,8 +459,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
         if (src) edges.push({ id: `e-${src}-${nid}`, source: src, target: nid, type: "flow", zIndex: -1 })
       }
     })
-    addNodes(nodes)
-    addEdges(edges)
+    insertGraph(nodes, edges)
   }
 
   const spawnGroup = (type: "assetGroup" | "shotGroup", kind?: "frames" | "videos") => {
@@ -477,15 +475,14 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     }
     const pos = getNode(id)?.position ?? { x: 0, y: 0 }
     const textId = uid()
-    addNodes({
+    insertGraph({
       id: textId,
       type: "text",
       position: { x: pos.x - 400, y: pos.y },
       width: 340,
       height: 260,
       data: { title: "剧本", content: "" },
-    })
-    addEdges({ id: `e-${textId}-${id}`, source: textId, target: id, type: "flow", zIndex: -1 })
+    }, [{ id: `e-${textId}-${id}`, source: textId, target: id, type: "flow", zIndex: -1 }])
     setTimeout(() => taRef.current?.focus(), 0)
   }
 
