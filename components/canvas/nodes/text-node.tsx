@@ -8,7 +8,7 @@ import { useCanvasStore } from "../canvas-context"
 // data = { title, content(HTML) }。
 
 import { memo, useEffect, useReducer, type ReactNode } from "react"
-import { NodeResizeControl, NodeToolbar, Position, type NodeProps } from "@xyflow/react"
+import { NodeResizer, NodeToolbar, Position, type NodeProps } from "@xyflow/react"
 import { EditorContent, useEditor } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
 import { NodePorts } from "./node-ports"
@@ -116,25 +116,14 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
   return (
     // 外层容器不裁剪:让连接端点圆球能露在节点外;缩放手柄/工具栏也定位在这一层
     <div className="relative h-full w-full">
-      {/* 右下角单个缩放手柄(斜线),拽它改尺寸 */}
-      <NodeResizeControl
-        position="bottom-right"
+      {/* 选中后四边和四角均可调整尺寸，端口保持可点击。 */}
+      <NodeResizer
+        isVisible={selected}
         minWidth={260}
         minHeight={160}
-        className="!left-auto !right-1.5 !top-auto !bottom-1.5 !z-20 !transform-none !border-none !bg-transparent"
-        style={{ width: 14, height: 14 }}
-      >
-        <svg
-          viewBox="0 0 12 12"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          className="pointer-events-none h-full w-full text-muted-foreground/50"
-        >
-          <path d="M11 5 5 11M11 9 9 11" />
-        </svg>
-      </NodeResizeControl>
+        color="var(--vermilion)"
+        handleClassName="!rounded-full !border-card"
+      />
 
       {editor && (
         <NodeToolbar isVisible={selected} position={Position.Top} offset={10}>
