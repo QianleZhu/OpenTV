@@ -421,6 +421,9 @@ model Canvas {
   /// 画布图：{ nodes, edges, viewport }。节点内部数据也挂在各 node 上
   graph Json
 
+  /// 单写者串行提交时，用于识别响应丢失后的同批重试。
+  lastBatchId String?
+
   /// 创建时间
   createdAt DateTime @default(now())
 
