@@ -44,6 +44,26 @@ function GridOrigin() {
   )
 }
 
+/// MiniMap 用宽度计算 SVG 视口与拖动比例，必须传入数值像素。
+function CanvasMiniMap() {
+  const width = useStore(s => Math.min(168, Math.floor(s.width * 0.3)))
+  if (width <= 0) return null
+  return (
+    <MiniMap
+      pannable zoomable
+      position="bottom-right"
+      nodeColor={node => node.selected ? "var(--vermilion)" : "var(--muted-foreground)"}
+      nodeBorderRadius={6}
+      bgColor="var(--card)"
+      maskColor="color-mix(in oklch, var(--background) 68%, transparent)"
+      maskStrokeColor="var(--vermilion)"
+      maskStrokeWidth={2}
+      style={{ width: width, height: 108 }}
+      className="!mr-14 !mb-14 overflow-hidden rounded-xl border border-border shadow-sm"
+    />
+  )
+}
+
 /// 高频图变化只更新视图，工具栏和 Agent 按各自选择器订阅。
 export const CanvasViewport = memo(function CanvasViewport() {
   const [mapOpen, setMapOpen] = useState(true)
@@ -148,18 +168,7 @@ export const CanvasViewport = memo(function CanvasViewport() {
       {snap && <GridOrigin />}
       <ZoomLevel />
       {mapOpen && nodes.length > 0 && (
-        <MiniMap
-          pannable zoomable
-          position="bottom-right"
-          nodeColor={node => node.selected ? "var(--vermilion)" : "var(--muted-foreground)"}
-          nodeBorderRadius={6}
-          bgColor="var(--card)"
-          maskColor="color-mix(in oklch, var(--background) 68%, transparent)"
-          maskStrokeColor="var(--vermilion)"
-          maskStrokeWidth={2}
-          style={{ width: "min(168px, 30%)", height: 108 }}
-          className="!mr-14 !mb-14 overflow-hidden rounded-xl border border-border shadow-sm"
-        />
+        <CanvasMiniMap />
       )}
       <Controls
         position="bottom-right"
