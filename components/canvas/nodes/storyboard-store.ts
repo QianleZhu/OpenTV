@@ -5,6 +5,7 @@
 // 用同一套 spinner。useSyncExternalStore 订阅。
 
 import { useCallback, useSyncExternalStore } from "react"
+import { flushStoryboards, storyboardEpoch, writeStoryboard } from "./storyboard-writes"
 import { generatingKeys } from "@/lib/script/generating"
 import type { Shot, StoryboardRecord } from "@/lib/script/types"
 
@@ -45,9 +46,15 @@ async function refresh(scriptNodeId: string): Promise<void> {
   const e = entries.get(scriptNodeId)
   if (!e) return
   try {
+    const epoch = storyboardEpoch(e.projectId, scriptNodeId)
+    if (epoch === null) return
+    const version = e.version
     const res = await fetch(`/api/projects/${e.projectId}/storyboard?nodeId=${scriptNodeId}`, { cache: "no-store" })
     if (!res.ok) return
-    e.record = (await res.json()) as StoryboardRecord | null
+    const next = (await res.json()) as StoryboardRecord | null
+    // 等待网络时可能有编辑、确认或生成结果回填。
+    if (version !== e.version || epoch !== storyboardEpoch(e.projectId, scriptNodeId)) return
+    e.record = next
     notify(e)
     reconcile(e, scriptNodeId)
   } catch {
@@ -137,6 +144,7 @@ export async function generateShotMedia(
   e.busy.add(key)
   notify(e)
   try {
+    await flushStoryboards(e.projectId, scriptNodeId)
     const res = await fetch(`/api/projects/${e.projectId}/storyboard/${kind}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -180,6 +188,7 @@ export async function generateAssetMedia(
   e.busy.add(key)
   notify(e)
   try {
+    await flushStoryboards(e.projectId, scriptNodeId)
     const asset = e.record?.assets.find((a) => a.id === assetId)
     const prompt = (params?.prompt || asset?.imagePrompt || asset?.description || asset?.name || "").trim()
     const res = await fetch(`/api/projects/${e.projectId}/storyboard/asset-image`, {
@@ -214,29 +223,7 @@ export function patchAssetData(scriptNodeId: string, assetId: string, patch: Rec
     }
     notify(e)
   }
-  debouncedWrite(`asset:${scriptNodeId}:${assetId}`, patch, (merged) => {
-    void fetch(`/api/projects/${e.projectId}/storyboard`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nodeId: scriptNodeId, assetId, asset: merged }),
-    }).catch(() => {})
-  })
-}
-
-// 编辑写回防抖:本地缓存立即更新(输入不卡),PATCH 合并 600ms 后发一次
-const pendingWrites = new Map<string, { timer: ReturnType<typeof setTimeout>; patch: Record<string, unknown> }>()
-
-function debouncedWrite(key: string, patch: Record<string, unknown>, send: (merged: Record<string, unknown>) => void) {
-  const prev = pendingWrites.get(key)
-  const merged = { ...(prev?.patch ?? {}), ...patch }
-  if (prev) clearTimeout(prev.timer)
-  pendingWrites.set(key, {
-    patch: merged,
-    timer: setTimeout(() => {
-      pendingWrites.delete(key)
-      send(merged)
-    }, 600),
-  })
+  void writeStoryboard(e.projectId, scriptNodeId, { assetId, asset: patch }, "asset")
 }
 
 /// 更新某分镜的字段(composer 编辑,防抖落库)
@@ -247,11 +234,5 @@ export function patchShotPrompt(scriptNodeId: string, shotId: string, patch: Par
     e.record = { ...e.record, shots: e.record.shots.map((s) => (s.id === shotId ? { ...s, ...patch } : s)) }
     notify(e)
   }
-  debouncedWrite(`shot:${scriptNodeId}:${shotId}`, patch as Record<string, unknown>, (merged) => {
-    void fetch(`/api/projects/${e.projectId}/storyboard`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nodeId: scriptNodeId, shotId, shot: merged }),
-    }).catch(() => {})
-  })
+  void writeStoryboard(e.projectId, scriptNodeId, { shotId, shot: patch }, "shot")
 }

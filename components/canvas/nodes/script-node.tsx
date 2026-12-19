@@ -6,6 +6,7 @@
 //   进节点先 GET 记录;running 轮询;done 显状态线;离开/刷新都不丢、能看进度。
 // 空态给三种输入形式(目前仅「剧本生成分镜脚本」)。
 
+import { flushStoryboards, writeStoryboard } from "./storyboard-writes"
 import { memo, useCallback, useEffect, useRef, useState } from "react"
 import { NodeToolbar, Position, useNodeConnections, useNodesData, type Edge, type Node, type NodeProps } from "@xyflow/react"
 import { ArrowRight, ArrowUp, Check, ChevronDown, Clapperboard, FileText, Image as ImageIcon, Images, Languages, List, Loader2, Palette, ScrollText, Sparkles, User, Wand2, Zap } from "lucide-react"
@@ -227,15 +228,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
           }
         : prev,
     )
-    try {
-      await fetch(`/api/projects/${projectId}/storyboard`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nodeId: id, ...patch }),
-      })
-    } catch {
-      /* 编辑落库失败静默(下次读会纠正) */
-    }
+    await writeStoryboard(projectId, id, { ...patch }).catch(() => setErr("分镜保存失败，请重试"))
   }
 
   // 阶段2 资产:改名/改提示词/上传图 → 精准 patchAsset;生图 → 调生图接口(服务端写回)。
@@ -243,15 +236,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     setSb((prev) =>
       prev ? { ...prev, assets: prev.assets.map((a) => (a.id === assetId ? { ...a, ...patch } : a)) } : prev,
     )
-    try {
-      await fetch(`/api/projects/${projectId}/storyboard`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nodeId: id, assetId, asset: patch }),
-      })
-    } catch {
-      /* 静默:下次读会纠正 */
-    }
+    await writeStoryboard(projectId, id, { assetId, asset: patch }).catch(() => setErr("分镜保存失败，请重试"))
   }
 
   const generateAsset = async (
@@ -261,6 +246,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     const asset = sb?.assets.find((a) => a.id === assetId)
     if (!asset) return
     const prompt = (opts?.prompt || asset.imagePrompt || asset.description || asset.name || "").trim()
+    await flushStoryboards(projectId, id)
     const res = await fetch(`/api/projects/${projectId}/storyboard/asset-image`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -308,20 +294,13 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
       imagePrompt: "",
     }
     setSb((prev) => (prev ? { ...prev, assets: [...prev.assets, newAsset] } : prev))
-    try {
-      await fetch(`/api/projects/${projectId}/storyboard`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nodeId: id, addAsset: newAsset }),
-      })
-    } catch {
-      /* 静默:下次读会纠正 */
-    }
+    await writeStoryboard(projectId, id, { addAsset: newAsset }).catch(() => setErr("分镜保存失败，请重试"))
     return newAsset.id
   }
 
   // 阶段3:为某个分镜合成最终提示词(服务端生成 + 写回,返回后更新本地)
   const composeShot = async (shotId: string, model?: string) => {
+    await flushStoryboards(projectId, id)
     const res = await fetch(`/api/projects/${projectId}/storyboard/compose`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -341,15 +320,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
 
   const deleteAssetHandler = async (assetId: string) => {
     setSb((prev) => (prev ? { ...prev, assets: prev.assets.filter((a) => a.id !== assetId) } : prev))
-    try {
-      await fetch(`/api/projects/${projectId}/storyboard`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nodeId: id, removeAssetId: assetId }),
-      })
-    } catch {
-      /* 静默 */
-    }
+    await writeStoryboard(projectId, id, { removeAssetId: assetId }).catch(() => setErr("分镜保存失败，请重试"))
   }
 
   // ── 组 = 批量执行的壳;实体是统一的图片/视频节点(绑定 data),引用 = 连线 ──
