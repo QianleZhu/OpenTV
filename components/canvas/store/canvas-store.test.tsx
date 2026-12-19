@@ -159,6 +159,25 @@ it("确认失败只重试本地事务，未提交到本地时禁止发请求", a
   await sync.stop()
 })
 
+it("本地写入失败后继续编辑，落盘恢复后自动同步最新内容", async () => {
+  const store = createProject("local-recovery")
+  const sync = createCanvasSync(store)
+  await sync.start()
+  const patch = vi.fn(async (_, req) => success(req.body))
+  vi.stubGlobal("fetch", patch)
+  vi.spyOn(sync.journal, "write").mockRejectedValueOnce(new Error("写入失败"))
+  store.getState().graph.updateNodeData("n", { title: "初稿" })
+  await vi.waitFor(() => expect(store.getState().saveStatus).toBe("localError"))
+  expect(patch).not.toHaveBeenCalled()
+
+  // 仅靠下一次编辑恢复同步，不点击重试。
+  store.getState().graph.updateNodeData("n", { title: "新稿" })
+  await vi.waitFor(() => expect(store.getState().saveStatus).toBe("saved"), { timeout: 2500 })
+  expect(patch).toHaveBeenCalledTimes(1)
+  expect(JSON.parse(patch.mock.calls[0][1].body).nodes.upsert[0].data.title).toBe("新稿")
+  await sync.stop()
+})
+
 it("网络恢复重发固定批次，后续修改单独提交", async () => {
   const store = createProject("offline")
   const sync = createCanvasSync(store)

@@ -11,12 +11,15 @@ import type { Shot, StoryboardRecord } from "@/lib/script/types"
 
 type Entry = {
   projectId: string
+  scriptNodeId: string
   record: StoryboardRecord | null
   busy: Set<string> // `${kind}:${shotId}`
   listeners: Set<() => void>
   timer: ReturnType<typeof setInterval> | null
   version: number
 }
+
+const POLL_INTERVAL_MS = 12_000
 
 const entries = new Map<string, Entry>()
 
@@ -31,14 +34,34 @@ function effectiveBusy(e: Entry): Set<string> {
 function getEntry(projectId: string, scriptNodeId: string): Entry {
   let e = entries.get(scriptNodeId)
   if (!e) {
-    e = { projectId, record: null, busy: new Set(), listeners: new Set(), timer: null, version: 0 }
+    e = { projectId, scriptNodeId, record: null, busy: new Set(), listeners: new Set(), timer: null, version: 0 }
     entries.set(scriptNodeId, e)
   }
   return e
 }
 
+// 只在确实有东西在生成时才轮询:分镜生成中(status=running),或记录里还挂着生成中标记
+// (刷新后靠它找回 spinner)。空闲时停掉定时器,避免画布挂着节点就每 12s 无意义地请求。
+function hasPending(e: Entry): boolean {
+  if (e.busy.size > 0) return true
+  const rec = e.record
+  if (!rec) return false
+  return rec.status === "running" || generatingKeys(rec).size > 0
+}
+
+function syncTimer(e: Entry) {
+  const pending = e.listeners.size > 0 && hasPending(e)
+  if (pending && !e.timer) {
+    e.timer = setInterval(() => void refresh(e.scriptNodeId), POLL_INTERVAL_MS)
+  } else if (!pending && e.timer) {
+    clearInterval(e.timer)
+    e.timer = null
+  }
+}
+
 function notify(e: Entry) {
   e.version++
+  syncTimer(e)
   for (const l of e.listeners) l()
 }
 
@@ -96,16 +119,12 @@ function reconcile(e: Entry, scriptNodeId: string): void {
 function subscribe(projectId: string, scriptNodeId: string, cb: () => void): () => void {
   const e = getEntry(projectId, scriptNodeId)
   e.listeners.add(cb)
-  if (!e.timer) {
-    void refresh(scriptNodeId)
-    e.timer = setInterval(() => void refresh(scriptNodeId), 12_000)
-  }
+  // 首个订阅者进来先读一次;是否开定时轮询交给 syncTimer(只有有生成任务时才开)
+  if (e.listeners.size === 1) void refresh(scriptNodeId)
+  syncTimer(e)
   return () => {
     e.listeners.delete(cb)
-    if (e.listeners.size === 0 && e.timer) {
-      clearInterval(e.timer)
-      e.timer = null
-    }
+    syncTimer(e)
   }
 }
 

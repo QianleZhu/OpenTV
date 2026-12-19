@@ -53,6 +53,10 @@ export function createCanvasSync(store: Store) {
         if (!dirty(draft.pending) && !draft.inFlight && !dirty(buffer.pending)) {
           cancelTimers()
           setSaveStatus("saved")
+        } else if (store.getState().saveStatus === "localError") {
+          // 本地写入恢复后放行云端同步，补上慢事务期间已到期的调度。
+          setSaveStatus("pending")
+          if (due && !retry) void send()
         }
       } catch (error) {
         buffer.pending = append(changes, buffer.pending)

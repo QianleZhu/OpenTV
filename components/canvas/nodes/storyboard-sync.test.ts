@@ -10,7 +10,7 @@ afterEach(() => {
 })
 
 it("旧轮询不回滚提示词，分镜 PATCH 确认前不发生成请求", async () => {
-  const old = { shots: [{ id: "shot", imagePrompt: "白天" }], assets: [] }
+  const old = { status: "running", shots: [{ id: "shot", imagePrompt: "白天" }], assets: [] }
   let poll!: (r: Response) => void
   let confirm!: (r: Response) => void
   const request = vi.fn()
@@ -40,4 +40,27 @@ it("旧轮询不回滚提示词，分镜 PATCH 确认前不发生成请求", asy
   })
   expect(request.mock.calls[3][0]).toContain("/storyboard/frame")
   expect(result.current.record?.shots[0].frameUrl).toBe("result.jpg")
+})
+
+it("分镜完成且没有生成任务时停止轮询", async () => {
+  const done = {
+    status: "done",
+    story: "",
+    instruction: null,
+    model: null,
+    stage: 3,
+    shots: [],
+    assets: [],
+    error: null,
+  }
+  const request = vi.fn().mockResolvedValue(Response.json(done))
+  vi.stubGlobal("fetch", request)
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+  const { result, unmount } = renderHook(() => useStoryboard("sync", "script-done"))
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(result.current.record?.status).toBe("done")
+  expect(request).toHaveBeenCalledTimes(1)
+  await act(async () => { await vi.advanceTimersByTimeAsync(36_000) })
+  expect(request).toHaveBeenCalledTimes(1)
+  unmount()
 })

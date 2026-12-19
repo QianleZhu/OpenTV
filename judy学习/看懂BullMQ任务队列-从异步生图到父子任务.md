@@ -112,9 +112,113 @@ const worker = new Worker("image", async (job) => {
 
 Redis 里，等待中和执行中的任务 ID 通常放在列表里，完成和失败的任务 ID 放在有序集合里，每个 Job 的参数、返回值等数据保存在 Hash 里。队列事件另有一条 Stream。
 
-领取任务后，Worker 还会拿到一把有时限的锁，并在执行期间续锁。如果进程崩溃，锁过期后 BullMQ 可以发现任务停滞，把它重新放回等待队列，超过允许次数则标记失败。[Worker 锁与停滞任务](https://docs.bullmq.io/guide/workers/stalled-jobs)解释了这个过程。
+### 图片要画一分钟，锁只有 30 秒，够用吗？
 
-这就带出了一个和生图费用直接相关的问题，后面再看。
+回头看表格第二行。A 和 B 都在执行中，如果处理 A 的进程突然退出，Redis 里的 A 还在执行中。另一个 Worker 怎么知道 A 是画得慢，还是已经没人管了？
+
+BullMQ 给每个正在执行的 Job 单独加一把有期限的锁，也叫租约。即使 A 和 B 由同一个 Worker 并发处理，它们也各有一把锁。领取 A 时，BullMQ 在同一段 Redis 脚本里把 A 移入执行中，并写入类似这样一条记录。这里简化了项目的键前缀。
+
+```redis
+SET bull:image:A:lock token_1 PX 30000
+```
+
+`token_1` 标识这一次领取，`PX 30000` 表示这条记录在 30 秒后过期。**30 秒限制的是锁多久没续期，图片可以画得更久。**
+
+OpenTV 创建 Worker 时沿用了 BullMQ 的默认锁配置。
+
+| 配置 | 默认值 | 作用 |
+| --- | --- | --- |
+| `lockDuration` | 30 秒 | 领取或续锁成功后，锁还能保留多久 |
+| `lockRenewTime` | 15 秒 | Worker 自动安排续锁的时间参数 |
+| `stalledInterval` | 30 秒 | 多久检查一次停滞任务 |
+| `maxStalledCount` | 1 次 | 同一个 Job 因失锁最多能重新排队几次 |
+
+假设第 15 秒续锁成功，锁的到期时间就从第 30 秒推到了第 45 秒。只要 Worker 持续续锁，哪怕两分钟后才拿到图片，也能正常提交结果。平时写的 `await gateway.pollTask(...)` 在等网络响应，Node.js 的事件循环仍然有机会执行续锁定时器。
+
+如果第 20 秒进程崩溃了呢？假设最后一次续锁发生在第 15 秒，到了第 45 秒，Redis 会让这把锁过期。A 还在执行中，要等运行中的 Worker 做[停滞检查](https://docs.bullmq.io/guide/workers/stalled-jobs)，发现 A 已经没有锁，才会把它重新排队。按上面的默认配置，A 再次因失锁停滞就会失败。
+
+### 锁已经会过期，为什么还要存一个 token？
+
+还有一种情况，处理 A 的进程一直活着，只是长时间执行同步计算，错过了续锁。等它缓过来，另一个 Worker 已经接手了 A。
+
+| 时刻 | Redis 里 A 的锁 | 发生了什么 |
+| --- | --- | --- |
+| 第一次领取 | `token_1` | Worker 1 开始生图 |
+| 锁过期 | 无 | Worker 1 没能及时续锁 |
+| 停滞检查后重新领取 | `token_2` | Worker 2 接手 A |
+| 旧结果返回 | `token_2` | Worker 1 拿着 `token_1` 尝试提交完成 |
+
+最后一步，BullMQ 在 Redis 脚本里比对 token。两个值对不上，Worker 1 就不能删掉 Worker 2 的锁，也不能把这个 Job 标成完成。
+
+但如果 Worker 1 已经把生图请求发给了供应商，Redis 拒绝它提交完成状态，供应商那边的图片照样可能画完并计费。第七节再看 OpenTV 怎么处理这笔费用。
+
+### Worker 已经空闲了，为什么第六张图还在排队？
+
+假设我一次提交了六张图。前三张同时开画，一秒后都画完了。接下来明明空出了三个位置，Worker 却只领走了第四张和第五张。第六张还要等多久？
+
+先看两个容易混在一起的配置。OpenTV 的 [图片 Worker](../lib/workflow/tasks/queue.ts) 目前只配了并发数 3。为了看清限流怎么生效，我们给它加一个假设的限制，每 10 秒最多启动 5 个 Job。
+
+```ts
+// 同时最多处理三张图，同一队列共享每个窗口的五次启动额度
+const worker = new Worker("image", processImage, {
+  connection,
+  concurrency: 3,
+  limiter: {
+    max: 5,
+    duration: 10_000,
+  },
+})
+```
+
+假设每张图都恰好花一秒，队列里也没有其他任务。
+
+| 时刻 | 新领取的图片 | 正在处理的数量 | 当前窗口已用额度 |
+| --- | --- | ---: | ---: |
+| 第 0 秒 | A、B、C | 3 | 3 / 5 |
+| 第 1 秒 | D、E | 2 | 5 / 5 |
+| 第 2 秒 | 无 | 0 | 5 / 5 |
+| 第 10 秒 | F | 1 | 1 / 5 |
+
+**任务完成会腾出并发位置，已经用掉的启动额度要等窗口到期才会重置。** 所以第 2 秒，三个位置全空了，F 还得等大约 8 秒。换成 OpenTV 当前的配置，第 1 秒就能把 D、E、F 一起领走。
+
+### 三台机器怎么知道还剩几个名额？
+
+假设三台机器各跑一个图片 Worker，连接同一个 Redis，使用相同的键前缀、队列名和限流配置。每个 Worker 都有三个并发位置，总共九个。它们共享 Redis 里的同一个计数器，每个窗口合计只能启动五个 Job。
+
+沿用前面简化的 Redis 键名，图片 A 的锁是 `bull:image:A:lock`，整条图片队列的计数器是 `bull:image:limiter`。A 完成时释放自己的锁，队列计数器继续保留。
+
+看 BullMQ 源码时，可以从 `moveToActive` 顺着读到 `getRateLimitTTL` 和 `prepareJobForProcessing`。把这几个 Lua 脚本里和限流有关的逻辑放在一起，大致是这样。
+
+```lua
+-- 领取前先查整条队列在当前窗口用掉了多少额度
+local count = tonumber(redis.call("GET", limiterKey) or 0)
+if count >= maxJobs then
+  -- 达到上限就告诉 Worker 还要等多少毫秒，任务留在队列里
+  local ttl = redis.call("PTTL", limiterKey)
+  if ttl > 0 then
+    return {0, 0, ttl, 0}
+  end
+end
+
+-- 省略挑选任务和移入 active 的逻辑，只有领到任务才计数
+if jobId then
+  local used = redis.call("INCR", limiterKey)
+  -- 第一张图开启窗口，后面的图不会把到期时间往后推
+  if used == 1 then
+    redis.call("PEXPIRE", limiterKey, duration)
+  end
+end
+```
+
+为什么要把检查和领取放进同一次 Lua 脚本执行？假设计数已经到了 4，只剩最后一个名额。如果三个 Worker 分别先读再加，三个都可能读到 4，各领一个任务，最后计数就到了 7。Redis 原子执行脚本时，第一个 Worker 领完任务把计数加到 5，后两个再检查就只能拿到剩余等待时间。
+
+这个固定窗口从第一张图被领取时开始。五个名额可以很快用完，也可能分散在十秒里，配置本身并不保证每两秒均匀地发出一次请求。
+
+### 生图任务启动一次，供应商会收到几次请求？
+
+回到第三幕那张雨夜街景。Worker 领到一个 Job，向供应商提交一次生图请求，随后轮询十次才拿到图片。BullMQ 的计数器只加了 1，供应商却收到了 11 次请求。
+
+所以接入模型前要先看清楚配额怎么算。如果只限制提交生图的频率，每个 Job 又恰好提交一次，队列限流就能直接派上用场。如果轮询也计入配额，或者图片和视频队列共用同一把 API Key 的请求额度，还得在调用供应商的地方统一计数。
 
 ## 四、Worker 的 return 到底返回给了谁？
 
@@ -247,7 +351,21 @@ BullMQ 也支持让正在运行的 Job 动态添加子任务。父任务要先�
 
 对于已经有 LangGraph 的生产管线，让图保存业务阶段、让 BullMQ 处理批次依赖，就不用在两个地方都维护“剧本之后该做什么”。
 
-## 七、一个值得单独考虑的失败场景
+### 等十张图片时，父任务的锁要一直续吗？
+
+OpenTV 用 LangGraph 保存生产进度。生产 Worker 提交十个图片子任务后，在 `collect` 节点调用 `interrupt()`。程序保存检查点，把 PostgreSQL 里的生产任务标成 `waiting`，随后处理函数返回。BullMQ 结束本次 Job，释放它的锁和执行位置。十张图片各自在被领取时加锁。
+
+等图片任务全部结束，`wakeParent()` 会重新调度生产任务。假设这次生产的 `taskId` 是 `prod_1`，第一次执行和恢复时的编号就像这样。
+
+| | 第一次执行 | 恢复执行 |
+| --- | --- | --- |
+| PostgreSQL 任务 ID | `prod_1` | `prod_1` |
+| BullMQ Job ID | `prod_1-0` | `prod_1-1` |
+| LangGraph 线程 ID | `production-prod_1` | `production-prod_1` |
+
+这里的后缀来自 OpenTV 的 `attempt`，正常恢复也会递增。新 Job 领取新锁，通过相同的线程 ID 找回检查点。前面讲的失锁接管则会沿用同一个 Job ID，换掉这次领取的 token。
+
+## 七、Worker 重启，会为同一张图付两次钱吗？
 
 假设供应商已接受生图请求，Worker 还没来得及保存图片就重启了。BullMQ 能把停滞的 Job 交给另一个 Worker，但它不知道供应商那边已经画到哪一步了。
 
@@ -260,7 +378,9 @@ BullMQ 也支持让正在运行的 Job 动态添加子任务。父任务要先�
 | OpenTV 的 `taskId` | 找到用户、剧集、目标片段和生成记录 |
 | 供应商的 `providerTaskId` | 查询已经提交给供应商的那次生成 |
 
-供应商返回任务编号后就保存。恢复执行时，已有编号就继续查询；图片已经生成、只有转存失败，就重试转存。请求已发出却没拿到编号时，要看供应商能否按请求标识查回结果，不能仅凭网络超时认定生成失败。
+OpenTV 的 [providerRequest](../lib/workflow/tasks/provider.ts) 在供应商返回编号后立即保存它。[Worker 重新领取作业](../lib/workflow/tasks/queue.ts)时，如果数据库里的任务仍是 `running`，并且已经有 `providerTaskId`，就用这个编号继续查询原来的生成请求。
+
+如果供应商已经受理，进程却在保存编号前退出，接手的 Worker 就没法仅凭本地记录判断这张图有没有开始画。当前实现会把这条缺少编号的运行中任务标为失败，提示用户核对。**手动点击重试会清空供应商编号并重新提交**，所以这一步要先看供应商那边的生成记录。
 
 ## 八、回到最开始的那两句对话
 
