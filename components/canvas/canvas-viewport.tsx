@@ -51,6 +51,8 @@ export const CanvasViewport = memo(function CanvasViewport() {
   const selected = useCanvasStore(s => s.selectedNodeIds)
   const nodes = useCanvasStore(s => s.nodes)
   const edges = useCanvasStore(s => s.edges)
+  const userId = useCanvasStore(s => s.userId)
+  const projectId = useCanvasStore(s => s.projectId)
   const initialViewport = useCanvasStore(s => s.initialViewport)
   const setUI = useCanvasStore(s => s.setUI)
   const { onNodesChange, onEdgesChange, onConnect, detachNode } = useCanvasStore(s => s.graph)
@@ -123,6 +125,10 @@ export const CanvasViewport = memo(function CanvasViewport() {
       }}
       onPaneClick={() => {
         setUI({ ctxMenu: null, addOpen: false })
+      }}
+      onMoveEnd={(_, viewport) => {
+        // 浏览位置只属于当前用户，不推进项目的共享版本。
+        try { localStorage.setItem(`canvas-view:${userId}:${projectId}`, JSON.stringify(viewport)) } catch { /* 偏好不可用 */ }
       }}
       defaultViewport={initialViewport ?? { x: 0, y: 0, zoom: 1 }}
       minZoom={0.2}

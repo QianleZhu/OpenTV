@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import Link from "next/link"
+import { useStoryboardStatus } from "./nodes/storyboard-writes"
 import { AnimatePresence, motion } from "motion/react"
 import { ReactFlowProvider, useReactFlow, type Node } from "@xyflow/react"
 import { createCanvasStore, type CanvasProject } from "./store/canvas-store"
@@ -43,11 +43,17 @@ function CanvasProvider(props: CanvasProject) {
 
 /// 工作区只订阅共享面板与空画布状态。
 function CanvasInner() {
-  useCanvasSave()
+  const { ready, flush, discard, exportDraft } = useCanvasSave()
   const projectId = useCanvasStore(s => s.projectId)
   const projectName = useCanvasStore(s => s.projectName)
-  const isEmpty = useCanvasStore(s => !s.nodes.length)
-  const saveConflict = useCanvasStore(s => s.saveStatus === "conflict")
+  const isEmpty = useCanvasStore(s => !s.nodes.length) && ready
+  const status = useCanvasStore(s => s.saveStatus)
+  const story = useStoryboardStatus(projectId)
+  const failed = story === "failed" || ["failed", "localError", "blocked"].includes(status)
+  const label = status === "localError" ? "本地保存失败" : story === "failed" ? "分镜保存失败"
+    : failed ? "同步失败" : status === "unauthorized" ? "请重新登录"
+    : status === "conflict" ? "版本冲突" : status === "saving" ? "同步中"
+    : status === "pending" || story === "pending" ? "待同步" : "已同步"
   const { insertGraph } = useCanvasStore(s => s.graph)
   const { agentOpen, agentWidth, assetLibOpen, addOpen, ctxMenu, ctxView } = useCanvasStore(s => s.ui)
   const setUI = useCanvasStore(s => s.setUI)
@@ -206,8 +212,32 @@ function CanvasInner() {
     </>
   )
 
+  if (!ready || status === "readonly") {
+    return (
+      <div className="grid h-screen place-content-center gap-4 bg-background text-sm text-ink">
+        <span>{status === "readonly" ? "此画布已在其他标签页打开，请在那里编辑" :
+          status === "localError" ? "本地草稿读取失败，请允许浏览器使用本地存储" : "正在打开画布…"}</span>
+        {(ready || status === "localError") && <button onClick={() => location.reload()}>重新打开</button>}
+      </div>
+    )
+  }
+  // 冲突时停止接收编辑，避免用户把新内容写入旧版本草稿。
+  if (status === "conflict") {
+    return (
+      <div role="alert" className="grid h-screen place-content-center gap-4 bg-background text-sm text-ink">
+        <strong>画布已在其他位置更新，已暂停同步</strong>
+        <span>本地修改仍保留在此浏览器，可以先下载备份。</span>
+        <div className="flex gap-3">
+          <button className="rounded-full bg-ink px-4 py-2 text-paper" onClick={() => void exportDraft()}>下载本地备份</button>
+          <button className="text-destructive" onClick={() => void discard()}>放弃本地修改并刷新</button>
+        </div>
+      </div>
+    )
+  }
   return (
-      <div className="fixed inset-0 flex bg-background">
+      <div className="fixed inset-0 flex bg-background" onBlur={event => {
+        if (event.target.matches("input, textarea, [contenteditable=true]")) void flush()
+      }}>
       {/* 画布主区 */}
       <div className="relative min-w-0 flex-1">
         <CanvasViewport />
@@ -222,35 +252,27 @@ function CanvasInner() {
           }}
         />
 
-        {/* 保存冲突提示:其它页签/后台已改库,本页停止保存 */}
-        {saveConflict && (
-          <div className="absolute inset-x-0 top-16 z-30 flex justify-center">
-            <div className="flex items-center gap-3 rounded-full border border-destructive/40 bg-card px-4 py-2 text-xs text-destructive shadow-md">
-              画布已在其它地方被修改,本页已停止保存
-              <button
-                onClick={() => location.reload()}
-                className="rounded-full bg-ink px-3 py-1 font-medium text-paper transition-opacity hover:opacity-90"
-              >
-                刷新加载最新
-              </button>
-            </div>
-          </div>
-        )}
-
         {/* 顶部浮动栏 */}
         <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-5 py-4">
           <div className="flex items-center gap-2">
             <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-border bg-card/70 py-1 pl-1 pr-3 shadow-sm ring-1 ring-foreground/[0.02] backdrop-blur-xl">
-              <Link
-                href="/workspace"
+              <button
+                type="button"
+                onClick={async () => {
+                  if (await flush()) window.location.assign("/workspace")
+                }}
                 aria-label="返回工作台"
                 className="flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-ink"
               >
                 <ArrowLeft className="h-4 w-4" />
-              </Link>
+              </button>
               <span className="h-4 w-px bg-border" />
               <span className="h-1.5 w-1.5 rounded-full bg-vermilion" aria-hidden />
               <span className="ml-1.5 max-w-[28vw] truncate text-sm font-medium text-ink">{projectName}</span>
+              <span role="status" className="ml-2 text-xs text-muted-foreground">{label}</span>
+              {(failed || status === "unauthorized") && (
+                <button type="button" className="text-xs text-vermilion" onClick={() => void flush(true)}>重试</button>
+              )}
             </div>
 
             {/* 添加节点 */}

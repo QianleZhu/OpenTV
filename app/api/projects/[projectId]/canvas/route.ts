@@ -40,6 +40,9 @@ export async function PATCH(request: NextRequest, { params }: Context) {
   const { projectId } = await params
   const gate = await requireProjectAccess(request, projectId)
   if (!gate.ok) return gate.response
+  // 登录失效后换了账号时不能以新身份发送旧用户的本地批次。
+  const editor = request.headers.get("x-canvas-user")
+  if (editor && editor !== gate.session.user.id) return NextResponse.json({ error: "请重新登录原账号" }, { status: 401 })
   const parsed = batchSchema.safeParse(await request.json().catch(() => null))
   if (!parsed.success) return NextResponse.json({ error: "画布增量不合法" }, { status: 400 })
   const batch = parsed.data
@@ -50,11 +53,11 @@ export async function PATCH(request: NextRequest, { params }: Context) {
   if ((row?.updatedAt.toISOString() ?? null) !== batch.baseVersion) return resolveMiss(projectId, batch.batchId)
   let graph: Graph
   try {
-    graph = mergeGraph((row?.graph ?? { nodes: [], edges: [] }) as Graph, batch)
+    graph = mergeGraph((row?.graph ?? { nodes: [], edges: [] }) as unknown as Graph, batch)
   } catch {
     return NextResponse.json({ error: "画布顺序或连线不合法" }, { status: 400 })
   }
-  return commit(projectId, graph as Prisma.InputJsonValue, batch.baseVersion, batch.batchId)
+  return commit(projectId, graph as unknown as Prisma.InputJsonValue, batch.baseVersion, batch.batchId)
 }
 
 /// 按项目权限读取同步基线。

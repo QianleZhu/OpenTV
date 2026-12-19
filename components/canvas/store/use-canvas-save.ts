@@ -1,60 +1,87 @@
-import { useEffect } from "react"
-import { useReactFlow } from "@xyflow/react"
+import { useEffect, useRef, useState } from "react"
 import { useCanvasApi } from "../canvas-context"
+import { flushStoryboards, storyboardStatus } from "../nodes/storyboard-writes"
+import { createCanvasSync } from "./canvas-sync"
 
-/// 只订阅图的变化，面板交互不重置防抖。沿用整图 PUT 和 updatedAt 乐观锁。
+/// 同步器的生命周期与项目绑定，首次读完本地批次之前不接受画布编辑。
 export function useCanvasSave() {
   const store = useCanvasApi()
-  const { getViewport } = useReactFlow()
+  const ref = useRef<ReturnType<typeof createCanvasSync> | null>(null)
+  const [ready, setReady] = useState(false)
+
   useEffect(() => {
-    const { projectId, setSaveStatus } = store.getState()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let saving = false
-    let disposed = false
-
-    // 同一项目串行提交，避免连续编辑使用同一个旧版本。
-    async function save() {
-      timer = undefined
-      const { nodes, edges, version, saveStatus } = store.getState()
-      if (saving || disposed || saveStatus === "conflict") return
-      saving = true
-      setSaveStatus("saving")
-      try {
-        const res = await fetch(`/api/projects/${projectId}/canvas`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ graph: { nodes, edges, viewport: getViewport() }, baseVersion: version }),
-        })
-        if (res.status === 409) {
-          setSaveStatus("conflict")
-          return
-        }
-        if (!res.ok) throw new Error("画布保存失败")
-        const result = await res.json()
-        if (!result.version) throw new Error("未返回画布版本")
-        const current = store.getState()
-        const pending = nodes !== current.nodes || edges !== current.edges
-        setSaveStatus(pending ? "pending" : "saved", result.version)
-      } catch {
-        setSaveStatus("failed")
-      } finally {
-        saving = false
+    const sync = createCanvasSync(store)
+    ref.current = sync
+    const { projectId, userId } = store.getState()
+    const key = `canvas-view:${userId}:${projectId}`
+    try {
+      const viewport = JSON.parse(localStorage.getItem(key) ?? "null")
+      if (viewport && [viewport.x, viewport.y, viewport.zoom].every(Number.isFinite)) {
+        store.setState({ initialViewport: viewport })
       }
-      // 等待响应时防抖已到期，立即用新版本补存最新图。
-      if (!timer && store.getState().saveStatus === "pending") void save()
-    }
-
-    const unsubscribe = store.subscribe((state, prev) => {
-      if (state.nodes === prev.nodes && state.edges === prev.edges) return
-      if (state.saveStatus === "conflict") return
-      setSaveStatus("pending")
-      clearTimeout(timer)
-      timer = setTimeout(save, 800)
+    } catch { /* 禁用本地偏好时使用项目初始视口 */ }
+    void sync.start().then(() => {
+      if (ref.current === sync) setReady(true)
+    }).catch(() => {
+      if (ref.current === sync) store.getState().setSaveStatus("localError")
     })
-    return () => {
-      disposed = true
-      clearTimeout(timer)
-      unsubscribe()
+
+    // 刷新与关闭仅在还有未确认的业务数据时提示。
+    function guard(event: BeforeUnloadEvent) {
+      const { saveStatus } = store.getState()
+      if ((saveStatus === "saved" || saveStatus === "readonly") && storyboardStatus(projectId) === "saved") return
+      event.preventDefault()
+      event.returnValue = true
     }
-  }, [store, getViewport])
+    window.addEventListener("beforeunload", guard)
+    return () => {
+      window.removeEventListener("beforeunload", guard)
+      ref.current = null
+      sync.stop()
+    }
+  }, [store])
+
+  // 手动重试和工作区导航都必须确认两路数据。
+  async function flush(manual = false) {
+    const { projectId } = store.getState()
+    // 分镜请求可能比图保存慢，返回前再次核对两路最新状态。
+    try {
+      await flushStoryboards(projectId)
+      const saved = await ref.current?.flush(manual)
+      return saved && storyboardStatus(projectId) === "saved" && store.getState().saveStatus === "saved"
+    } catch {
+      return false
+    }
+  }
+
+  // 冲突时用户明确放弃本地编辑后才清除草稿。
+  async function discard() {
+    const sync = ref.current
+    if (!sync || !window.confirm("放弃未同步的画布编辑并加载服务器版本？")) return
+    try {
+      await flushStoryboards(store.getState().projectId)
+      await sync.stop(true)
+    } catch {
+      window.alert("无法清除草稿，请确认分镜已保存并重试")
+      return
+    }
+    store.getState().setSaveStatus("saved")
+    location.reload()
+  }
+  // 冲突时可先导出固定批次和未提交记录，保留用户两边的工作。
+  async function exportDraft() {
+    const sync = ref.current
+    if (!sync) return
+    const draft = await sync.journal.read()
+    const { projectId, nodes, edges, buffer } = store.getState()
+    const json = JSON.stringify({ projectId, nodes, edges, draft, unsaved: buffer.pending },
+      (_, value) => value instanceof Map ? Object.fromEntries(value) : value)
+    const link = document.createElement("a")
+    link.href = URL.createObjectURL(new Blob([json], { type: "application/json" }))
+    link.download = `canvas-${projectId}.json`
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
+
+  return { ready, flush, discard, exportDraft }
 }

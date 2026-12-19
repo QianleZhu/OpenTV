@@ -5,19 +5,20 @@ import { ReactFlowProvider } from "@xyflow/react"
 import { afterEach, expect, it, vi } from "vitest"
 import { CanvasContext, useCanvasStore } from "../canvas-context"
 import { createCanvasStore } from "./canvas-store"
-import { useCanvasSave } from "./use-canvas-save"
+import "fake-indexeddb/auto"
+import { createCanvasSync } from "./canvas-sync"
+import { delta, dirty } from "./pending-diff"
 
 /// 两个项目使用相同节点 ID，验证图操作不会跨实例传播。
 function createProject(projectId = "a") {
   return createCanvasStore({
-    projectId, projectName: projectId, graphVersion: "v1",
+    userId: "tester", projectId, projectName: projectId, graphVersion: "v1",
     initialGraph: { nodes: [{ id: "n", position: { x: 0, y: 0 }, data: {}, selected: true }], edges: [] },
   })
 }
 
 /// 模拟只读取选择结果的面板，使用真实订阅与保存逻辑。
 function Selection() {
-  useCanvasSave()
   return <span>{useCanvasStore(s => s.selectedNodeIds).join(",")}</span>
 }
 
@@ -72,30 +73,173 @@ it("连续拖动不提交选择面板渲染，取消选择时更新", () => {
   expect(rendered).toHaveBeenCalledTimes(1)
 })
 
-it("面板变化不保存，慢请求完成后使用新版本补存，冲突时停写", async () => {
-  vi.useFakeTimers()
+it("只收集最终落点，同批新增再删除抵消，保留真实尺寸", () => {
   const store = createProject()
-  let finish!: (response: Response) => void
-  const put = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve }))
-    .mockResolvedValue(new Response(null, { status: 409 }))
-  vi.stubGlobal("fetch", put)
-  mount(store)
+  const { graph, buffer } = store.getState()
+  graph.onNodesChange([{ type: "position", id: "n", dragging: true, position: { x: 2, y: 0 } }])
+  graph.onNodesChange([{ type: "dimensions", id: "n", dimensions: { width: 50, height: 60 } }])
+  graph.insertGraph({ id: "tmp", data: {}, position: { x: 0, y: 0 } })
+  graph.removeNode("tmp")
+  expect(dirty(buffer.pending)).toBe(false)
+  graph.onNodesChange([{ type: "position", id: "n", dragging: false, position: { x: 4, y: 0 } }])
+  graph.onNodesChange([{ type: "dimensions", id: "n", resizing: false, setAttributes: true,
+    dimensions: { width: 51, height: 60 } }])
+  expect(delta(buffer.pending).nodes.upsert).toEqual([{ id: "n", data: {}, position: { x: 4, y: 0 }, width: 51, height: 60 }])
+})
+
+/// 模拟真实 IndexedDB 提交完成后才返回服务端版本。
+function success(body: string) {
+  return Response.json({ version: "v2", batchId: JSON.parse(body).batchId })
+}
+
+it("慢请求完成前保留下一批删除，使用新版本补存，冲突时停写", async () => {
+  const store = createProject("slow")
+  const sync = createCanvasSync(store)
+  await sync.start()
+  let finish!: () => void
+  const patch = vi.fn().mockImplementationOnce((_, req) => new Promise<Response>(resolve => {
+    finish = () => resolve(success(req.body))
+  })).mockResolvedValue(new Response(null, { status: 409 }))
+  vi.stubGlobal("fetch", patch)
+  const { graph } = store.getState()
+  graph.insertGraph({ id: "tmp", position: { x: 1, y: 2 }, data: {} })
+  const saving = sync.flush()
+  await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
+  expect((await sync.journal.read())?.inFlight?.batchId).toBe(JSON.parse(patch.mock.calls[0][1].body).batchId)
+  graph.removeNode("tmp")
+  finish()
+  expect(await saving).toBe(false)
+  expect(JSON.parse(patch.mock.calls[1][1].body)).toMatchObject({ baseVersion: "v2", nodes: { remove: ["tmp"] } })
+  expect(store.getState().saveStatus).toBe("conflict")
+  await sync.stop()
+})
+
+it("选择与面板不保存，持续编辑五秒触发上限，静默八百毫秒提交", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  const store = createProject("clock")
+  const sync = createCanvasSync(store)
+  await sync.start()
+  const patch = vi.fn(async (_, req) => success(req.body))
+  vi.stubGlobal("fetch", patch)
   const { graph, setUI } = store.getState()
   setUI({ agentOpen: false })
+  graph.onNodesChange([{ type: "select", id: "n", selected: false }])
   await vi.advanceTimersByTimeAsync(900)
-  expect(put).not.toHaveBeenCalled()
-  graph.updateNodeData("n", { title: "初稿" })
-  await vi.advanceTimersByTimeAsync(800)
-  graph.updateNodeData("n", { title: "新稿" })
-  await vi.advanceTimersByTimeAsync(800)
-  expect(put).toHaveBeenCalledTimes(1)
-  finish(Response.json({ version: "v2" }))
-  await vi.advanceTimersByTimeAsync(0)
-  expect(JSON.parse(put.mock.calls[1][1].body)).toMatchObject({
-    baseVersion: "v2", graph: { nodes: [{ data: { title: "新稿" } }] },
-  })
-  expect(store.getState().saveStatus).toBe("conflict")
-  graph.removeNode("n")
-  await vi.advanceTimersByTimeAsync(900)
-  expect(put).toHaveBeenCalledTimes(2)
+  expect(patch).not.toHaveBeenCalled()
+  for (let i = 0; i < 10; i++) {
+    graph.updateNodeData("n", { i })
+    await vi.advanceTimersByTimeAsync(500)
+  }
+  await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
+  await sync.flush()
+  graph.updateNodeData("n", { title: "第二批" })
+  await vi.advanceTimersByTimeAsync(799)
+  expect(patch).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(1)
+  await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(2))
+  await sync.flush()
+  await sync.stop()
+})
+
+it("确认失败只重试本地事务，未提交到本地时禁止发请求", async () => {
+  const store = createProject("local")
+  const sync = createCanvasSync(store)
+  await sync.start()
+  const patch = vi.fn(async (_, req) => success(req.body))
+  vi.stubGlobal("fetch", patch)
+  vi.spyOn(sync.journal, "write").mockRejectedValueOnce(new Error("quota"))
+  vi.spyOn(sync.journal, "confirm").mockRejectedValueOnce(new Error("transaction"))
+  store.getState().graph.updateNodeData("n", { title: "新稿" })
+  expect(await sync.flush()).toBe(false)
+  expect(patch).not.toHaveBeenCalled()
+  expect(await sync.flush(true)).toBe(false)
+  expect(await sync.flush(true)).toBe(true)
+  expect(patch).toHaveBeenCalledTimes(1)
+  expect(await sync.journal.read()).toBeUndefined()
+  await sync.stop()
+})
+
+it("网络恢复重发固定批次，后续修改单独提交", async () => {
+  const store = createProject("offline")
+  const sync = createCanvasSync(store)
+  await sync.start()
+  const patch = vi.fn(async (_, req) => success(req.body)).mockRejectedValueOnce(new Error("offline"))
+  vi.stubGlobal("fetch", patch)
+  store.getState().graph.updateNodeData("n", { title: "第一批" })
+  expect(await sync.flush()).toBe(false)
+  store.getState().graph.updateNodeData("n", { title: "第二批" })
+  window.dispatchEvent(new Event("online"))
+  window.dispatchEvent(new Event("online"))
+  await sync.flush()
+  expect(patch).toHaveBeenCalledTimes(3)
+  expect(patch.mock.calls[0][1].body).toBe(patch.mock.calls[1][1].body)
+  expect(JSON.parse(patch.mock.calls[2][1].body).nodes.upsert[0].data.title).toBe("第二批")
+  await sync.stop()
+})
+
+it("发送前离开可继续同步，服务端已确认的批次不再重发", async () => {
+  const first = createProject("resume")
+  const sync = createCanvasSync(first)
+  await sync.start()
+  first.getState().graph.updateNodeData("n", { title: "待发送" })
+  await sync.stop()
+
+  const patch = vi.fn(async (_, req) => success(req.body))
+  vi.stubGlobal("fetch", patch)
+  const second = createProject("resume")
+  const replay = createCanvasSync(second)
+  vi.spyOn(replay.journal, "confirm").mockRejectedValueOnce(new Error("关闭前未确认"))
+  await replay.start()
+  expect(second.getState().nodes[0].data.title).toBe("待发送")
+  await vi.waitFor(() => expect(second.getState().saveStatus).toBe("localError"))
+  const batch = JSON.parse(patch.mock.calls[0][1].body)
+  await replay.stop()
+
+  const third = createProject("resume")
+  third.setState({ version: "v2", lastBatchId: batch.batchId, nodes: batch.nodes.upsert })
+  const recovered = createCanvasSync(third)
+  await recovered.start()
+  expect(await recovered.journal.read()).toBeUndefined()
+  expect(patch).toHaveBeenCalledTimes(1)
+  await recovered.stop()
+})
+
+it("无 online 事件时按 Retry-After 续传，不遗漏等待期间的新编辑", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  const store = createProject("backoff")
+  const sync = createCanvasSync(store)
+  await sync.start()
+  const patch = vi.fn(async (_, req) => success(req.body))
+    .mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "3" } }))
+  vi.stubGlobal("fetch", patch)
+  store.getState().graph.updateNodeData("n", { title: "第一批" })
+  await sync.flush()
+  store.getState().graph.updateNodeData("n", { title: "第二批" })
+  await vi.advanceTimersByTimeAsync(2999)
+  expect(patch).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(1)
+  await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(3))
+  await sync.flush()
+  expect(await sync.journal.read()).toBeUndefined()
+  await sync.stop()
+})
+
+it("同批新增删除抵消，不写网络，失焦提前保存后不重复提交", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  const store = createProject("cancel")
+  const sync = createCanvasSync(store)
+  await sync.start()
+  const patch = vi.fn(async (_, req) => success(req.body))
+  vi.stubGlobal("fetch", patch)
+  const { graph } = store.getState()
+  graph.insertGraph({ id: "new", position: { x: 0, y: 0 }, data: {} })
+  await vi.advanceTimersByTimeAsync(250)
+  graph.removeNode("new")
+  await sync.flush()
+  expect(patch).not.toHaveBeenCalled()
+  graph.updateNodeData("n", { title: "失焦" })
+  await sync.flush()
+  await vi.advanceTimersByTimeAsync(6000)
+  expect(patch).toHaveBeenCalledTimes(1)
+  await sync.stop()
 })

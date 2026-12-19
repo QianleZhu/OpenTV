@@ -1,3 +1,4 @@
+import { empty, record } from "./pending-diff"
 import { createStore } from "zustand/vanilla"
 import { addEdge, applyNodeChanges, applyEdgeChanges, type Node, type Edge, type Connection, type NodeChange, type EdgeChange } from "@xyflow/react"
 
@@ -12,6 +13,8 @@ export type CanvasProject = {
   projectId: string
   projectName: string
   initialGraph: CanvasGraph
+  userId: string
+  lastBatchId?: string | null
   graphVersion?: string | null
 }
 
@@ -24,9 +27,14 @@ type CanvasUI = {
   ctxView: "main" | "nodes"
 }
 
-type SaveStatus = "saved" | "pending" | "saving" | "failed" | "conflict"
+export type SaveStatus = "localError" | "unauthorized" | "blocked" | "readonly" | "saved" | "pending" | "saving" | "failed" | "conflict"
 
 type CanvasState = {
+  userId: string
+  lastBatchId: string | null
+  revision: number
+  buffer: { pending: ReturnType<typeof empty> }
+
   projectId: string
   projectName: string
   initialViewport: CanvasGraph["viewport"]
@@ -59,13 +67,16 @@ function selection(nodes: Node[], previous: string[] = []) {
 }
 
 /// 每个画布拥有独立图、面板和保存进度。动作引用在实例存续期间保持稳定。
-export function createCanvasStore({ projectId, projectName, initialGraph, graphVersion }: CanvasProject) {
+export function createCanvasStore({ projectId, projectName, initialGraph, graphVersion, userId, lastBatchId }: CanvasProject) {
   const nodes = (initialGraph.nodes ?? []) as Node[]
   const edges = (initialGraph.edges ?? []) as Edge[]
   const ui: CanvasUI = {
     agentOpen: true, agentWidth: 384, assetLibOpen: false, addOpen: false, ctxMenu: null, ctxView: "main",
   }
+  // 私有批次只由业务写入和持久化调度器操作，视图不订阅 Map。
+  const buffer = { pending: empty() }
   return createStore<CanvasState>()((set, get) => ({
+    userId, lastBatchId: lastBatchId ?? null, revision: 0, buffer,
     projectId, projectName, initialViewport: initialGraph.viewport,
     nodes, edges, selectedNodeIds: selection(nodes),
     ui, version: graphVersion ?? null, saveStatus: "saved",
@@ -80,17 +91,58 @@ export function createCanvasStore({ projectId, projectName, initialGraph, graphV
       // React Flow 的交互变化仅在此应用一次。
       onNodesChange: changes => set(state => {
         const nodes = applyNodeChanges(changes, state.nodes)
-        const keep = changes.every(c => c.type === "position" || c.type === "dimensions")
-        return { nodes, selectedNodeIds: keep ? state.selectedNodeIds : selection(nodes, state.selectedNodeIds) }
+        const touched = new Set<string>()
+        const structure = changes.some(c => c.type === "remove" || c.type === "add" || c.type === "replace")
+        const resizing = changes.some(c => c.type === "dimensions" && c.resizing)
+        const removed = new Set<string>()
+        for (const c of changes) {
+          if (c.type === "select" || resizing) continue
+          if (c.type === "position" && c.dragging) continue
+          if (c.type === "dimensions" && c.resizing !== false && !c.setAttributes) continue
+          if (c.type === "remove") removed.add(c.id)
+          touched.add(c.type === "add" ? c.item.id : c.id)
+        }
+        if (touched.size) {
+          const before = new Set(state.nodes.map(n => n.id))
+          const byId = new Map(nodes.map(n => [n.id, n]))
+          const reorder = changes.some(c => c.type === "add" && c.index != null)
+          for (const id of touched) record(buffer.pending.nodes, id, before.has(id), byId.get(id) ?? null, structure ? nodes : undefined, reorder)
+        }
+        // 删除事件可能来自键盘，保证相连的边也进入同一批。
+        const edges = removed.size ? state.edges.filter(edge => {
+          if (!removed.has(edge.source) && !removed.has(edge.target)) return true
+          record(buffer.pending.edges, edge.id, true, null)
+          return false
+        }) : state.edges
+        if (removed.size && buffer.pending.edges.order) buffer.pending.edges.order = edges.map(e => e.id)
+        const keep = !structure && !changes.some(c => c.type === "select")
+        return { nodes, edges, revision: state.revision + Number(touched.size > 0),
+          selectedNodeIds: keep ? state.selectedNodeIds : selection(nodes, state.selectedNodeIds) }
       }),
-      onEdgesChange: changes => set(state => ({ edges: applyEdgeChanges(changes, state.edges) })),
-      onConnect: connection => set(state => ({
-        edges: addEdge({ ...connection, type: "flow", zIndex: -1 }, state.edges),
-      })),
+      onEdgesChange: changes => set(state => {
+        const edges = applyEdgeChanges(changes, state.edges)
+        const mutations = changes.filter(c => c.type !== "select")
+        for (const c of mutations) {
+          const id = c.type === "add" ? c.item.id : c.id
+          record(buffer.pending.edges, id, state.edges.some(e => e.id === id),
+            edges.find(e => e.id === id) ?? null, edges, c.type === "add" && c.index != null)
+        }
+        return { edges, revision: state.revision + Number(mutations.length > 0) }
+      }),
+      onConnect: connection => set(state => {
+        const edges = addEdge({ ...connection, type: "flow", zIndex: -1 }, state.edges)
+        if (edges.length === state.edges.length) return state
+        const edge = edges[edges.length - 1]
+        record(buffer.pending.edges, edge.id, false, edge, edges)
+        return { edges, revision: state.revision + 1 }
+      }),
       // 批量建组时保留父子顺序，节点和关联边同时可见。
       insertGraph: (items, links = []) => set(state => {
         const nodes = state.nodes.concat(items)
-        return { nodes, edges: links.length ? state.edges.concat(links) : state.edges,
+        const edges = links.length ? state.edges.concat(links) : state.edges
+        for (const n of Array.isArray(items) ? items : [items]) record(buffer.pending.nodes, n.id, false, n, nodes)
+        for (const e of links) record(buffer.pending.edges, e.id, false, e, edges)
+        return { nodes, edges, revision: state.revision + 1,
           selectedNodeIds: selection(nodes, state.selectedNodeIds) }
       }),
       // 生成完成时只更新仍存在的节点，保留等待期间的其他编辑。
@@ -100,18 +152,17 @@ export function createCanvasStore({ projectId, projectName, initialGraph, graphV
         const nodes = state.nodes.slice()
         const node = nodes[index]
         nodes[index] = { ...node, data: { ...node.data, ...patch } }
-        return { nodes }
+        record(buffer.pending.nodes, id, true, nodes[index])
+        return { nodes, revision: state.revision + 1 }
       }),
       // 业务删除同时清理连线和 Agent 的选择引用。
-      removeNode: id => set(state => {
-        const nodes = state.nodes.filter(n => n.id !== id)
-        return { nodes, selectedNodeIds: selection(nodes, state.selectedNodeIds),
-          edges: state.edges.filter(e => e.source !== id && e.target !== id) }
-      }),
-      // 拖出组壳后由相对位置换算回画布坐标。
-      detachNode: (id, position) => set(state => ({
-        nodes: state.nodes.map(n => n.id === id ? { ...n, parentId: undefined, extent: undefined, position } : n),
-      })),
+      removeNode: id => get().graph.onNodesChange([{ type: "remove", id }]),
+      // 将脱组后的绝对坐标与父组解绑一起提交。
+      detachNode: (id, position) => {
+        const node = get().graph.getNode(id)
+        if (node) get().graph.onNodesChange([{ type: "replace", id,
+          item: { ...node, parentId: undefined, extent: undefined, position } }])
+      },
     },
   }))
 }

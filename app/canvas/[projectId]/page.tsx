@@ -20,7 +20,7 @@ export default async function CanvasPage({
 
   const project = await prisma.project.findUnique({
     where: { id: projectId },
-    select: { id: true, name: true, canvas: { select: { graph: true, updatedAt: true } } },
+    select: { id: true, name: true, canvas: { select: { graph: true, updatedAt: true, lastBatchId: true } } },
   })
   if (!project) notFound()
 
@@ -34,6 +34,8 @@ export default async function CanvasPage({
 
   return (
     <InfiniteCanvas
+      userId={session.user.id}
+      lastBatchId={project.canvas?.lastBatchId ?? null}
       projectId={project.id}
       projectName={project.name}
       initialGraph={graph}
