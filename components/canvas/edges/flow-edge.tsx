@@ -8,11 +8,12 @@
 
 import { memo, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react"
 import { useCanvasStore } from "../canvas-context"
-import { EdgeLabelRenderer, getBezierPath, useReactFlow, useStore, type EdgeProps } from "@xyflow/react"
+import { EdgeToolbar, getBezierPath, useReactFlow, useStore, type EdgeProps } from "@xyflow/react"
 import { Scissors } from "lucide-react"
 
 export const FlowEdge = memo(function FlowEdge({
   id,
+  selected,
   source,
   target,
   sourceX,
@@ -118,8 +119,10 @@ export const FlowEdge = memo(function FlowEdge({
         onMouseLeave={() => setOverLine(false)}
       />
       {/* 剪刀:hover 0.5s 后在指针处浮出,点击删线 */}
-      {showCut && (
-        <EdgeLabelRenderer>
+      {(showCut || selected) && (
+        <EdgeToolbar edgeId={id} isVisible
+          x={showCut ? cutAt?.x ?? labelX : labelX}
+          y={showCut ? cutAt?.y ?? labelY : labelY}>
           <button
             type="button"
             onMouseEnter={() => setOverCut(true)}
@@ -127,12 +130,11 @@ export const FlowEdge = memo(function FlowEdge({
             onClick={() => onEdgesChange([{ type: "remove", id }])}
             title="删除连线"
             aria-label="删除连线"
-            className="nodrag nopan pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-md transition-colors hover:border-destructive/40 hover:text-destructive"
-            style={{ left: cutAt?.x ?? labelX, top: cutAt?.y ?? labelY }}
+            className="nodrag nopan pointer-events-auto flex h-7 w-7 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-md transition-colors hover:border-destructive/40 hover:text-destructive"
           >
             <Scissors className="h-3.5 w-3.5" />
           </button>
-        </EdgeLabelRenderer>
+        </EdgeToolbar>
       )}
     </>
   )

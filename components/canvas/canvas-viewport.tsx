@@ -1,22 +1,54 @@
 "use client"
 
-import { memo, useCallback } from "react"
+import { memo, useCallback, useState } from "react"
 import {
   ReactFlow,
   Background,
   BackgroundVariant,
   Controls,
+  ControlButton,
+  MiniMap,
+  Panel,
+  ViewportPortal,
+  useStore,
   SelectionMode,
   useReactFlow,
   type Node,
   type Edge,
   type Connection,
 } from "@xyflow/react"
+import { Focus, Grid2X2, Map as MapIcon } from "lucide-react"
 import { useCanvasStore } from "./canvas-context"
 import { nodeTypes, edgeTypes, NODE_PORTS } from "./nodes/registry"
 
+/// 单独订阅缩放比例，避免平移时更新整个画布。
+function ZoomLevel() {
+  const zoom = useStore(s => Math.round(s.transform[2] * 100))
+  const { zoomTo } = useReactFlow()
+  return (
+    <Panel position="bottom-right" className="!mr-14">
+      <button type="button" title="恢复 100% 缩放" onClick={() => void zoomTo(1, { duration: 200 })}
+        className="rounded-full border border-border bg-card px-3 py-1 text-xs tabular-nums text-ink shadow-sm">
+        {zoom}%
+      </button>
+    </Panel>
+  )
+}
+
+/// 视口内标明画布原点，方便从远处回到初始坐标。
+function GridOrigin() {
+  return (
+    <ViewportPortal>
+      <span aria-hidden className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 text-vermilion">+</span>
+    </ViewportPortal>
+  )
+}
+
 /// 高频图变化只更新视图，工具栏和 Agent 按各自选择器订阅。
 export const CanvasViewport = memo(function CanvasViewport() {
+  const [mapOpen, setMapOpen] = useState(true)
+  const [snap, setSnap] = useState(false)
+  const selected = useCanvasStore(s => s.selectedNodeIds)
   const nodes = useCanvasStore(s => s.nodes)
   const edges = useCanvasStore(s => s.edges)
   const initialViewport = useCanvasStore(s => s.initialViewport)
@@ -62,6 +94,16 @@ export const CanvasViewport = memo(function CanvasViewport() {
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
       defaultEdgeOptions={{ type: "flow", zIndex: -1 }}
+      snapToGrid={snap}
+      snapGrid={[28, 28]}
+      ariaLabelConfig={{
+        "controls.ariaLabel": "画布导航",
+        "controls.zoomIn.ariaLabel": "放大",
+        "controls.zoomOut.ariaLabel": "缩小",
+        "controls.fitView.ariaLabel": "显示全部节点",
+        "controls.interactive.ariaLabel": "切换节点拖动、选择和连线",
+        "minimap.ariaLabel": "画布小地图",
+      }}
       connectionRadius={34}
       connectionLineStyle={{ stroke: "var(--foreground)", strokeWidth: 1.5 }}
       isValidConnection={isValidConnection}
@@ -97,11 +139,39 @@ export const CanvasViewport = memo(function CanvasViewport() {
         style={{ opacity: 0.5 }}
       />
       <Background id="grid-dots" variant={BackgroundVariant.Dots} gap={28} size={1} color="var(--border)" />
+      {snap && <GridOrigin />}
+      <ZoomLevel />
+      {mapOpen && nodes.length > 0 && (
+        <MiniMap
+          pannable zoomable
+          position="bottom-right"
+          nodeColor={node => node.selected ? "var(--vermilion)" : "var(--muted-foreground)"}
+          nodeBorderRadius={6}
+          bgColor="var(--card)"
+          maskColor="color-mix(in oklch, var(--background) 68%, transparent)"
+          maskStrokeColor="var(--vermilion)"
+          maskStrokeWidth={2}
+          style={{ width: "min(168px, 30%)", height: 108 }}
+          className="!mr-14 !mb-14 overflow-hidden rounded-xl border border-border shadow-sm"
+        />
+      )}
       <Controls
-        showInteractive={false}
         position="bottom-right"
         className="!rounded-xl !border !border-border !bg-card/90 !shadow-sm !backdrop-blur-xl [&>button]:!border-border [&>button]:!bg-transparent [&>button:hover]:!bg-accent"
-      />
+      >
+        <ControlButton title="聚焦选中节点" aria-label="聚焦选中节点" disabled={!selected.length}
+          onClick={() => void rf.fitView({ nodes: selected.map(id => ({ id })), duration: 240, padding: 0.2 })}>
+          <Focus />
+        </ControlButton>
+        <ControlButton title="网格吸附" aria-label="网格吸附" aria-pressed={snap}
+          onClick={() => setSnap(v => !v)}>
+          <Grid2X2 className={snap ? "text-vermilion" : ""} />
+        </ControlButton>
+        <ControlButton title="小地图" aria-label="小地图" aria-pressed={mapOpen}
+          onClick={() => setMapOpen(v => !v)}>
+          <MapIcon className={mapOpen ? "text-vermilion" : ""} />
+        </ControlButton>
+      </Controls>
     </ReactFlow>
   )
 })
