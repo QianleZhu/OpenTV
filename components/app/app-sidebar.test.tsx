@@ -2,6 +2,8 @@
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { renderToString } from "react-dom/server"
+import { AppTopbar } from "./app-topbar"
 import { AppSidebar } from "./app-sidebar"
 
 const avatarUrl =
@@ -13,39 +15,35 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
 }))
 
-vi.mock("@/lib/auth-client", () => ({
-  useSession: () => ({
-    data: {
-      session: {
-        id: "session-1",
-        token: "session-token",
-        userId: "user-1",
-        expiresAt: new Date("2026-07-01"),
-        createdAt: new Date("2026-06-28"),
-        updatedAt: new Date("2026-06-28"),
-      },
-      user: {
-        id: "user-1",
-        name: "theway",
-        email: "theway@example.com",
-        emailVerified: true,
-        image: avatarUrl,
-        createdAt: new Date("2026-06-28"),
-        updatedAt: new Date("2026-06-28"),
-      },
-    },
-    isPending: false,
-    isRefetching: false,
-    error: null,
-    refetch: vi.fn(),
-  }),
-}))
+const user = { name: "theway", email: "theway@example.com", image: avatarUrl }
 
-describe("AppSidebar avatar", () => {
+describe("工作区导航头像", () => {
   afterEach(cleanup)
 
+  it("两处导航首屏使用服务端头像，水合后跟随资料刷新", () => {
+    // 用同一份用户快照生成 HTML 并水合，确保首屏没有占位头像。
+    const nav = <><AppSidebar user={user} /><AppTopbar user={user} /></>
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    container.innerHTML = renderToString(nav)
+    const avatars = container.querySelectorAll('img[alt="theway"]')
+    expect(avatars).toHaveLength(2)
+    avatars.forEach(img => expect(img).toHaveAttribute("src", avatarUrl))
+
+    const errors = vi.spyOn(console, "error")
+    const { rerender } = render(nav, { container, hydrate: true })
+    expect(errors).not.toHaveBeenCalled()
+    errors.mockRestore()
+    screen.getAllByAltText("theway").forEach((img, i) => expect(img).toBe(avatars[i]))
+    const updated = { ...user, name: "新昵称", image: avatarUrl.replace("avatar.jpg", "new.jpg") }
+    rerender(<><AppSidebar user={updated} /><AppTopbar user={updated} /></>)
+    const refreshed = screen.getAllByAltText("新昵称")
+    expect(refreshed).toHaveLength(2)
+    refreshed.forEach(img => expect(img).toHaveAttribute("src", updated.image))
+  })
+
   it("loads public avatars directly and falls back after an image error", () => {
-    render(<AppSidebar />)
+    render(<AppSidebar user={user} />)
     const avatar = screen.getByAltText("theway")
 
     expect(avatar).toHaveAttribute("src", avatarUrl)

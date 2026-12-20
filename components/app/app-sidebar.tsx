@@ -17,7 +17,6 @@ import {
   Coins,
   KeyRound,
 } from "lucide-react"
-import { useSession } from "@/lib/auth-client"
 import { UserAvatar } from "@/components/auth/user-avatar"
 import { BrandMark } from "@/components/brand-mark"
 import { CreditsCard } from "@/components/app/credits-card"
@@ -47,10 +46,12 @@ const accountNav = [
   { href: "/settings", label: "设置", icon: Settings },
 ]
 
-export function AppSidebar({ isAdmin = false }: { isAdmin?: boolean }) {
+// 桌面导航与顶部栏共用布局传入的用户快照，避免水合时读取不同的会话。
+export function AppSidebar({ user, isAdmin = false }: {
+  user: { name: string; email: string; image?: string | null }
+  isAdmin?: boolean
+}) {
   const pathname = usePathname()
-  const { data: session } = useSession()
-  const user = session?.user
 
   return (
     <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-border bg-sidebar lg:flex">
@@ -115,18 +116,18 @@ export function AppSidebar({ isAdmin = false }: { isAdmin?: boolean }) {
         className="flex items-center gap-3 border-t border-border px-4 py-3.5 transition-colors hover:bg-accent/50"
       >
         <UserAvatar
-          src={user?.image}
-          alt={user?.name || "用户"}
+          src={user.image}
+          alt={user.name || "用户"}
           width={36}
           height={36}
           className="h-9 w-9 rounded-full object-cover"
         />
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-ink">
-            {user?.name || user?.email?.split("@")[0] || "我的账户"}
+            {user.name || user.email?.split("@")[0] || "我的账户"}
           </p>
           <p className="truncate text-xs text-muted-foreground">
-            {user?.email || "—"}
+            {user.email || "—"}
           </p>
         </div>
       </Link>

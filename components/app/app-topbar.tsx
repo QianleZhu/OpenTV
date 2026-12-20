@@ -3,7 +3,6 @@
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { Bell } from "lucide-react"
-import { useSession } from "@/lib/auth-client"
 import { UserAvatar } from "@/components/auth/user-avatar"
 
 const titles: Record<string, string> = {
@@ -13,11 +12,10 @@ const titles: Record<string, string> = {
   "/settings": "设置",
 }
 
-export function AppTopbar() {
+// 移动端头像直接使用服务端首屏数据，资料更新后由布局刷新。
+export function AppTopbar({ user }: { user: { name: string; image?: string | null } }) {
   const pathname = usePathname()
   const title = titles[pathname] ?? "OpenTV"
-  const { data: session } = useSession()
-  const user = session?.user
 
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center gap-4 border-b border-border bg-background/85 px-5 backdrop-blur-md sm:px-8">
@@ -40,8 +38,8 @@ export function AppTopbar() {
 
       <Link href="/account" className="lg:hidden">
         <UserAvatar
-          src={user?.image}
-          alt={user?.name || "用户"}
+          src={user.image}
+          alt={user.name || "用户"}
           width={36}
           height={36}
           className="h-9 w-9 rounded-full object-cover"
