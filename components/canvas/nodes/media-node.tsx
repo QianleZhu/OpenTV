@@ -9,6 +9,7 @@
 // 样式对齐 LibTV:标题浮在卡片上方、卡片=纯媒体;选中时下方浮出 composer
 // (chips 占位 + 参考图/资产图锚定 + 提示词(资产名高亮)+ 参数条 + 发送)。
 
+import { MediaPreview, PreviewImage } from "./media-preview"
 import { memo, useRef, useState, type ComponentType } from "react"
 import { createPortal } from "react-dom"
 import { NodeToolbar, Position, useNodeConnections, useNodesData, type NodeProps } from "@xyflow/react"
@@ -120,7 +121,7 @@ type MediaData = {
   duration?: number
   audio?: boolean
   uploaded?: boolean // 右键上传的展示节点(非 AI 生成节点):不显示 composer
-  // 图片真实像素尺寸(<img> 加载时记下)。用途:衍生重绘按源图比例出图——
+  // 已有原图尺寸用于预留空间，缩略图的像素尺寸只在衍生时换算比例。
   // 抽帧宫格常是 1080×1920 竖图,不记就会回落 16:9 把画面压扁
   imgW?: number
   imgH?: number
@@ -234,6 +235,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   const projectId = useCanvasStore(s => s.projectId)
   const d = (data ?? {}) as MediaData
   const cfg = CONFIG[kind]
+  const imageRef = useRef<HTMLImageElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const promptRef = useRef<HTMLTextAreaElement>(null)
   const [busy, setBusy] = useState(false) // 上传
@@ -714,6 +716,8 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
           ? {
               aspectRatio:
                 preset.defaults.aspectRatio ??
+                // 当前预览等比缩放，优先使用实际显示素材的比例，避免换图后沿用旧尺寸。
+                nearestAspect(imageRef.current?.naturalWidth || undefined, imageRef.current?.naturalHeight || undefined) ??
                 nearestAspect(d.imgW ?? d.grid?.width, d.imgH ?? d.grid?.height) ??
                 d.aspectRatio ??
                 "16:9",
@@ -924,29 +928,15 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
             <span className="text-xs">生成中…{kind === "video" ? "(视频较慢)" : ""}</span>
           </div>
         ) : url ? (
-          kind === "image" ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={url}
-              alt={title}
-              draggable={false}
-              className="w-full object-contain"
-              // 记下图片真实尺寸:衍生「换人物」这类重绘要按源图比例出图,否则竖图会被压成 16:9。
-              // 只在还没记过时写一次(避免重渲循环);老节点也能靠这次加载补上。
-              onLoad={(e) => {
-                const el = e.currentTarget
-                if (el.naturalWidth && el.naturalHeight && d.imgW !== el.naturalWidth) {
-                  updateNodeData(id, { imgW: el.naturalWidth, imgH: el.naturalHeight })
-                }
-              }}
-            />
-          ) : kind === "video" ? (
-            <video src={url} controls className="nodrag nowheel w-full" />
-          ) : (
-            <div className="p-2">
-              <audio src={url} controls className="nodrag w-full" />
-            </div>
-          )
+          <MediaPreview
+            key={url}
+            kind={kind}
+            src={url}
+            title={title}
+            width={d.imgW}
+            height={d.imgH}
+            imageRef={imageRef}
+          />
         ) : isGen ? (
           // 图片/视频节点 = 纯 AI 生成,无上传:空态给骨架提示(接图片输入 + 写提示词生成)
           <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 bg-background text-muted-foreground/60">
@@ -1091,8 +1081,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                       }}
                       className="nodrag nopan relative h-10 w-10 cursor-grab overflow-hidden rounded-lg border border-border transition-transform hover:scale-105 active:cursor-grabbing"
                     >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={r.url} alt={r.name} draggable={false} className="h-full w-full object-cover" />
+                      <PreviewImage src={r.url} alt={r.name} className="h-full w-full object-cover" />
                       <span className="absolute left-0 top-0 flex h-3.5 w-3.5 items-center justify-center rounded-br-md bg-foreground/60 text-[8px] font-medium text-paper">
                         {i + 1}
                       </span>
@@ -1135,8 +1124,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
                     <span className="shrink-0 text-muted-foreground">{s.label}</span>
                     {s.filled ? (
                       <>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
+                        <PreviewImage
                           src={s.filled.url}
                           alt={s.filled.name}
                           className="h-5 w-5 shrink-0 rounded border border-border object-cover"
