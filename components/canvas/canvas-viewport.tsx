@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useCallback, useState } from "react"
+import { memo, useCallback, useMemo, useState } from "react"
 import {
   ReactFlow,
   Background,
@@ -44,25 +44,32 @@ function GridOrigin() {
   )
 }
 
-/// MiniMap 用宽度计算 SVG 视口与拖动比例，必须传入数值像素。
-function CanvasMiniMap() {
+/// 每个缩略节点都会接收这个函数，稳定引用让未变化的节点跳过渲染。
+function getMiniMapNodeColor(node: Node) {
+  return node.selected ? "var(--vermilion)" : "var(--muted-foreground)"
+}
+
+/// 隔离父组件的拖动更新，节点位置和选中状态由 MiniMap 内部订阅。
+const CanvasMiniMap = memo(function CanvasMiniMap() {
   const width = useStore(s => Math.min(168, Math.floor(s.width * 0.3)))
+  // MiniMap 用数值像素计算 SVG 视口与拖动比例，仅在宽度变化时更新样式。
+  const style = useMemo(() => ({ width, height: 108 }), [width])
   if (width <= 0) return null
   return (
     <MiniMap
       pannable zoomable
       position="bottom-right"
-      nodeColor={node => node.selected ? "var(--vermilion)" : "var(--muted-foreground)"}
+      nodeColor={getMiniMapNodeColor}
       nodeBorderRadius={6}
       bgColor="var(--card)"
       maskColor="color-mix(in oklch, var(--background) 68%, transparent)"
       maskStrokeColor="var(--vermilion)"
       maskStrokeWidth={2}
-      style={{ width: width, height: 108 }}
+      style={style}
       className="!mr-14 !mb-14 overflow-hidden rounded-xl border border-border shadow-sm"
     />
   )
-}
+})
 
 /// 高频图变化只更新视图，工具栏和 Agent 按各自选择器订阅。
 export const CanvasViewport = memo(function CanvasViewport() {
