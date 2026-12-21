@@ -216,6 +216,7 @@ export function MessageRow({
   isLastAssistant,
   busy,
   onRegenerate,
+  onFocusNode,
 }: {
   message: UIMessage
   userImage?: string | null
@@ -223,6 +224,7 @@ export function MessageRow({
   isLastAssistant: boolean
   busy: boolean
   onRegenerate: () => void
+  onFocusNode?: (nodeId: string) => void
 }) {
   if (message.role === "user") {
     const text = message.parts
@@ -293,17 +295,56 @@ export function MessageRow({
             const streamingText = st ? st === "streaming" : isLastAssistant && busy
             return <Markdown key={i} text={part.text} streaming={streamingText} />
           }
-          // 工具详情按需展开，长脚本不会挤走计划和审批入口。
+          // 工具详情按需展开，提取节点 ID 提供画布定位入口，并明确区分已保存与冲突/失败状态。
           if (part.type === "data-canvas-tool") {
             const data = part.data as { name: string; output: unknown; failed: boolean }
             const labels: Record<string, string> = {
-              canvas_search: "查找节点", canvas_read: "读取节点", canvas_apply: "修改画布",
+              canvas_describe: "画布摘要", canvas_search: "查找节点", canvas_read: "读取节点",
+              canvas_get_edges: "读取连线", canvas_validate: "校验画布", canvas_apply: "修改画布",
+              node_get_tools: "节点能力", node_call: "读取节点函数", asset_list: "项目素材",
+              model_list: "模型能力", plan_todos: "任务清单", self_check: "自检核对",
               submit_plan: "提交计划", ask_user: "请求确认", read_skill: "读取技巧",
             }
+            const out = (data.output && typeof data.output === "object" ? data.output : null) as Record<string, unknown> | null
+            const rawText = JSON.stringify(data.output ?? "")
+            const isConflict = data.failed && (rawText.includes("STALE_CONTENT") || rawText.includes("冲突"))
+            const badge = data.failed ? (isConflict ? "冲突" : "失败") : data.name === "canvas_apply" ? "已保存" : "完成"
+            const nodeIds: string[] = []
+            if (out?.refs && typeof out.refs === "object") {
+              for (const val of Object.values(out.refs as Record<string, unknown>)) {
+                if (typeof val === "string") nodeIds.push(val)
+              }
+            }
+            if (typeof out?.id === "string") nodeIds.push(out.id)
+            const uniqueIds = Array.from(new Set(nodeIds)).slice(0, 6)
             return (
-              <details key={i} className="rounded-lg border border-border p-2 text-xs">
-                <summary className="cursor-pointer">{labels[data.name] ?? data.name} · {data.failed ? "失败" : "完成"}</summary>
-                <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(data.output, null, 2)}</pre>
+              <details key={i} className="rounded-lg border border-border bg-background/60 p-2 text-xs">
+                <summary className="flex cursor-pointer items-center justify-between gap-2">
+                  <span>{labels[data.name] ?? data.name}</span>
+                  <span className={cn(
+                    "rounded px-1.5 py-0.5 text-[10px]",
+                    data.failed ? "bg-destructive/10 text-destructive" : "bg-accent text-muted-foreground",
+                  )}>
+                    {badge}
+                  </span>
+                </summary>
+                {onFocusNode && uniqueIds.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {uniqueIds.map(nid => (
+                      <button
+                        key={nid}
+                        type="button"
+                        onClick={() => onFocusNode(nid)}
+                        className="rounded border border-border bg-card px-2 py-0.5 text-[11px] text-vermilion hover:bg-accent"
+                      >
+                        定位 {nid.slice(0, 8)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all text-[11px] text-muted-foreground">
+                  {JSON.stringify(data.output, null, 2)}
+                </pre>
               </details>
             )
           }

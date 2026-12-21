@@ -74,14 +74,32 @@ export async function runCanvas(params: Params) {
           data: { updatedAt: new Date() } }).catch(console.error)
       }, 20000)
       let textId = ""
+      let reasoningId = ""
       let status = "completed"
       const parts: UIMessage["parts"] = []
-      // 每段文本与工具结果单独封口，浏览器断线后仍可从会话读取。
+      // 每段文本、思考与工具结果单独封口，浏览器断线后仍可从会话读取。
+      function finishReasoning() {
+        if (reasoningId) writer.write({ type: "reasoning-end", id: reasoningId })
+        reasoningId = ""
+      }
       function finishText() {
+        finishReasoning()
         if (textId) writer.write({ type: "text-end", id: textId })
         textId = ""
       }
+      function reasoning(delta: string) {
+        if (!delta) return
+        if (!reasoningId) {
+          reasoningId = crypto.randomUUID()
+          writer.write({ type: "reasoning-start", id: reasoningId })
+          parts.push({ type: "reasoning", text: "" })
+        }
+        const last = parts.at(-1)
+        if (last?.type === "reasoning") last.text += delta
+        writer.write({ type: "reasoning-delta", id: reasoningId, delta })
+      }
       function text(delta: string) {
+        finishReasoning()
         if (!textId) {
           textId = crypto.randomUUID()
           writer.write({ type: "text-start", id: textId })
@@ -93,7 +111,12 @@ export async function runCanvas(params: Params) {
       }
       writer.write({ type: "data-agent-run", data: { id: run.id, sessionId, status: "running" }, transient: true })
       agent.subscribe(event => {
-        if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") text(event.assistantMessageEvent.delta)
+        if (event.type === "message_update" && event.assistantMessageEvent.type === "thinking_delta") {
+          reasoning(event.assistantMessageEvent.delta)
+        }
+        if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
+          text(event.assistantMessageEvent.delta)
+        }
         if (event.type === "tool_execution_start") {
           finishText()
           writer.write({ type: "data-agent-status", data: { kind: "tool", name: event.toolName }, transient: true })

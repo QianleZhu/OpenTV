@@ -2,6 +2,31 @@ import { createAssistantMessageEventStream, type AssistantMessage, type Model, t
 import type { AgentTool, StreamFn } from "@earendil-works/pi-agent-core"
 import { jsonSchema, streamText, tool, type LanguageModel, type ModelMessage, type ToolSet } from "ai"
 
+// 长任务压缩较早的工具结果，保留用户约束、计划和最近 10 条消息，不把旧正文摘要当成写入依据。
+export function compactWorkingHistory(messages: ModelMessage[]): ModelMessage[] {
+  const keepRecent = 10
+  if (messages.length <= 20) return messages
+  const cutoff = messages.length - keepRecent
+  return messages.map((msg, idx) => {
+    if (idx >= cutoff || msg.role !== "tool" || !Array.isArray(msg.content)) return msg
+    return {
+      ...msg,
+      content: msg.content.map(part => {
+        if (part.type !== "tool-result" || !part.output || part.output.type !== "text") return part
+        const raw = part.output.value
+        if (raw.length <= 600) return part
+        return {
+          ...part,
+          output: {
+            type: "text" as const,
+            value: raw.slice(0, 360) + "\n…[已压缩较早工具输出，如需编辑请重新读取节点全文]",
+          },
+        }
+      }),
+    }
+  })
+}
+
 // Pi 负责循环，平台模型负责单轮传输。使用已包装的模型保证每轮只结算一次。
 export function platformStream(options: {
   model: LanguageModel; modelId: string; system: string; history: ModelMessage[]
@@ -42,11 +67,31 @@ export function platformStream(options: {
     // 一个模型调用只生成一个步骤，调用权和取消信号留在 Pi。
     async function read() {
       events.push({ type: "start", partial: message })
-      const result = streamText({ model: options.model, messages: history, system: options.system,
+      const result = streamText({ model: options.model, messages: compactWorkingHistory(history), system: options.system,
         tools, temperature: options.temperature, abortSignal: settings?.signal, maxRetries: 0 })
       for await (const part of result.fullStream) {
         if (part.type === "error") throw part.error
         if (part.type === "abort") throw new Error("已停止")
+        if (part.type === "reasoning-start") {
+          message.content.push({ type: "thinking", thinking: "" })
+          events.push({ type: "thinking_start", contentIndex: message.content.length - 1, partial: message })
+        }
+        if (part.type === "reasoning-delta") {
+          let last = message.content.at(-1)
+          if (last?.type !== "thinking") {
+            last = { type: "thinking", thinking: "" }
+            message.content.push(last)
+            events.push({ type: "thinking_start", contentIndex: message.content.length - 1, partial: message })
+          }
+          last.thinking += part.text
+          events.push({ type: "thinking_delta", contentIndex: message.content.length - 1, delta: part.text, partial: message })
+        }
+        if (part.type === "reasoning-end") {
+          const last = message.content.at(-1)
+          if (last?.type === "thinking") {
+            events.push({ type: "thinking_end", contentIndex: message.content.length - 1, content: last.thinking, partial: message })
+          }
+        }
         if (part.type === "text-start") message.content.push({ type: "text", text: "" })
         if (part.type === "text-delta") {
           const text = message.content.at(-1)

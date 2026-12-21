@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useChat } from "@ai-sdk/react"
+import { useReactFlow } from "@xyflow/react"
 import { useRun, RunCard } from "./agent/run-card"
 import { DefaultChatTransport } from "ai"
 import type { FileUIPart, UIMessage } from "ai"
@@ -15,6 +16,7 @@ import { gsap } from "gsap"
 import {
   ArrowUp,
   EyeOff,
+  History,
   Image as ImageIcon,
   Loader2,
   PanelRightClose,
@@ -28,6 +30,7 @@ import {
   FileText,
   Wand2,
 } from "lucide-react"
+import { uid } from "@/lib/uid"
 
 import { contractFor } from "./nodes/agent-contract"
 import { useToast } from "@/components/ui/toast"
@@ -100,7 +103,10 @@ export function CanvasAgentPanel({
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
+  const [sessionsOpen, setSessionsOpen] = useState(false)
+  const [sessions, setSessions] = useState<{ id: string; title: string; updatedAt: string }[]>([])
   const [loading, setLoading] = useState(true)
+  const reactFlow = useReactFlow()
   const [agentNotice, setAgentNotice] = useState<string | null>(null)
   const [agentConfig, setAgentConfig] = useState<AgentConfigData>(DEFAULT_AGENT_CONFIG)
   const [configOpen, setConfigOpen] = useState(false)
@@ -278,10 +284,63 @@ export function CanvasAgentPanel({
   const busy = streaming || run?.status === "running"
   const waiting = run?.status.startsWith("waiting_") ? run : null
 
-  // 插话不新开请求循环，只有服务端接受后才清空输入框。
+  // 插话不新开请求循环，服务端接受后同步展示在当前消息流中。
   async function intervene(action: "steer" | "followUp") {
-    if (await control(action, input.trim())) setInput("")
-    else toast("运行已结束，请重新发送", "error")
+    const text = input.trim()
+    if (!text) return
+    if (await control(action, text)) {
+      setInput("")
+      setMessages(prev => [...prev, { id: uid(), role: "user", parts: [{ type: "text", text }] }])
+      scrollToBottom()
+    } else {
+      toast("运行已结束，请重新发送", "error")
+    }
+  }
+
+  // 点击工具卡片中的节点按钮，平滑聚焦并选中对应节点。
+  const focusNode = useCallback((nodeId: string) => {
+    const node = rf.getNode(nodeId)
+    if (!node) {
+      toast("画布中未找到该节点（可能尚未同步或已删除）")
+      return
+    }
+    rf.onNodesChange(rf.getNodes().map(n => ({ type: "select" as const, id: n.id, selected: n.id === nodeId })))
+    void reactFlow.fitView({ nodes: [{ id: nodeId }], duration: 300, maxZoom: 1.2, padding: 0.4 })
+  }, [rf, reactFlow, toast])
+
+  // 打开会话列表或切换到历史会话，切会话只改变观察对象。
+  async function openSessions() {
+    const next = !sessionsOpen
+    setSessionsOpen(next)
+    if (!next) return
+    try {
+      const r = await fetch(`/api/projects/${projectId}/chat/sessions`, { cache: "no-store" })
+      if (!r.ok) return
+      const p = (await r.json()) as { sessions?: { id: string; title: string; updatedAt: string }[] }
+      setSessions(p.sessions ?? [])
+    } catch { /* 忽略列表加载失败 */ }
+  }
+
+  async function switchSession(sessionId: string) {
+    if (busy || sessionId === activeSessionId) {
+      setSessionsOpen(false)
+      return
+    }
+    setSessionsOpen(false)
+    setLoading(true)
+    setRun(null)
+    try {
+      const r = await fetch(`/api/projects/${projectId}/chat?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" })
+      if (!r.ok) throw new Error()
+      const p = (await r.json()) as { sessionId: string; messages: UIMessage[] }
+      setActiveSessionId(p.sessionId)
+      setMessages(p.messages)
+      requestAnimationFrame(() => requestAnimationFrame(scrollToBottom))
+    } catch {
+      toast("切换会话失败", "error")
+    } finally {
+      setLoading(false)
+    }
   }
 
   const uploading = attachments.some((a) => a.uploading)
@@ -555,7 +614,40 @@ export function CanvasAgentPanel({
             <div className="text-[11px] text-muted-foreground">创作助手</div>
           </div>
         </div>
-        <div className="flex items-center gap-0.5">
+        <div className="relative flex items-center gap-0.5">
+          <button
+            onClick={() => void openSessions()}
+            disabled={busy}
+            aria-label="历史会话"
+            title="切换会话"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-ink disabled:opacity-40"
+          >
+            <History className="h-4 w-4" />
+          </button>
+          {sessionsOpen && (
+            <div className="absolute right-0 top-full z-40 mt-1.5 w-60 overflow-hidden rounded-xl border border-border bg-card p-1 shadow-lg">
+              {sessions.length === 0 ? (
+                <p className="px-2.5 py-2 text-xs text-muted-foreground">暂无历史会话</p>
+              ) : (
+                <ul className="max-h-64 overflow-y-auto">
+                  {sessions.map(s => (
+                    <li key={s.id}>
+                      <button
+                        type="button"
+                        onClick={() => void switchSession(s.id)}
+                        className={cn(
+                          "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent",
+                          s.id === activeSessionId ? "bg-accent font-medium text-ink" : "text-muted-foreground",
+                        )}
+                      >
+                        <span className="truncate">{s.title || "新对话"}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           <button
             onClick={newConversation}
             disabled={busy}
@@ -621,6 +713,7 @@ export function CanvasAgentPanel({
                 isLastAssistant={i === messages.length - 1 && m.role === "assistant"}
                 busy={busy}
                 onRegenerate={() => void regenerate()}
+                onFocusNode={focusNode}
               />
             ))
           )}
@@ -798,11 +891,35 @@ export function CanvasAgentPanel({
               ))}
             </div>
           )}
-          {waiting && !busy && <RunCard run={waiting} cancel={() => void control("stop")}
-            approve={() => void sendMessage({ text: "批准执行当前计划" }, { body: {
-              model, thinking, sessionId: activeSessionId, mode: "agent", replyTo: waiting.id, approval: true,
-            } })} />}
-          {run?.status === "interrupted" && <p className="text-xs text-vermilion">上次运行中断，请核对已保存的画布再继续。</p>}
+          {waiting && !busy && (
+            <RunCard
+              run={waiting}
+              cancel={() => void control("stop")}
+              approve={() => void sendMessage(
+                { text: "批准执行当前计划" },
+                { body: { model, thinking, sessionId: activeSessionId, mode: "agent", replyTo: waiting.id, approval: true } },
+              )}
+              reply={(replyText) => void sendMessage(
+                { text: replyText },
+                { body: { model, thinking, sessionId: activeSessionId, mode: waiting.mode, scope: waiting.scope, refs: nodeRefs, replyTo: waiting.id } },
+              )}
+            />
+          )}
+          {run?.status === "interrupted" && !busy && (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-vermilion/30 bg-vermilion/5 px-2.5 py-1.5 text-xs text-vermilion">
+              <span>上次运行中断，请核对已保存的画布后再继续。</span>
+              <button
+                type="button"
+                onClick={() => void sendMessage(
+                  { text: "请先读取当前画布核对已完成步骤，再继续未完成的工作" },
+                  { body: { model, thinking, sessionId: activeSessionId, mode: run.mode === "plan" ? "plan" : "agent", scope: run.scope, refs: nodeRefs } },
+                )}
+                className="shrink-0 font-medium underline"
+              >
+                核对并继续
+              </button>
+            </div>
+          )}
           <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <select aria-label="工作模式" disabled={busy || !!waiting} value={waiting?.mode ?? mode}
               className="rounded bg-card p-1" onChange={e => setMode(e.target.value)}>
