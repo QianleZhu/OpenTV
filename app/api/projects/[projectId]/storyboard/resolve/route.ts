@@ -5,14 +5,13 @@
 // 转圈,结果没人收。客户端轮询(storyboard-store)看到「有标记但自己没在等」的格子,
 // 就打这里对一次账:
 //   completed → 转存 OSS、写回 url、清标记(把孤儿任务的结果收回来,钱没白花)
-//   failed    → 清标记 + 退积分(镜像计费装饰器 pollTask 失败的处理)
+//   failed    → 清标记并返回供应商失败原因
 //   running   → 原样返回,界面继续转(这是真实的「还在生成」,不是猜的)
 //
 // 幂等 & 竞态:原提交请求可能还活着并率先写回 —— 动手前重读一次记录,按任务号确认归属。
 import { NextResponse } from "next/server"
 import { getConfiguredProvider } from "@/lib/ai/providers/registry"
 import { withProjectAi } from "@/lib/credentials/route"
-import { refundByTaskId } from "@/lib/credits/store"
 import { persistToOss } from "@/lib/script/asset-image"
 import {
   IMAGE_GENERATING_WINDOW_MS,
@@ -121,8 +120,6 @@ export const POST = withProjectAi(async (request, { projectId }) => {
 
   if (task.status === "failed") {
     await clear()
-    // 按任务 ID 找到原流水，退回已经扣除的站内积分。
-    await refundByTaskId(entity.taskId).catch((e) => console.error("[resolve] 退积分失败", e))
     return ok({ status: "failed", error: task.error?.message ?? "生成任务失败" })
   }
 

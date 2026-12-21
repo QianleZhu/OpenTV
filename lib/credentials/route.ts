@@ -2,12 +2,11 @@ import "server-only"
 
 import type { NextRequest } from "next/server"
 import { runWithAiCredentials } from "@/lib/ai/credentials"
-import { runWithBilling } from "@/lib/credits/context"
 import { jsonError } from "@/lib/http"
 import { requireProjectAccess } from "@/lib/projects/access"
 import { resolvePlatformCredentials } from "./platform"
 
-// 项目 AI 路由校验访问权限，使用平台密钥调用供应商，并按操作者记录站内用量。
+// 项目 AI 路由校验访问权限，并使用平台密钥调用供应商。
 //
 // 为什么是包装器,而不是「守卫函数里 enterWith 一下」:
 // AsyncLocalStorage.enterWith 只影响【当前同步执行及其后续异步续接】。在一个被 await 的
@@ -28,7 +27,7 @@ export type AiRouteArgs = {
 
 type ProjectRouteContext = { params: Promise<{ projectId: string }> }
 
-/// 为整个项目请求建立 AI 凭证和记账作用域，覆盖流式回复和后台任务。
+/// 为整个项目请求建立 AI 凭证作用域，覆盖流式回复和后台任务。
 export function withProjectAi(
   handler: (request: NextRequest, args: AiRouteArgs) => Promise<Response>,
 ) {
@@ -41,11 +40,8 @@ export function withProjectAi(
     if (!credentials) {
       return jsonError("平台还没有配置 AI 服务密钥,请联系管理员在「管理 → AI 服务」填写", 503)
     }
-    // 平台密钥可否生成由供应商判定，个人钱包只用于调用后的结算。
     return runWithAiCredentials(credentials, () =>
-      runWithBilling({ userId: gate.session.user.id, projectId }, () =>
-        handler(request, { projectId, organizationId: gate.project.organizationId, session: gate.session }),
-      ),
+      handler(request, { projectId, organizationId: gate.project.organizationId, session: gate.session }),
     )
   }
 }

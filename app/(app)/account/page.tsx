@@ -186,13 +186,12 @@ export default function AccountPage() {
       </Section>
 
       {/* email / account */}
-      <Section title="账户" desc="登录邮箱与会员信息。">
+      <Section title="账户" desc="登录邮箱与注册信息。">
         <Row
           label="登录邮箱"
           value={user?.email || "—"}
           badge={user?.emailVerified ? "已验证" : undefined}
         />
-        <Row label="会员套餐" value="免费版" action="管理" />
         <Row label="加入时间" value={formatDate(user?.createdAt)} />
         <div className="pt-4">
           <button

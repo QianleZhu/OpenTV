@@ -12,10 +12,7 @@ export default function SettingsPage() {
         <p className="mt-1 text-sm text-muted-foreground">偏好、通知与账户管理。</p>
       </div>
 
-      {/* 注:这里原来有一张「AI 服务」卡(填自己的 API Key)。2026-08-10 改成
-          「全站一把平台密钥 + 所有人走积分」之后搬去了 /admin/ai —— 配 key 是运维的事,
-          而用户花的是积分,让他再配一把 key 就变成两套计费同时存在。
-          下面这些卡目前还是占位。 */}
+      {/* AI 服务平台密钥统一由管理员在 /admin/ai 配置，下面保留用户个人偏好占位。 */}
       <Section title="偏好">
         <SelectRow label="界面语言" options={["简体中文", "English"]} />
         <SelectRow label="主题" options={["跟随系统", "浅色", "深色"]} />
@@ -24,9 +21,7 @@ export default function SettingsPage() {
 
       <Section title="通知">
         <ToggleRow label="成片完成提醒" desc="工作流跑完一条成片时通知我" defaultOn />
-        <ToggleRow label="积分不足预警" desc="余额低于 5,000 时提醒充值" defaultOn />
         <ToggleRow label="产品动态" desc="新模型、新功能的更新" />
-        <ToggleRow label="邮件周报" desc="每周创作与用量小结" defaultOn />
       </Section>
 
       <Section title="创作默认值">

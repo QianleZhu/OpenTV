@@ -5,28 +5,14 @@
 import { activeProvider, type ProviderName } from "../model-registry"
 import type { ProviderAdapter } from "./types"
 import { evolinkAdapter } from "./evolink"
-import { withBilling } from "@/lib/credits/billed-gateway"
-import { withTextBilling } from "@/lib/credits/billed-model"
 
 const ADAPTERS: Record<ProviderName, ProviderAdapter> = {
   evolink: evolinkAdapter,
 }
 
-// 计费装饰器在这里统一套上 —— **两个传输面都要套**:
-//   gateway()       生图/生视频:供应商接受后按参数结算，任务失败则退回
-//   languageModel() 文本对话:token 数只有调用后才知道,所以是后置结算
-// 所有拿模型的路径都经过这两个函数,新加的调用点自动就是计费的,
-// 脚本和集成测试没有个人计费上下文，直接调用供应商。
-const billed = (adapter: ProviderAdapter): ProviderAdapter => ({
-  ...adapter,
-  gateway: () => withBilling(adapter.gateway()),
-  languageModel: (spec, options) =>
-    withTextBilling(adapter.languageModel(spec, options), spec.providerModelId),
-})
-
 /// 当前供应商的适配器(名字由 activeProvider 决定)
 export function getActiveProvider(): ProviderAdapter {
-  return billed(ADAPTERS[activeProvider()])
+  return ADAPTERS[activeProvider()]
 }
 
 /// 已配置(有 key)则返回当前适配器,否则 null——上层据此在真跑与演示桩间选择

@@ -2,7 +2,7 @@
 // Evolink 客户端是它的第一个实现(evolink.ts 里用 `satisfies AiGateway` 编译期锁定);
 // 将来换供应商 = 写一个新对象实现这份接口,执行器与引擎零改动。
 
-// 仅供应商明确返回失败时才允许按任务号退款。
+// 供应商明确返回任务失败时抛出，用于区分确定性失败与轮询超时/网络抖动。
 export class ProviderTaskFailed extends Error {}
 
 export type ChatMessage = {

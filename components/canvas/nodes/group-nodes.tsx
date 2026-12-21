@@ -157,7 +157,7 @@ function GroupShellInner({ id, data, selected }: NodeProps) {
             >
               <h3 className="font-medium">生成输入已变化</h3>
               <p className="my-2 text-xs text-muted-foreground">
-                共 {changes.length} 镜受影响，其余 {Math.max(0, done - changes.length)} 镜可继续复用。按原模型参数重新生成选中镜头将消耗积分。
+                共 {changes.length} 镜受影响，其余 {Math.max(0, done - changes.length)} 镜可继续复用。确认后按原模型参数重新生成选中镜头。
               </p>
               {changes.map(item => (
                 <label

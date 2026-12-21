@@ -3,7 +3,6 @@ import type { CanvasTask, Prisma } from "@prisma/client"
 import { prisma } from "@/lib/db"
 import { runWithAiCredentials } from "@/lib/ai/credentials"
 import { ProviderTaskFailed } from "@/lib/ai/gateway"
-import { runWithBilling } from "@/lib/credits/context"
 import { resolvePlatformCredentials } from "@/lib/credentials/platform"
 import { generateAssetImage, persistToOss } from "@/lib/script/asset-image"
 import { generateVideo, persistVideo } from "@/lib/script/video"
@@ -27,13 +26,13 @@ async function execute(
   const request = taskRequest.parse((task.input as Prisma.JsonObject).request)
   const credentials = await resolvePlatformCredentials()
   if (!credentials) throw new Error("平台未配置 AI 凭证")
-  const { projectId, userId, id } = task
-  return runWithAiCredentials(credentials, () => runWithBilling({ projectId, userId, beforeSubmit, onAccepted: record }, () => {
+  const { projectId, id } = task
+  return runWithAiCredentials(credentials, () => {
     const existing = task.providerTaskId ?? undefined
     return request.type === "image"
-      ? generateAssetImage(projectId, request.params, record, existing, id, recordTemp)
-      : generateVideo(projectId, request.params, record, existing, id, recordTemp)
-  }))
+      ? generateAssetImage(projectId, request.params, record, existing, id, recordTemp, beforeSubmit)
+      : generateVideo(projectId, request.params, record, existing, id, recordTemp, beforeSubmit)
+  })
 }
 
 // 画布只采用输入未变的结果，用户新选的版本优先。

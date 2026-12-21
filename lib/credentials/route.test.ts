@@ -1,10 +1,9 @@
-// 模拟供应商 HTTP 和钱包数据库，验证项目生成的正常入口。
+// 模拟供应商 HTTP，验证项目 AI 路由解析平台密钥并透传网关结果与错误。
 
 import { NextRequest } from "next/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { POST as image } from "@/app/api/projects/[projectId]/generate/image/route"
 import { POST as video } from "@/app/api/projects/[projectId]/generate/video/route"
-import { chargeForImage, chargeForVideo } from "@/lib/credits/store"
 import { resolvePlatformCredentials } from "./platform"
 
 vi.mock("@/lib/projects/access", () => ({
@@ -12,11 +11,6 @@ vi.mock("@/lib/projects/access", () => ({
 }))
 vi.mock("./platform", () => ({
   resolvePlatformCredentials: vi.fn(),
-}))
-vi.mock("@/lib/credits/store", () => ({
-  chargeForImage: vi.fn(),
-  chargeForVideo: vi.fn(),
-  refundByTaskId: vi.fn(),
 }))
 
 /// 构造画布节点使用的生成请求。
@@ -36,15 +30,12 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
-describe("项目生成与站内积分", () => {
-  it("先提交真实网关请求，再结算；站内结算报错仍然返回图片", async () => {
+describe("项目 AI 网关路由", () => {
+  it("使用平台密钥提交图片生成并返回生成结果", async () => {
     vi.mocked(resolvePlatformCredentials).mockResolvedValue({ apiKey: "sk-image-test", baseUrl: "https://ai.test" })
     vi.stubEnv("OSS_BUCKET", "")
-    vi.spyOn(console, "error").mockImplementation(() => {})
-    vi.mocked(chargeForImage).mockRejectedValue(new Error("站内钱包无法结算"))
     const fetch = vi.fn(async (url: string) => {
       if (url === "https://ai.test/v1/images/generations") {
-        expect(chargeForImage).not.toHaveBeenCalled()
         return Response.json({ id: "image-1" })
       }
       expect(url).toBe("https://ai.test/v1/tasks/image-1")
@@ -56,11 +47,9 @@ describe("项目生成与站内积分", () => {
 
     expect(result.status).toBe(200)
     expect(await result.json()).toEqual({ url: "https://ai.test/image.png" })
-    expect(chargeForImage).toHaveBeenCalledOnce()
-    expect(chargeForImage).toHaveBeenCalledWith(expect.objectContaining({ taskId: "image-1", userId: "user-1" }))
   })
 
-  it("供应商拒绝视频生成时保留供应商错误，并跳过站内扣费", async () => {
+  it("供应商拒绝视频生成时原样透传供应商错误信息", async () => {
     vi.mocked(resolvePlatformCredentials).mockResolvedValue({ apiKey: "sk-video-test", baseUrl: "https://ai.test" })
     vi.spyOn(console, "error").mockImplementation(() => {})
     const fetch = vi.fn(async () => Response.json({ error: { message: "服务商密钥额度已用完" } }, { status: 402 }))
@@ -71,6 +60,5 @@ describe("项目生成与站内积分", () => {
     expect(await result.json()).toEqual({ error: "服务商密钥额度已用完" })
     expect(fetch).toHaveBeenCalledOnce()
     expect(fetch.mock.calls[0]).toEqual(["https://ai.test/v1/videos/generations", expect.anything()])
-    expect(chargeForVideo).not.toHaveBeenCalled()
   })
 })

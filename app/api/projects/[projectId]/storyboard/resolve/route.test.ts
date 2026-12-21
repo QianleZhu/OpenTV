@@ -8,7 +8,6 @@ vi.mock("@/lib/credentials/route", () => ({ withProjectAi: (handler: unknown) =>
 vi.mock("@/lib/ai/providers/registry", () => ({ getConfiguredProvider: () => ({ gateway: () => io }) }))
 vi.mock("@/lib/script/store", () => io)
 vi.mock("@/lib/script/video", () => io)
-vi.mock("@/lib/credits/store", () => ({ refundByTaskId: vi.fn() }))
 vi.mock("@/lib/script/asset-image", () => ({ persistToOss: vi.fn() }))
 
 // 旧视频仍在展示时，对账要依据任务编号决定是否转存。

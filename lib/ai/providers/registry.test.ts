@@ -12,8 +12,6 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-// 注:这两个函数返回的是**套了计费装饰器的副本**,不是 evolinkAdapter 本体,
-// 所以断言认 name 而不是对象引用(引用相等在这里没有意义,套壳是有意为之)。
 describe("provider registry", () => {
   it("resolves the evolink adapter by default (AI_PROVIDER unset/unknown)", () => {
     vi.stubEnv("AI_PROVIDER", "")
@@ -30,10 +28,9 @@ describe("provider registry", () => {
     expect(getConfiguredProvider()).toBeNull()
   })
 
-  it("拿到的网关是计费版 —— 装饰器必须真的套上了,否则新调用点会静默不计费", () => {
+  it("直接返回原始供应商网关，不套站内计费装饰器", () => {
     vi.spyOn(evolinkAdapter, "isConfigured").mockReturnValue(true)
-    // 只比函数引用,不真的调用:gateway() 会去取请求级凭证,单测里没有那个上下文
-    expect(getConfiguredProvider()!.gateway).not.toBe(evolinkAdapter.gateway)
+    expect(getConfiguredProvider()!.gateway).toBe(evolinkAdapter.gateway)
   })
 
   it("evolink adapter exposes both transport surfaces", () => {

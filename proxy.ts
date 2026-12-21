@@ -19,7 +19,6 @@ export const config = {
   matcher: [
     "/workspace/:path*",
     "/market/:path*",
-    "/billing/:path*",
     "/account/:path*",
     "/settings/:path*",
     "/projects/:path*",

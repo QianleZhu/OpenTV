@@ -5,7 +5,6 @@ import { usePathname } from "next/navigation"
 import { motion } from "motion/react"
 import {
   LayoutGrid,
-  Wallet,
   User,
   Settings,
   LifeBuoy,
@@ -14,12 +13,10 @@ import {
   Braces,
   Users,
   BookOpen,
-  Coins,
   KeyRound,
 } from "lucide-react"
 import { UserAvatar } from "@/components/auth/user-avatar"
 import { BrandMark } from "@/components/brand-mark"
-import { CreditsCard } from "@/components/app/credits-card"
 import { OrgSwitcher } from "@/components/app/org-switcher"
 
 const nav = [
@@ -27,7 +24,6 @@ const nav = [
   { href: "/skills", label: "技巧库", icon: Wand2, hint: "Agent 的提示词手艺库(工作区共享)" },
   { href: "/knowledge", label: "资料库", icon: BookOpen, hint: "视听语言、布光、剪辑——给人读的手艺资料" },
   { href: "/market", label: "市场", icon: Compass, hint: "发现与 fork 别人的创作" },
-  { href: "/billing", label: "积分与账单", icon: Wallet, hint: "用量、明细与充值" },
 ]
 
 // 管理区。**只有 ADMIN_EMAILS 名单内的账号能看见**,普通用户连入口都没有。
@@ -36,7 +32,6 @@ const nav = [
 // 真正的权限在 /admin 的 layout 和各个 API 里,这里只是「要不要显示」。
 const adminNav = [
   { href: "/admin/ai", label: "AI 服务", icon: KeyRound, hint: "平台密钥(全站一把,所有人的生成都用它)" },
-  { href: "/admin/pricing", label: "定价", icon: Coins, hint: "积分定价与新用户赠送(改完即生效)" },
   { href: "/admin/prompts", label: "提示词", icon: Braces, hint: "系统提示词(平台级,改完即生效)" },
 ]
 
@@ -97,9 +92,6 @@ export function AppSidebar({ user, isAdmin = false }: {
         ))}
 
         <div className="mt-auto" />
-
-        {/* 积分余额(我们自己的账,不再查供应商额度) */}
-        <CreditsCard />
 
         <a
           href="https://vercel.com/help"

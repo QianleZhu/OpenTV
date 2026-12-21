@@ -1,15 +1,14 @@
 import { PlatformAiCard } from "@/components/app/platform-ai-card"
 
-/// 平台 AI 密钥。**全站一把** —— 所有人的生成都用它,费用由平台承担,
-/// 用户侧扣的是积分。权限由 app/(app)/admin/layout.tsx 统一把关。
+/// 平台 AI 密钥。**全站一把** —— 所有人的生成都通过它接入 AI API。
+/// 权限由 app/(app)/admin/layout.tsx 统一把关。
 export default function AdminAiPage() {
   return (
     <div className="mx-auto max-w-3xl">
       <div className="mb-6">
         <h2 className="font-heading text-3xl font-semibold tracking-tight text-ink">AI 服务</h2>
         <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-          全站只有这一把密钥,所有人的写剧本、排分镜、生图、生视频都用它。
-          费用记在平台账上,用户侧按积分扣费(定价在「定价」页调)。
+          全站统一接入这把平台密钥,写剧本、排分镜、生图、生视频都通过它调用上游 AI API。
         </p>
       </div>
 

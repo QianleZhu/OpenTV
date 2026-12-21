@@ -14,20 +14,25 @@ export async function generateAssetImage(
   existingTaskId?: string,
   artifactId?: string,
   onTempUrl?: (tempUrl: string) => Promise<void>,
+  onBeforeSubmit?: () => Promise<void>,
 ): Promise<string> {
   const gateway = getConfiguredProvider()?.gateway()
-  if (!gateway) throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 API Key")
+  if (!gateway) throw new Error("尚未配置 AI 服务密钥,请到「管理 → AI 服务」填写你的 API Key")
 
   const modelId = resolveImageSelection(input.model, input.resolution)
   const model = resolveModelId("image", modelId)
   const refs = input.imageUrls?.filter((u) => typeof u === "string" && u) ?? []
-  const taskId = existingTaskId ?? await gateway.createImageTask({
-    prompt: input.prompt,
-    model,
-    size: input.size ?? "16:9",
-    ...(input.resolution ? { resolution: resolveImageResolution(modelId, input.resolution) } : {}), // 画质档 1K / 2K / 4K
-    ...(refs.length > 0 ? { imageUrls: refs } : {}), // 传参考图 → img2img/多参考,锁形象
-  })
+  let taskId = existingTaskId
+  if (!taskId) {
+    await onBeforeSubmit?.()
+    taskId = await gateway.createImageTask({
+      prompt: input.prompt,
+      model,
+      size: input.size ?? "16:9",
+      ...(input.resolution ? { resolution: resolveImageResolution(modelId, input.resolution) } : {}), // 画质档 1K / 2K / 4K
+      ...(refs.length > 0 ? { imageUrls: refs } : {}), // 传参考图 → img2img/多参考,锁形象
+    })
+  }
   await onTask?.(taskId)
   const [url] = await gateway.pollTask(taskId, { timeoutMs: 180_000 })
   if (!url) throw new Error("生图未返回结果")

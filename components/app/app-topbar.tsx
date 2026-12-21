@@ -7,7 +7,6 @@ import { UserAvatar } from "@/components/auth/user-avatar"
 
 const titles: Record<string, string> = {
   "/workspace": "工作台",
-  "/billing": "积分与账单",
   "/account": "个人资料",
   "/settings": "设置",
 }

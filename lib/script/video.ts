@@ -41,9 +41,10 @@ export async function generateVideo(
   existingTaskId?: string,
   artifactId?: string,
   onTempUrl?: (tempUrl: string) => Promise<void>,
+  onBeforeSubmit?: () => Promise<void>,
 ): Promise<string> {
   const gateway = getConfiguredProvider()?.gateway()
-  if (!gateway) throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 API Key")
+  if (!gateway) throw new Error("尚未配置 AI 服务密钥,请到「管理 → AI 服务」填写你的 API Key")
   const modelId = resolveVideoSelection(params.model, params.quality)
   const [minSec, maxSec] = videoDurationRange(modelId)
   const textOnly = params.mode === "t2v"
@@ -58,18 +59,22 @@ export async function generateVideo(
     throw new Error(`所选模型最多支持 ${limits.images} 张参考图、${limits.videos} 段参考视频和 ${limits.audio} 段参考音频`)
   }
 
-  // 服务端与画布共用模型约束，实际发送与积分报价使用同一分辨率和时长。
-  const taskId = existingTaskId ?? await gateway.createVideoTask({
-    prompt: params.prompt,
-    imageUrls,
-    model: resolveVideoProviderId(modelId, params.mode),
-    videoUrls,
-    audioUrls,
-    durationSec: Math.min(maxSec, Math.max(minSec, Math.round(params.durationSec ?? 5))),
-    aspectRatio: resolveVideoAspectRatio(modelId, params.aspectRatio),
-    quality: resolveVideoQuality(modelId, params.quality),
-    generateAudio: params.generateAudio ?? true,
-  })
+  // 服务端与画布共用模型约束，实际发送与画布配置使用同一分辨率和时长。
+  let taskId = existingTaskId
+  if (!taskId) {
+    await onBeforeSubmit?.()
+    taskId = await gateway.createVideoTask({
+      prompt: params.prompt,
+      imageUrls,
+      model: resolveVideoProviderId(modelId, params.mode),
+      videoUrls,
+      audioUrls,
+      durationSec: Math.min(maxSec, Math.max(minSec, Math.round(params.durationSec ?? 5))),
+      aspectRatio: resolveVideoAspectRatio(modelId, params.aspectRatio),
+      quality: resolveVideoQuality(modelId, params.quality),
+      generateAudio: params.generateAudio ?? true,
+    })
+  }
   await onTask?.(taskId)
   // 生视频超时 30 分钟。带参考视频/参考音频时任务更慢,20 分钟会在排队高峰误杀已经在跑的任务
   const [url] = await gateway.pollTask(taskId, { timeoutMs: 1_800_000 })
