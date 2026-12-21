@@ -31,6 +31,13 @@ type CanvasUI = {
 
 export type SaveStatus = "localError" | "unauthorized" | "blocked" | "readonly" | "saved" | "pending" | "saving" | "failed" | "conflict"
 
+export type ConflictInfo = {
+  id?: string
+  field?: string
+  remoteVersion?: string
+  remoteGraph?: { nodes: Node[]; edges: Edge[] }
+}
+
 type CanvasState = {
   tasks: Record<string, MediaTask>
   controlMedia?: (id: string, action: "cancel" | "resume" | "release") => Promise<void>
@@ -39,6 +46,8 @@ type CanvasState = {
   lastBatchId: string | null
   revision: number
   buffer: { pending: ReturnType<typeof empty> }
+  conflictInfo: ConflictInfo | null
+  setConflictInfo: (info: ConflictInfo | null) => void
 
   projectId: string
   projectName: string
@@ -81,7 +90,8 @@ export function createCanvasStore({ projectId, projectName, initialGraph, graphV
   // 私有批次只由业务写入和持久化调度器操作，视图不订阅 Map。
   const buffer = { pending: empty() }
   return createStore<CanvasState>()((set, get) => ({
-    tasks: {}, userId, lastBatchId: lastBatchId ?? null, revision: 0, buffer,
+    tasks: {}, userId, lastBatchId: lastBatchId ?? null, revision: 0, buffer, conflictInfo: null,
+    setConflictInfo: conflictInfo => set({ conflictInfo }),
     projectId, projectName, initialViewport: initialGraph.viewport,
     nodes, edges, selectedNodeIds: selection(nodes),
     ui, version: graphVersion ?? null, saveStatus: "saved",

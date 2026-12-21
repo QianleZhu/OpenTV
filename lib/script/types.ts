@@ -108,4 +108,5 @@ export type StoryboardRecord = {
   shots: Shot[]
   assets: ScriptAsset[]
   error: string | null
+  updatedAt?: string
 }

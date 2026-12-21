@@ -8,6 +8,7 @@ import { anchorPrompt, refUrls } from "@/lib/script/refs"
 import type { ScriptAsset, Shot } from "@/lib/script/types"
 import type { Graph } from "../delta"
 import { enqueueCanvas } from "@/lib/workflow/tasks/queue"
+import { publishStoryboard } from "../events"
 import { taskRequest, taskSummary } from "./store"
 
 export const storyBatch = z.object({
@@ -164,11 +165,15 @@ export async function adoptStory(task: CanvasTask, url: string) {
     const data = binding.kind === "asset"
       ? { assets: assets.map(a => a.id === binding.id ? { ...a, imageUrl: url } : a) }
       : { shots: shots.map(s => s.id === binding.id ? { ...s, [binding.kind === "frame" ? "frameUrl" : "videoUrl"]: url } : s) }
+    const updatedAt = new Date(Math.max(Date.now(), row.updatedAt.getTime() + 1))
     const saved = await prisma.storyboard.updateMany({
       where: { id: row.id, updatedAt: row.updatedAt },
-      data: { ...data, updatedAt: new Date(Math.max(Date.now(), row.updatedAt.getTime() + 1)) },
+      data: { ...data, updatedAt },
     })
-    if (saved.count) return true
+    if (saved.count) {
+      publishStoryboard(task.projectId, binding.script, updatedAt.toISOString())
+      return true
+    }
   }
   return false
 }

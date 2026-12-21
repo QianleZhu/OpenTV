@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server"
 
 import { prisma } from "@/lib/db"
 import { requireProjectAccess } from "@/lib/projects/access"
-import { submitBatch } from "@/lib/canvas/submit"
+import { enqueueProjectWrite, submitBatch } from "@/lib/canvas/submit"
+import { publishCanvas } from "@/lib/canvas/events"
 import { batchSchema } from "@/lib/canvas/delta-schema"
 
 type Context = { params: Promise<{ projectId: string }> }
@@ -47,21 +48,29 @@ export async function PUT(
     return NextResponse.json({ error: "graph 不合法" }, { status: 400 })
   }
 
-  if (body?.baseVersion != null) {
-    if (!Number.isFinite(Date.parse(body.baseVersion))) return NextResponse.json({ error: "版本不合法" }, { status: 400 })
-    // 整图导入也必须遵守调用者提供的版本。
-    const updatedAt = new Date(Math.max(Date.now(), Date.parse(body.baseVersion) + 1))
-    const { count } = await prisma.canvas.updateMany({
-      where: { projectId, updatedAt: new Date(body.baseVersion) },
-      data: { graph, updatedAt, lastBatchId: null },
+  const emptyBatch = { batchId: "put:" + Date.now(), baseVersion: body?.baseVersion ?? null,
+    nodes: { upsert: [], remove: [] }, edges: { upsert: [], remove: [] } }
+  return enqueueProjectWrite(projectId, async () => {
+    if (body?.baseVersion != null) {
+      if (!Number.isFinite(Date.parse(body.baseVersion))) return NextResponse.json({ error: "版本不合法" }, { status: 400 })
+      // 整图导入也必须遵守调用者提供的版本。
+      const updatedAt = new Date(Math.max(Date.now(), Date.parse(body.baseVersion) + 1))
+      const { count } = await prisma.canvas.updateMany({
+        where: { projectId, updatedAt: new Date(body.baseVersion) },
+        data: { graph, updatedAt, lastBatchId: null },
+      })
+      if (!count) return NextResponse.json({ error: "画布已更新" }, { status: 409 })
+      const version = updatedAt.toISOString()
+      publishCanvas(projectId, version, emptyBatch, gate.session.user.id)
+      return NextResponse.json({ ok: true, version })
+    }
+    const saved = await prisma.canvas.upsert({
+      where: { projectId },
+      update: { graph, lastBatchId: null },
+      create: { projectId, graph },
     })
-    if (!count) return NextResponse.json({ error: "画布已更新" }, { status: 409 })
-    return NextResponse.json({ ok: true, version: updatedAt.toISOString() })
-  }
-  const saved = await prisma.canvas.upsert({
-    where: { projectId },
-    update: { graph, lastBatchId: null },
-    create: { projectId, graph },
+    const version = saved.updatedAt.toISOString()
+    publishCanvas(projectId, version, emptyBatch, gate.session.user.id)
+    return NextResponse.json({ ok: true, version })
   })
-  return NextResponse.json({ ok: true, version: saved.updatedAt.toISOString() })
 }

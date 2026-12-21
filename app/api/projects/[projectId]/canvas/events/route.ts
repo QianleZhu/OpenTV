@@ -23,7 +23,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ proj
     start(controller) {
       request.signal.addEventListener("abort", close, { once: true })
       subscriber.on("message", (_, message) => {
-        if (!closed) controller.enqueue(encoder.encode("event: canvas.changed\ndata: " + message + "\n\n"))
+        if (closed) return
+        let eventName = "canvas.changed"
+        try {
+          const parsed = JSON.parse(message) as { domain?: string }
+          if (parsed.domain === "storyboard") eventName = "storyboard.changed"
+          else if (parsed.domain === "task") eventName = "task.changed"
+        } catch { /* 非 JSON 消息仍按画布变更通知 */ }
+        controller.enqueue(encoder.encode(`event: ${eventName}\ndata: ${message}\n\n`))
       })
       // Redis 重连时通知浏览器补查可能错过的版本。
       subscriber.on("reconnecting", () => {

@@ -47,7 +47,12 @@ function CanvasProvider(props: CanvasProject) {
 
 /// 工作区只订阅共享面板与空画布状态。
 function CanvasInner() {
-  const { ready, flush, discard, exportDraft } = useCanvasSave()
+  const { ready, flush, keepLocal, adoptRemote, exportDraft } = useCanvasSave()
+  const conflictInfo = useCanvasStore(s => s.conflictInfo)
+  const conflictNodeTitle = useCanvasStore(s => {
+    const target = s.conflictInfo?.id ? s.nodes.find(n => n.id === s.conflictInfo?.id) : undefined
+    return (target?.data as { title?: string } | undefined)?.title || s.conflictInfo?.id
+  })
   const projectId = useCanvasStore(s => s.projectId)
   const projectName = useCanvasStore(s => s.projectName)
   const isEmpty = useCanvasStore(s => !s.nodes.length) && ready
@@ -225,15 +230,38 @@ function CanvasInner() {
       </div>
     )
   }
-  // 冲突时停止接收编辑，避免用户把新内容写入旧版本草稿。
+  // 冲突时停止自动推送，展示具体冲突项并由用户决定保留本地、采用远端或下载备份。
   if (status === "conflict") {
     return (
-      <div role="alert" className="grid h-screen place-content-center gap-4 bg-background text-sm text-ink">
-        <strong>画布已在其他位置更新，已暂停同步</strong>
-        <span>本地修改仍保留在此浏览器，可以先下载备份。</span>
-        <div className="flex gap-3">
-          <button className="rounded-full bg-ink px-4 py-2 text-paper" onClick={() => void exportDraft()}>下载本地备份</button>
-          <button className="text-destructive" onClick={() => void discard()}>放弃本地修改并刷新</button>
+      <div role="alert" className="grid h-screen place-content-center gap-4 bg-background px-6 text-sm text-ink">
+        <div className="max-w-md space-y-3 rounded-2xl border border-border bg-card p-6 shadow-lg">
+          <strong className="block text-base">画布已在其他位置更新，检测到同项冲突</strong>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {conflictNodeTitle
+              ? `冲突位置：${conflictNodeTitle}${conflictInfo?.field ? `（${conflictInfo.field}）` : ""}。`
+              : "同一节点或连线存在并发修改。"}
+            本地草稿仍保存在浏览器，请选择处理方式：
+          </p>
+          <div className="flex flex-wrap gap-2 pt-2 text-xs">
+            <button
+              className="rounded-full bg-ink px-4 py-2 font-medium text-paper hover:opacity-90"
+              onClick={() => void keepLocal()}
+            >
+              保留本地修改并提交
+            </button>
+            <button
+              className="rounded-full border border-border px-4 py-2 font-medium text-ink hover:bg-accent"
+              onClick={() => void adoptRemote()}
+            >
+              采用服务器版本
+            </button>
+            <button
+              className="rounded-full border border-border px-4 py-2 text-muted-foreground hover:bg-accent hover:text-ink"
+              onClick={() => void exportDraft()}
+            >
+              下载本地备份
+            </button>
+          </div>
         </div>
       </div>
     )

@@ -100,6 +100,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         removeAssetId?: string
         shotId?: string
         shot?: Partial<Shot>
+        baseVersion?: string
       }
     | null
   const nodeId = body?.nodeId?.trim()
@@ -129,6 +130,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       stage: typeof body?.stage === "number" ? body.stage : undefined,
       shots: Array.isArray(body?.shots) ? body.shots : undefined,
       assets: Array.isArray(body?.assets) ? body.assets : undefined,
+      baseVersion: typeof body?.baseVersion === "string" ? body.baseVersion : undefined,
     })
     return NextResponse.json({ ok: true })
   } catch (error) {

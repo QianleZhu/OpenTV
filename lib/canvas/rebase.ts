@@ -1,7 +1,44 @@
 import equal from "fast-deep-equal"
 import type { Edge, Node } from "@xyflow/react"
+import {
+  imageResolutions,
+  resolveImageSelection,
+  resolveVideoSelection,
+  videoAspectRatios,
+  videoDurationRange,
+  videoQualities,
+} from "@/lib/ai/model-registry"
 import { mergeFields, EditConflict } from "./merge-fields"
 import { mergeGraph, persistent, type Graph, type Delta, type Changes } from "./delta"
+
+const MODEL_GROUP = ["model", "duration", "aspectRatio", "resolution", "quality"] as const
+
+// 合并后的模型与画幅/时长/分辨率组合若不兼容，立即报告冲突，避免落库非法配置。
+function validateMergedNode(node: Node, before: Node, current: Node) {
+  const data = (node.data ?? {}) as Record<string, unknown>
+  const touched = MODEL_GROUP.some(key => !equal(before.data?.[key], data[key]))
+  if (!touched) return
+  if (node.type === "image") {
+    const model = resolveImageSelection(typeof data.model === "string" ? data.model : undefined,
+      typeof data.resolution === "string" ? data.resolution : undefined)
+    if (typeof data.resolution === "string" && !imageResolutions(model).includes(data.resolution)) {
+      throw new EditConflict(node.id, "模型参数", current)
+    }
+  } else if (node.type === "video") {
+    const model = resolveVideoSelection(typeof data.model === "string" ? data.model : undefined,
+      typeof data.quality === "string" ? data.quality : undefined)
+    const [minDur, maxDur] = videoDurationRange(model)
+    if (typeof data.duration === "number" && (data.duration < minDur || data.duration > maxDur)) {
+      throw new EditConflict(node.id, "模型参数", current)
+    }
+    if (typeof data.aspectRatio === "string" && !videoAspectRatios(model).includes(data.aspectRatio)) {
+      throw new EditConflict(node.id, "模型参数", current)
+    }
+    if (typeof data.quality === "string" && !videoQualities(model).includes(data.quality)) {
+      throw new EditConflict(node.id, "模型参数", current)
+    }
+  }
+}
 
 // 草稿只保存涉及的旧记录，删除节点时也保留原有连线依据。
 export function baseline(graph: Graph, change: Delta): Graph {
@@ -38,10 +75,11 @@ function replay<T extends Node | Edge>(base: T[], change: Changes<T>, remote: T[
       upsert.push(mergeFields(item.id, before, local, current, [["source", "target", "sourceHandle", "targetHandle"]]))
       continue
     }
-    const data = mergeFields(item.id, before.data!, local.data!, current.data!,
-      [["model", "duration", "aspectRatio", "resolution"]])
+    const data = mergeFields(item.id, before.data!, local.data!, current.data!, [[...MODEL_GROUP]])
     const merged = mergeFields(item.id, before, { ...local, data: before.data }, current)
-    upsert.push({ ...merged, data })
+    const next = { ...merged, data } as Node
+    validateMergedNode(next, before as Node, current as Node)
+    upsert.push(next as T)
   }
   return { remove, upsert, order: change.order }
 }

@@ -85,5 +85,22 @@ export function useCanvasSave() {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000)
   }
 
-  return { ready, flush, discard, exportDraft }
+  // 冲突决策：保留本地修改并在最新远端版本上提交。
+  async function keepLocal() {
+    const sync = ref.current
+    if (!sync) return false
+    const ok = await sync.keepLocal()
+    if (!ok) window.alert("保留本地提交失败（远端仍在更新），请稍后重试或先下载备份")
+    return ok
+  }
+  // 冲突决策：采用服务器最新版本，无需整页刷新。
+  async function adoptRemote() {
+    const sync = ref.current
+    if (!sync || !window.confirm("采用服务器最新版本并丢弃本地未同步修改？")) return false
+    const ok = await sync.adoptRemote()
+    if (!ok) window.alert("拉取服务器版本失败，请重试")
+    return ok
+  }
+
+  return { ready, flush, discard, keepLocal, adoptRemote, exportDraft }
 }

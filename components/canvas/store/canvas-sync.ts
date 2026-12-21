@@ -1,5 +1,7 @@
+import { EditConflict } from "@/lib/canvas/merge-fields"
 import { rebase } from "@/lib/canvas/rebase"
 import { mergeGraph, type Graph } from "@/lib/canvas/delta"
+import { refresh as refreshStoryboard } from "../nodes/storyboard-store"
 import type { createCanvasStore } from "./canvas-store"
 import { canvasJournal, type Draft } from "./canvas-journal"
 import { append, delta, dirty, empty, restored } from "./pending-diff"
@@ -155,7 +157,13 @@ export function createCanvasSync(store: Store) {
                 try {
                   await reconcile(latest.graph, latest.version, false)
                   continue
-                } catch {
+                } catch (error) {
+                  store.getState().setConflictInfo({
+                    id: error instanceof EditConflict ? error.id : undefined,
+                    field: error instanceof EditConflict ? error.field : undefined,
+                    remoteGraph: latest.graph,
+                    remoteVersion: latest.version,
+                  })
                   setSaveStatus("conflict")
                   return false
                 }
@@ -171,7 +179,13 @@ export function createCanvasSync(store: Store) {
               try {
                 await reconcile(result.graph, result.latestVersion, true)
                 continue
-              } catch {
+              } catch (error) {
+                store.getState().setConflictInfo({
+                  id: error instanceof EditConflict ? error.id : undefined,
+                  field: error instanceof EditConflict ? error.field : undefined,
+                  remoteGraph: result.graph,
+                  remoteVersion: result.latestVersion,
+                })
                 setSaveStatus("conflict")
                 return false
               }
@@ -238,7 +252,13 @@ export function createCanvasSync(store: Store) {
         try {
           await reconcile(confirmed, state.version, false)
           void flush()
-        } catch {
+        } catch (error) {
+          store.getState().setConflictInfo({
+            id: error instanceof EditConflict ? error.id : undefined,
+            field: error instanceof EditConflict ? error.field : undefined,
+            remoteGraph: confirmed,
+            remoteVersion: state.version,
+          })
           setSaveStatus("conflict")
         }
         return
@@ -333,8 +353,57 @@ export function createCanvasSync(store: Store) {
       events = new EventSource(`/api/projects/${projectId}/canvas/events`)
       events.addEventListener("check", requestCheck)
       events.addEventListener("canvas.changed", requestCheck)
+      events.addEventListener("storyboard.changed", event => {
+        try {
+          const data = JSON.parse((event as MessageEvent).data) as { scriptNodeId?: string }
+          if (data.scriptNodeId) void refreshStoryboard(data.scriptNodeId)
+        } catch { /* 忽略格式异常的通知 */ }
+      })
       document.addEventListener("visibilitychange", requestCheck)
     }
+  }
+
+  // 冲突决策：保留本地编辑，按最新远端版本提交当前整图，不丢失用户草稿。
+  async function keepLocal() {
+    const state = store.getState()
+    const current = await fetch(`/api/projects/${projectId}/canvas`, { cache: "no-store" })
+    if (!current.ok) return false
+    const latest = (await current.json()) as { version?: string | null }
+    const localGraph: Graph = { nodes: state.nodes, edges: state.edges }
+    const response = await fetch(`/api/projects/${projectId}/canvas`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ graph: localGraph, baseVersion: latest.version ?? state.conflictInfo?.remoteVersion ?? null }),
+    })
+    if (!response.ok) return false
+    const saved = (await response.json()) as { version?: string }
+    await writing.catch(() => {})
+    buffer.pending = empty()
+    await journal.clear()
+    confirmed = localGraph
+    store.setState({ version: saved.version ?? latest.version ?? state.version, saveStatus: "saved", conflictInfo: null })
+    return true
+  }
+
+  // 冲突决策：采用服务器最新版本，无需整页刷新即可继续编辑。
+  async function adoptRemote() {
+    const response = await fetch(`/api/projects/${projectId}/canvas`, { cache: "no-store" })
+    if (!response.ok) return false
+    const latest = (await response.json()) as { graph?: Graph; version?: string | null }
+    if (!latest.graph) return false
+    await writing.catch(() => {})
+    buffer.pending = empty()
+    await journal.clear()
+    confirmed = latest.graph
+    store.setState({
+      nodes: latest.graph.nodes,
+      edges: latest.graph.edges,
+      selectedNodeIds: [],
+      version: latest.version ?? null,
+      saveStatus: "saved",
+      conflictInfo: null,
+    })
+    return true
   }
 
   // 退出时尽量提交最后一批本地变更，停止网络调度。
@@ -353,5 +422,5 @@ export function createCanvasSync(store: Store) {
     })
   }
 
-  return { start, stop, flush, journal }
+  return { start, stop, flush, keepLocal, adoptRemote, journal }
 }

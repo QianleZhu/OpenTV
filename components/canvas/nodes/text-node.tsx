@@ -7,7 +7,7 @@ import { useCanvasStore } from "../canvas-context"
 // 尺寸:选中时 NodeResizer 四边四角可拽,上下左右拉伸(尺寸随节点持久化)。
 // data = { title, content(HTML) }。
 
-import { memo, useEffect, useReducer, type ReactNode } from "react"
+import { memo, useEffect, useReducer, useRef, type ReactNode } from "react"
 import { NodeResizer, NodeToolbar, Position, type NodeProps } from "@xyflow/react"
 import { EditorContent, useEditor } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
@@ -106,12 +106,28 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
   //   ② 内容和编辑器现有 HTML 一致就不灌 —— 否则每次 onUpdate 回流都会重设文档,
   //      光标被踢到末尾
   const incoming = d.content ?? ""
+  const incomingRef = useRef(incoming)
   useEffect(() => {
+    incomingRef.current = incoming
     if (!editor) return
     if (!shouldAdoptExternalContent(incoming, editor.getHTML(), editor.isFocused)) return
     // emitUpdate:false —— 灌回来的内容不该再触发 onUpdate 写一次库(会绕成环)
     editor.commands.setContent(incoming, { emitUpdate: false })
   }, [editor, incoming])
+
+  // 编辑期间延后的远端更新，在失焦时补采纳。
+  useEffect(() => {
+    if (!editor) return
+    const onBlur = () => {
+      if (shouldAdoptExternalContent(incomingRef.current, editor.getHTML(), false)) {
+        editor.commands.setContent(incomingRef.current, { emitUpdate: false })
+      }
+    }
+    editor.on("blur", onBlur)
+    return () => {
+      editor.off("blur", onBlur)
+    }
+  }, [editor])
 
   return (
     // 外层容器不裁剪:让连接端点圆球能露在节点外;缩放手柄/工具栏也定位在这一层

@@ -7,6 +7,7 @@ import { EditConflict, mergeFields } from "@/lib/canvas/merge-fields"
 
 import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/db"
+import { publishStoryboard } from "@/lib/canvas/events"
 import { generateStoryboard } from "./storyboard"
 import type { ScriptAsset, Shot, StoryboardRecord, StoryboardStatus } from "./types"
 
@@ -19,6 +20,7 @@ type Row = {
   shots: Prisma.JsonValue
   assets: Prisma.JsonValue
   error: string | null
+  updatedAt?: Date
 }
 
 function toRecord(row: Row): StoryboardRecord {
@@ -31,6 +33,7 @@ function toRecord(row: Row): StoryboardRecord {
     shots: (row.shots as Shot[] | null) ?? [],
     assets: (row.assets as ScriptAsset[] | null) ?? [],
     error: row.error,
+    ...(row.updatedAt ? { updatedAt: row.updatedAt.toISOString() } : {}),
   }
 }
 
@@ -77,7 +80,10 @@ async function editItem<T extends Shot | ScriptAsset>(
       where: { id: row.id, updatedAt: row.updatedAt },
       data: { [column]: next as unknown as Prisma.InputJsonValue, updatedAt },
     })
-    if (count) return next
+    if (count) {
+      publishStoryboard(projectId, nodeId, updatedAt.toISOString())
+      return next
+    }
   }
   throw new EditConflict(id, "版本", await getStoryboard(projectId, nodeId))
 }
@@ -102,18 +108,31 @@ export async function patchAsset(projectId: string, nodeId: string, assetId: str
   return editItem<ScriptAsset>(projectId, nodeId, "assets", assetId, { patch, expected })
 }
 
-/// 编辑落库:更新提供的字段(阶段 / 分镜 / 资产)。工作台改分镜、切阶段都走这里。
+/// 编辑落库:更新提供的字段(阶段 / 分镜 / 资产)。提供 baseVersion 时按版本条件更新，防止旧数组覆盖。
 export async function patchStoryboard(
   projectId: string,
   nodeId: string,
-  patch: { stage?: number; shots?: Shot[]; assets?: ScriptAsset[] },
+  patch: { stage?: number; shots?: Shot[]; assets?: ScriptAsset[]; baseVersion?: string },
 ): Promise<void> {
   const data: Prisma.StoryboardUpdateInput = {}
   if (typeof patch.stage === "number") data.stage = patch.stage
   if (patch.shots) data.shots = patch.shots as unknown as Prisma.InputJsonValue
   if (patch.assets) data.assets = patch.assets as unknown as Prisma.InputJsonValue
   if (Object.keys(data).length === 0) return
-  await prisma.storyboard.update({ where: { projectId_nodeId: { projectId, nodeId } }, data })
+  if (patch.baseVersion) {
+    const baseTime = Date.parse(patch.baseVersion)
+    if (!Number.isFinite(baseTime)) throw new EditConflict(nodeId, "版本", await getStoryboard(projectId, nodeId))
+    const updatedAt = new Date(Math.max(Date.now(), baseTime + 1))
+    const { count } = await prisma.storyboard.updateMany({
+      where: { projectId, nodeId, updatedAt: new Date(patch.baseVersion) },
+      data: { ...data, updatedAt },
+    })
+    if (!count) throw new EditConflict(nodeId, "版本", await getStoryboard(projectId, nodeId))
+    publishStoryboard(projectId, nodeId, updatedAt.toISOString())
+    return
+  }
+  const saved = await prisma.storyboard.update({ where: { projectId_nodeId: { projectId, nodeId } }, data })
+  publishStoryboard(projectId, nodeId, saved.updatedAt.toISOString())
 }
 
 /// 开始生成:写 running 记录并「分离执行」实际生成(不 await),立即返回 running 记录。
