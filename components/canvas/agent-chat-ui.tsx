@@ -293,6 +293,20 @@ export function MessageRow({
             const streamingText = st ? st === "streaming" : isLastAssistant && busy
             return <Markdown key={i} text={part.text} streaming={streamingText} />
           }
+          // 工具详情按需展开，长脚本不会挤走计划和审批入口。
+          if (part.type === "data-canvas-tool") {
+            const data = part.data as { name: string; output: unknown; failed: boolean }
+            const labels: Record<string, string> = {
+              canvas_search: "查找节点", canvas_read: "读取节点", canvas_apply: "修改画布",
+              submit_plan: "提交计划", ask_user: "请求确认", read_skill: "读取技巧",
+            }
+            return (
+              <details key={i} className="rounded-lg border border-border p-2 text-xs">
+                <summary className="cursor-pointer">{labels[data.name] ?? data.name} · {data.failed ? "失败" : "完成"}</summary>
+                <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(data.output, null, 2)}</pre>
+              </details>
+            )
+          }
           if (part.type.startsWith("tool-")) {
             return <ToolCard key={i} part={part as unknown as ToolPart} />
           }
@@ -818,6 +832,6 @@ function hasRenderableParts(message: UIMessage): boolean {
     if (p.type === "text") return !!(p as { text?: string }).text?.trim()
     if (p.type === "reasoning") return !!(p as { text?: string }).text?.trim()
     // 工具调用有自己的展示(卡片/状态行),也算有东西看
-    return p.type.startsWith("tool-") || p.type === "dynamic-tool"
+    return p.type === "data-canvas-tool" || p.type.startsWith("tool-") || p.type === "dynamic-tool"
   })
 }

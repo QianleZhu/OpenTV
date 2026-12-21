@@ -62,10 +62,7 @@ const knownTools = (v: unknown): AgentToolName[] => {
 /// 把 DB 行 / 部分补丁规整成完整合法配置(夹取范围、过滤未知工具名)。
 /// tools 缺省(非数组)视为全部启用;空数组表示一个都不开(合法)。
 ///
-/// **新增的工具默认开**:拿 toolsSeen 和当前目录求差,差集里的工具是「保存之后才有的」,
-/// 用户没机会对它表态,所以按默认(开)算。老行没有 toolsSeen 时退化成
-/// 「把当时启用的当作当时见过的」—— 那种情况下如果用户曾经手动关掉过某个工具,
-/// 这次会被重新打开。宁可这样,也不要让新功能凭空消失。
+/// 旧配置可以补齐只读工具，画布写权限必须显式保留。
 export function normalizeAgentConfig(input: Partial<AgentConfigData> | null | undefined): AgentConfigData {
   const c = { ...DEFAULT_AGENT_CONFIG, ...(input ?? {}) }
 
@@ -78,7 +75,7 @@ export function normalizeAgentConfig(input: Partial<AgentConfigData> | null | un
     // 一 spread 就把「这行没有 toolsSeen」伪装成「见过全部工具」,新工具又会被当成关掉
     const rawSeen = input?.toolsSeen
     const seen = new Set<string>(Array.isArray(rawSeen) ? knownTools(rawSeen) : enabled)
-    const fresh = ALL_AGENT_TOOL_NAMES.filter((t) => !seen.has(t))
+    const fresh = ALL_AGENT_TOOL_NAMES.filter((t) => t !== "update_node" && !seen.has(t))
     tools = [...new Set([...enabled, ...fresh])]
   }
 

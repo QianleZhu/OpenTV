@@ -17,7 +17,6 @@ import {
 import { prisma } from "@/lib/db"
 import { withProjectAi } from "@/lib/credentials/route"
 import { requireProjectAccess } from "@/lib/projects/access"
-import { resolveActiveOrganization } from "@/lib/active-org"
 import { getAgentModel, getAgentWebSearchTools } from "@/lib/ai/agent-model"
 import { chatModelReasoning } from "@/lib/ai/model-registry"
 import {
@@ -68,9 +67,10 @@ export async function GET(
   )
 }
 
-export const POST = withProjectAi(async (request, { projectId, session }) => {
+export const POST = withProjectAi(async (request, { projectId, session, organizationId }) => {
   const body = (await request.json().catch(() => null)) as
     | {
+        mode?: string
         messages?: UIMessage[]
         model?: string
         thinking?: boolean
@@ -86,14 +86,15 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
     return NextResponse.json({ error: "消息不能为空" }, { status: 400 })
   }
 
-  // sessionId 指定则写入该会话(校验属于本项目);缺省/无效回落到默认会话
-  const chat =
-    (body?.sessionId ? await findSession(body.sessionId, projectId, prisma) : null) ??
-    (await getOrCreateDefaultSession(projectId, session.user.id, prisma))
+  // 显式会话失效时拒绝写入，防止工具结果串入默认对话。
+  const chat = body?.sessionId ? await findSession(body.sessionId, projectId, prisma)
+    : await getOrCreateDefaultSession(projectId, session.user.id, prisma)
+  if (!chat) return NextResponse.json({ error: "会话不存在" }, { status: 404 })
+  const interactive = body?.mode === "agent" || body?.mode === "plan"
 
   // 持久化本轮 user 消息(历史消息此前已落库,只存最后一条),并在标题仍为默认时据首条消息自动命名
   const lastUser = [...messages].reverse().find((m) => m.role === "user")
-  if (lastUser) {
+  if (lastUser && !interactive) {
     const userText = textOf(lastUser)
     await appendMessage(
       { sessionId: chat.id, role: "user", content: userText, parts: lastUser.parts },
@@ -105,11 +106,7 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
   // Agent 配置(每人每项目):自定义指令 / 温度 / 最大轮次 / 可用工具
   const config = await getAgentConfig(projectId, session.user.id)
 
-  // 本轮「/」引用的技巧:按活跃工作区取全文,直接进 system(创作顾问的手艺来源)
-  const organizationId = await resolveActiveOrganization(
-    { userId: session.user.id, activeOrganizationId: session.session.activeOrganizationId },
-    prisma,
-  )
+  // 技巧跟随项目所属组织，切换工作区不改变已打开画布的引用。
   const referencedIds = Array.isArray(body?.referencedSkillIds)
     ? body.referencedSkillIds.filter((x): x is string => typeof x === "string")
     : []
@@ -167,12 +164,23 @@ export const POST = withProjectAi(async (request, { projectId, session }) => {
     ignoreIncompleteToolCalls: true,
   })
 
+  if (interactive) {
+    const { runCanvas } = await import("@/lib/agent/runtime/canvas")
+    return runCanvas({
+      projectId, sessionId: chat.id, userId: session.user.id, body, messages, history: modelMessages,
+      enabled: config.tools, maxTurns: config.maxTurns, prompt: lastUser ? textOf(lastUser) : "",
+      model: getAgentModel(body.model, { thinking, webSearch: searchOn }), modelId: body.model ?? config.model ?? "default",
+      system, search: searchTools, temperature: useTemperature ? config.temperature : undefined,
+    })
+  }
+
+  // 聊天模式只提供非写入工具，生成和画布提交不在其权限内。
   const runStreamText = () =>
     streamText({
       model: getAgentModel(body?.model, { thinking, webSearch: searchOn }),
       system,
       messages: modelMessages,
-      tools: { ...buildAgentTools({ enabledTools: config.tools, organizationId }), ...searchTools },
+      tools: { ...buildAgentTools({ enabledTools: config.tools.filter(t => t !== "update_node"), organizationId }), ...searchTools },
       // 一轮内最多调几次工具(可在 Agent 配置里改);防失控
       stopWhen: stepCountIs(config.maxTurns),
       // 关掉 SDK 静默重试,自己控制以便把「正在重试」反馈给前端

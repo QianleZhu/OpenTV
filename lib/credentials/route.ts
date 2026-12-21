@@ -22,6 +22,7 @@ type ProjectGate = Extract<Awaited<ReturnType<typeof requireProjectAccess>>, { o
 
 export type AiRouteArgs = {
   projectId: string
+  organizationId: string
   session: ProjectGate["session"]
 }
 
@@ -43,7 +44,7 @@ export function withProjectAi(
     // 平台密钥可否生成由供应商判定，个人钱包只用于调用后的结算。
     return runWithAiCredentials(credentials, () =>
       runWithBilling({ userId: gate.session.user.id, projectId }, () =>
-        handler(request, { projectId, session: gate.session }),
+        handler(request, { projectId, organizationId: gate.project.organizationId, session: gate.session }),
       ),
     )
   }

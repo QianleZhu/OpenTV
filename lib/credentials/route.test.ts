@@ -8,7 +8,7 @@ import { chargeForImage, chargeForVideo } from "@/lib/credits/store"
 import { resolvePlatformCredentials } from "./platform"
 
 vi.mock("@/lib/projects/access", () => ({
-  requireProjectAccess: async () => ({ ok: true, session: { user: { id: "user-1" } } }),
+  requireProjectAccess: async () => ({ ok: true, project: { organizationId: "org-1" }, session: { user: { id: "user-1" } } }),
 }))
 vi.mock("./platform", () => ({
   resolvePlatformCredentials: vi.fn(),

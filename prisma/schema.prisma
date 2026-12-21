@@ -788,9 +788,28 @@ model ChatSession {
   updatedAt DateTime @updatedAt
 
   messages ChatMessage[]
+  runs CanvasAgentRun[]
 
   @@index([projectId, updatedAt])
   @@map("chat_session")
+}
+
+/// 会话内一次运行，等待提问和审批时释放模型执行资源。
+model CanvasAgentRun {
+  id String @id @default(cuid())
+  sessionId String
+  session ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  userId String
+  mode String
+  scope String
+  refs String[]
+  status String @default("running")
+  pending Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([sessionId, createdAt])
+  @@map("canvas_agent_run")
 }
 
 /// 聊天消息。parts 存 AI SDK UIMessage 的 parts(含工具调用轨迹),刷新/回放不丢过程。

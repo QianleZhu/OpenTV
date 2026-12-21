@@ -21,13 +21,13 @@ describe("normalizeAgentConfig", () => {
 })
 
 describe("工具开关的向前兼容", () => {
-  it("老配置(没有 toolsSeen)里的新工具默认开 —— 否则新功能凭空消失", () => {
+  it("老配置(没有 toolsSeen)只补只读工具", () => {
     // 场景:用户在只有 plan_todos 的年代保存过配置,之后我们加了 self_check / update_node。
     // 那两个不在他的 tools 里,但他从没机会对它们表态,不该被当成「关掉了」
     const c = normalizeAgentConfig({ tools: ["plan_todos"] as never })
     expect(c.tools).toContain("plan_todos")
     expect(c.tools).toContain("self_check")
-    expect(c.tools).toContain("update_node")
+    expect(c.tools).not.toContain("update_node")
   })
 
   it("带 toolsSeen 时,主动关掉的就保持关掉", () => {
@@ -42,14 +42,14 @@ describe("工具开关的向前兼容", () => {
   })
 
   it("见过一部分目录时:关掉的保持关掉,没见过的默认开", () => {
-    // 见过前两个、都关了;没见过的(update_node / web_search)按默认开
+    // 见过前两个、都关了;仅补充未见过的搜索权限
     const c = normalizeAgentConfig({
       tools: [] as never,
       toolsSeen: ["plan_todos", "self_check"] as never,
     })
     expect(c.tools).not.toContain("plan_todos")
     expect(c.tools).not.toContain("self_check")
-    expect(c.tools).toContain("update_node")
+    expect(c.tools).not.toContain("update_node")
     expect(c.tools).toContain("web_search")
   })
 

@@ -7,7 +7,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useChat } from "@ai-sdk/react"
-import { DefaultChatTransport, lastAssistantMessageIsCompleteWithToolCalls } from "ai"
+import { useRun, RunCard } from "./agent/run-card"
+import { DefaultChatTransport } from "ai"
 import type { FileUIPart, UIMessage } from "ai"
 import { useCanvasStore } from "./canvas-context"
 import { gsap } from "gsap"
@@ -91,6 +92,8 @@ export function CanvasAgentPanel({
   onClose: () => void
 }) {
   const toast = useToast()
+  const [mode, setMode] = useState("chat")
+  const [scope, setScope] = useState("refs")
   const [input, setInput] = useState("")
   const [model, setModel] = useState(() => resolveCanonicalModel("chat"))
   const [thinking, setThinking] = useState(true)
@@ -116,7 +119,7 @@ export function CanvasAgentPanel({
   const userName = session?.user?.name ?? "你"
   const userImage = session?.user?.image
 
-  // ── 节点引用:画布选中节点(**可多选**)→ chips;发送带各自的快照;Agent 可 update_node 写回 ──
+  // ── 节点引用:画布选中节点(**可多选**)→ chips;发送带各自的快照;写入范围随本轮冻结 ──
   //
   // 为什么是「人选、Agent 读」而不是让 Agent 自己挑节点:
   //   ① 序列化要花钱(拉图、视频抽关键帧跑 ffmpeg),Agent 自选可能一次拉一堆;
@@ -239,19 +242,13 @@ export function CanvasAgentPanel({
       const contract = contractFor(node)
       if (!node || !contract) continue
       const snapshot = await contract.buildContext({ node, rf, projectId })
-      const spec = contract.updateSpec.trim()
-      const head = nodeRefs.length > 1 ? `【引用 ${i + 1}/${nodeRefs.length}】\n` : ""
-      blocks.push(
-        spec
-          ? `${head}${snapshot}\n\n可更新字段(update_node 的 fields 规范,只传要改的字段):\n${spec}`
-          : `${head}${snapshot}\n\n(此节点只读,不支持 update_node)`,
-      )
+      blocks.push(`【引用 ${i + 1} · ${id}】\n${snapshot}`)
     }
     if (blocks.length === 0) return undefined
     return blocks.join("\n\n---\n\n")
   }
 
-  const { messages, sendMessage, status, setMessages, stop, regenerate, addToolOutput } = useChat({
+  const { messages, sendMessage, status, setMessages, stop, regenerate } = useChat({
     transport: new DefaultChatTransport({ api: `/api/projects/${projectId}/chat` }),
     // 请求整体失败(4xx/5xx/断网)时流里不会有任何内容——不显式接住的话界面上只剩
     // 一条自己发的消息、毫无反馈。用 toast 把服务端的话喊出来;没配密钥的还给条去处。
@@ -263,44 +260,30 @@ export function CanvasAgentPanel({
         message.includes("密钥") ? { action: { href: "/settings", label: "去「设置 → AI 服务」填写 →" } } : undefined,
       )
     },
-    // 客户端工具结果回传后自动继续本轮(Agent 工具循环)
-    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
     onData: (part) => {
+      if (part.type === "data-agent-run") {
+        const event = part.data as { id: string; sessionId: string; status: string }
+        if (event.sessionId === activeSessionId) setRun({ ...event, scope, mode })
+      }
       if (part.type === "data-agent-status") {
-        const d = part.data as { kind?: string; attempt?: number; max?: number }
+        const d = part.data as { name?: string; kind?: string; attempt?: number; max?: number }
+        if (d.kind === "tool") setAgentNotice("正在执行 " + d.name)
         if (d.kind === "retrying") setAgentNotice(`网络超时,正在重试(${d.attempt}/${d.max})…`)
-      }
-    },
-    // update_node 是客户端工具:按节点类型的契约(agent-contract)应用 fields——
-    // 独立节点写 node.data,绑定/脚本节点落 Storyboard;每类可更新字段见其 updateSpec
-    onToolCall: async ({ toolCall }) => {
-      if (toolCall.toolName !== "update_node") return
-      const input = toolCall.input as { nodeId?: string; fields?: Record<string, unknown> }
-      // 自动续跑请求要带上会话/模型(否则续请求落回默认会话)
-      const continueOptions = { body: { model, thinking, sessionId: activeSessionId } }
-      const reply = (output: unknown) =>
-        void addToolOutput({ tool: "update_node", toolCallId: toolCall.toolCallId, output, options: continueOptions })
-
-      const node = input.nodeId ? rf.getNode(input.nodeId) : undefined
-      const contract = contractFor(node)
-      if (!node || !contract) return reply({ ok: false, error: "节点不存在(可能已被删除)" })
-      if (!input.fields || typeof input.fields !== "object") {
-        return reply({ ok: false, error: "缺少 fields(按快照附带的更新规范传要改的字段)" })
-      }
-      try {
-        const applied = await contract.applyUpdate({ node, rf, projectId, fields: input.fields })
-        reply(
-          applied.length > 0
-            ? { ok: true, applied }
-            : { ok: false, error: "没有可应用的字段(检查字段名/取值是否符合该节点的更新规范)" },
-        )
-      } catch (e) {
-        reply({ ok: false, error: e instanceof Error ? e.message : "更新失败" })
       }
     },
   })
 
-  const busy = status === "submitted" || status === "streaming"
+  const streaming = status === "submitted" || status === "streaming"
+  const { run, setRun, control } = useRun(projectId, activeSessionId, streaming)
+  const busy = streaming || run?.status === "running"
+  const waiting = run?.status.startsWith("waiting_") ? run : null
+
+  // 插话不新开请求循环，只有服务端接受后才清空输入框。
+  async function intervene(action: "steer" | "followUp") {
+    if (await control(action, input.trim())) setInput("")
+    else toast("运行已结束，请重新发送", "error")
+  }
+
   const uploading = attachments.some((a) => a.uploading)
 
   const saveConfig = useCallback(
@@ -449,7 +432,7 @@ export function CanvasAgentPanel({
       .filter((a) => !a.uploading)
       .map(({ type, url, mediaType, filename }) => ({ type, url, mediaType, filename }))
     const referencedSkillIds = referencedSkills.map((s) => s.id)
-    // 节点引用:发送时序列化快照(提示词/输入/输出),Agent 据此答疑/优化/update_node 写回
+    // 节点引用:发送时序列化快照(提示词/输入/输出),Agent 据此答疑和规划
     let nodeContext = await buildNodeContext().catch(() => undefined)
 
     // 附件按**清单**发,清单就是 UI 上那一排缩略图(attachPlan)——
@@ -515,7 +498,8 @@ export function CanvasAgentPanel({
     scrollToBottom()
     void sendMessage(
       { text: text || "(见附件)", files },
-      { body: { model, thinking, sessionId: activeSessionId, referencedSkillIds, nodeContext } },
+      { body: { model, thinking, sessionId: activeSessionId, referencedSkillIds, nodeContext,
+        mode: waiting?.mode ?? mode, scope, refs: nodeRefs, replyTo: waiting?.id } },
     )
     requestAnimationFrame(() => {
       const bubbles = contentRef.current?.querySelectorAll<HTMLElement>('[data-msg="user"]')
@@ -535,6 +519,7 @@ export function CanvasAgentPanel({
     } catch {
       /* 建会话失败:仍清空,可在默认会话开新话题 */
     }
+    setRun(null)
     setMessages([])
     setInput("")
     setReferencedSkills([])
@@ -813,6 +798,25 @@ export function CanvasAgentPanel({
               ))}
             </div>
           )}
+          {waiting && !busy && <RunCard run={waiting} cancel={() => void control("stop")}
+            approve={() => void sendMessage({ text: "批准执行当前计划" }, { body: {
+              model, thinking, sessionId: activeSessionId, mode: "agent", replyTo: waiting.id, approval: true,
+            } })} />}
+          {run?.status === "interrupted" && <p className="text-xs text-vermilion">上次运行中断，请核对已保存的画布再继续。</p>}
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <select aria-label="工作模式" disabled={busy || !!waiting} value={waiting?.mode ?? mode}
+              className="rounded bg-card p-1" onChange={e => setMode(e.target.value)}>
+              <option value="chat">聊天</option><option value="plan">规划</option><option value="agent">执行</option>
+            </select>
+            {(waiting?.mode ?? mode) !== "chat" && <select aria-label="编辑范围" disabled={busy || !!waiting}
+              value={waiting?.scope ?? scope} className="rounded bg-card p-1" onChange={e => setScope(e.target.value)}>
+              <option value="none">仅建议</option><option value="refs">只改本轮引用</option><option value="canvas">整张画布</option>
+            </select>}
+            {busy && run?.status === "running" && input.trim() && <>
+              <button onClick={() => void intervene("steer")}>修改当前要求</button>
+              <button onClick={() => void intervene("followUp")}>完成后再做</button>
+            </>}
+          </div>
           <textarea
             value={input}
             onChange={(e) => onInputChange(e.target.value)}
@@ -876,7 +880,7 @@ export function CanvasAgentPanel({
               <ModelMenu value={model} onChange={pickModel} thinking={thinking} onThinkingChange={pickThinking} disabled={busy} />
               {busy ? (
                 <button
-                  onClick={() => stop()}
+                  onClick={() => { if (run?.status === "running") void control("stop"); else void stop() }}
                   aria-label="停止"
                   className="flex h-8 w-8 items-center justify-center rounded-full bg-ink text-paper transition-opacity hover:opacity-90"
                 >
