@@ -2,7 +2,7 @@ import { controlTask } from "./store"
 import { expect, it, vi } from "vitest"
 import { prisma } from "@/lib/db"
 import { startWorkers, closeQueues } from "@/lib/workflow/tasks/queue"
-import { acceptStory } from "./story"
+import { acceptStory, storyImpact } from "./story"
 import { acceptTask } from "./store"
 import { recoverCanvasTasks } from "./worker"
 
@@ -71,7 +71,23 @@ it.runIf(process.env.RUN_CANVAS_WORKER === "1")("双击只提交一次，恢复�
     }, { timeout: 6000 })
     const story = await prisma.storyboard.findFirstOrThrow({ where: { projectId } })
     expect(story.shots).toEqual(shots.map(s => ({ ...s, frameUrl: "https://example.org/new.png" })))
+    expect(await storyImpact(projectId, group.id)).toEqual([])
+    const revised = (story.shots as typeof shots).map((s, i) =>
+      i === 2 ? { ...s, imagePrompt: "夕阳" } : i === 3 ? { ...s, imagePrompt: "" } : s)
+    await prisma.storyboard.update({ where: { id: story.id }, data: { shots: revised } })
+    expect(await storyImpact(projectId, group.id)).toMatchObject([
+      { number: 3, reason: "提示词" },
+      { number: 4, missing: true },
+    ])
+    await expect(acceptStory(projectId, actor.id, { ...batch, requestId: "missing-shot",
+      params: { changedOnly: true, targets: [nodes[3].id] } })).rejects.toThrow("缺少提示词")
     expect(provider.createImageTask).toHaveBeenCalledTimes(13)
+    const rerun = await acceptStory(projectId, actor.id, { ...batch, requestId: "rerun",
+      params: { changedOnly: true, targets: [nodes[2].id] } })
+    await vi.waitFor(async () => expect(await prisma.canvasTask.count({
+      where: { parentTaskId: rerun!.id, status: "completed" },
+    })).toBe(1))
+    expect(provider.createImageTask).toHaveBeenCalledTimes(14)
   } finally {
     await Promise.all(workers.map(worker => worker.close()))
     await closeQueues()

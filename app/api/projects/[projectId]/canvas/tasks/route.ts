@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { acceptStory, storyBatch } from "@/lib/canvas/tasks/story"
+import { acceptStory, storyBatch, storyImpact } from "@/lib/canvas/tasks/story"
 import { prisma } from "@/lib/db"
 import { withProjectAi } from "@/lib/credentials/route"
 import { requireProjectAccess } from "@/lib/projects/access"
@@ -27,6 +27,15 @@ export async function GET(request: Request, { params }: { params: Promise<{ proj
   const gate = await requireProjectAccess(request, projectId)
   if (!gate.ok) return gate.response
   const query = new URL(request.url).searchParams
+  const group = query.get("impact")
+  if (group) {
+    try {
+      const changes = await storyImpact(projectId, group)
+      return Response.json(changes.map(({ id, number, reason, missing }) => ({ id, number, reason, missing: !!missing })))
+    } catch (error) {
+      return Response.json({ error: error instanceof Error ? error.message : "无法预览" }, { status: 400 })
+    }
+  }
   const requestId = query.get("requestId")
   const where = { projectId, userId: gate.session.user.id }
   if (requestId) {

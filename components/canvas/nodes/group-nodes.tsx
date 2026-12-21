@@ -6,7 +6,7 @@ import { ComposeVideo } from "./compose-video"
 // 组里真正的实体是统一的 图片/视频 节点(media-node,带 assetId/shotId 绑定),
 // 引用关系 = 连线(资产图节点 → 引用它的脚本/分镜图/分镜视频节点)。
 
-import { memo, useState } from "react"
+import { memo, useRef, useState } from "react"
 import { NodeToolbar, Position, type NodeProps } from "@xyflow/react"
 import { Clapperboard, Download, Images, Loader2, Sparkles } from "lucide-react"
 import { useToast } from "@/components/ui/toast"
@@ -48,18 +48,41 @@ function GroupShellInner({ id, data, selected }: NodeProps) {
   const children = graph.getNodes().filter(n => n.parentId === id)
   const active = children.filter(n => ["queued", "running", "retrying"].includes(tasks[n.id]?.status)).length
 
+  const preview = useRef<HTMLDialogElement>(null)
+  const [previewing, setPreviewing] = useState(false)
+  const [changes, setChanges] = useState<{ id: string; number: number; reason: string; missing?: boolean; checked: boolean }[]>([])
+
+  // 预览仅读取生成历史，不提交任务。
+  async function showImpact() {
+    if (previewing) return
+    setPreviewing(true)
+    try {
+      const response = await fetch(`/api/projects/${projectId}/canvas/tasks?impact=${encodeURIComponent(id)}`)
+      const items = await response.json()
+      if (!response.ok) throw new Error(items.error)
+      if (!items.length) return toast("未发现输入变化的已生成镜头")
+      setChanges(items.map((item: Omit<typeof changes[number], "checked">) => ({ ...item, checked: !item.missing })))
+      preview.current?.showModal()
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "预览失败", "error")
+    } finally {
+      setPreviewing(false)
+    }
+  }
+
   // 按镜号一次提交整组，受理成功后不依赖页面生命周期。
-  const batchAll = async () => {
+  const batchAll = async (selectedIds?: string[]) => {
     if (!d.scriptNodeId || !kind) return
     setBatching(true)
     try {
       if (!submit) throw new Error("任务队列尚未就绪")
-      const targets = missing.map(shot => {
+      const targets = selectedIds ?? missing.map(shot => {
         const child = children.find(n => n.data.shotId === shot.id)
         if (!child) throw new Error("未找到分镜节点 " + shot.id)
         return child.id
       })
-      await submit({ type: "storyboard", requestId: uid(), nodeId: id, params: { targets } })
+      await submit({ type: "storyboard", requestId: uid(), nodeId: id, params: { targets, changedOnly: !!selectedIds } })
+      preview.current?.close()
       toast("已受理 " + targets.length + " 个镜头", "success")
     } catch (error) {
       toast(error instanceof Error ? error.message : "整组提交失败", "error")
@@ -118,6 +141,52 @@ function GroupShellInner({ id, data, selected }: NodeProps) {
               {batching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
               {batching ? "确认受理中…" : active ? `处理中 ${active} 镜` : `整组生成(${missing.length})`}
             </button>
+            <button
+              onClick={() => void showImpact()}
+              disabled={done === 0 || previewing || batching || active > 0 || busy.size > 0}
+              className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-ink transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {previewing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              查看影响
+            </button>
+            <dialog
+              ref={preview}
+              className="nodrag nowheel m-auto max-h-[70vh] w-80 overflow-y-auto rounded-xl border border-border bg-card p-5 text-sm text-ink shadow-xl backdrop:bg-black/40"
+            >
+              <h3 className="font-medium">生成输入已变化</h3>
+              <p className="my-2 text-xs text-muted-foreground">按原模型参数重新生成选中镜头，将消耗积分。</p>
+              {changes.map(item => (
+                <label
+                  key={item.id}
+                  className={cn("flex items-start gap-2 py-1 text-xs", item.missing && "text-destructive")}
+                >
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    disabled={item.missing}
+                    checked={!item.missing && item.checked}
+                    onChange={() => setChanges(rows =>
+                      rows.map(row => row.id === item.id ? { ...row, checked: !row.checked } : row))}
+                  />
+                  <span>第 {item.number} 镜 · {item.reason}</span>
+                </label>
+              ))}
+              <div className="mt-4 flex justify-end gap-3 text-xs">
+                <button
+                  onClick={() => preview.current?.close()}
+                  className="rounded-lg px-3 py-1.5 text-muted-foreground hover:bg-accent hover:text-ink"
+                >
+                  取消
+                </button>
+                <button
+                  className="rounded-lg px-3 py-1.5 font-medium text-vermilion hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={batching || !changes.some(c => !c.missing && c.checked)}
+                  onClick={() => void batchAll(changes.filter(c => !c.missing && c.checked).map(c => c.id))}
+                >
+                  重新生成
+                </button>
+              </div>
+            </dialog>
             {kind === "videos" && <ComposeVideo label="一键合成" ids={[id]} sources={shots.map((shot, i) => ({
               name: "第 " + (i + 1) + " 镜", url: shot.videoUrl, originId: JSON.stringify([d.scriptNodeId, shot.id]),
             }))} />}
