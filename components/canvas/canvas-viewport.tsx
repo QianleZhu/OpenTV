@@ -16,6 +16,7 @@ import {
   type Node,
   type Edge,
   type Connection,
+  type OnMove,
 } from "@xyflow/react"
 import { Focus, Grid2X2, Map as MapIcon } from "lucide-react"
 import { useCanvasStore } from "./canvas-context"
@@ -71,11 +72,25 @@ const CanvasMiniMap = memo(function CanvasMiniMap() {
   )
 })
 
+// React Flow 按引用同步配置，拖动期间复用静态属性以减少内部订阅通知。
+const defaultEdgeOptions = { type: "flow", zIndex: -1 }
+const snapGrid: [number, number] = [28, 28]
+const panButtons = [1, 2]
+const connectionStyle = { stroke: "var(--foreground)", strokeWidth: 1.5 }
+const proOptions = { hideAttribution: true }
+const origin = { x: 0, y: 0, zoom: 1 }
+const labels = {
+  "controls.ariaLabel": "画布导航",
+  "controls.zoomIn.ariaLabel": "放大",
+  "controls.zoomOut.ariaLabel": "缩小",
+  "controls.fitView.ariaLabel": "显示全部节点",
+  "controls.interactive.ariaLabel": "切换节点拖动、选择和连线",
+  "minimap.ariaLabel": "画布小地图",
+}
+
 /// 高频图变化只更新视图，工具栏和 Agent 按各自选择器订阅。
 export const CanvasViewport = memo(function CanvasViewport() {
-  const [mapOpen, setMapOpen] = useState(true)
   const [snap, setSnap] = useState(false)
-  const selected = useCanvasStore(s => s.selectedNodeIds)
   const nodes = useCanvasStore(s => s.nodes)
   const edges = useCanvasStore(s => s.edges)
   const userId = useCanvasStore(s => s.userId)
@@ -116,53 +131,65 @@ export const CanvasViewport = memo(function CanvasViewport() {
     [rf],
   )
 
+  // 浏览位置只属于当前用户，不推进项目的共享版本。
+  const rememberViewport = useCallback<OnMove>((_, viewport) => {
+    try { localStorage.setItem(`canvas-view:${userId}:${projectId}`, JSON.stringify(viewport)) } catch { /* 偏好不可用 */ }
+  }, [userId, projectId])
+  // 菜单回调无需随节点位置更新。
+  const openMenu = useCallback((e: React.MouseEvent | MouseEvent) => {
+    e.preventDefault()
+    setUI({ ctxView: "main", ctxMenu: { x: e.clientX, y: e.clientY } })
+  }, [setUI])
+  const closeMenu = useCallback(() => setUI({ ctxMenu: null, addOpen: false }), [setUI])
+
   return (
     <ReactFlow
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
-      defaultEdgeOptions={{ type: "flow", zIndex: -1 }}
+      defaultEdgeOptions={defaultEdgeOptions}
       snapToGrid={snap}
-      snapGrid={[28, 28]}
-      ariaLabelConfig={{
-        "controls.ariaLabel": "画布导航",
-        "controls.zoomIn.ariaLabel": "放大",
-        "controls.zoomOut.ariaLabel": "缩小",
-        "controls.fitView.ariaLabel": "显示全部节点",
-        "controls.interactive.ariaLabel": "切换节点拖动、选择和连线",
-        "minimap.ariaLabel": "画布小地图",
-      }}
+      snapGrid={snapGrid}
+      ariaLabelConfig={labels}
       connectionRadius={34}
-      connectionLineStyle={{ stroke: "var(--foreground)", strokeWidth: 1.5 }}
+      connectionLineStyle={connectionStyle}
       isValidConnection={isValidConnection}
       onNodeDragStop={onNodeDragStop}
       // Figma 式交互:滚动/双指 = 平移画布(捏合缩放保留),左键拖空白 = 框选,中/右键拖 = 平移
       panOnScroll
       zoomOnScroll={false}
       selectionOnDrag
-      panOnDrag={[1, 2]}
+      panOnDrag={panButtons}
       selectionMode={SelectionMode.Partial}
       onNodesChange={onNodesChange}
       onEdgesChange={onEdgesChange}
       onConnect={onConnect}
-      onPaneContextMenu={(e) => {
-        e.preventDefault()
-        setUI({ ctxView: "main", ctxMenu: { x: e.clientX, y: e.clientY } })
-      }}
-      onPaneClick={() => {
-        setUI({ ctxMenu: null, addOpen: false })
-      }}
-      onMoveEnd={(_, viewport) => {
-        // 浏览位置只属于当前用户，不推进项目的共享版本。
-        try { localStorage.setItem(`canvas-view:${userId}:${projectId}`, JSON.stringify(viewport)) } catch { /* 偏好不可用 */ }
-      }}
-      defaultViewport={initialViewport ?? { x: 0, y: 0, zoom: 1 }}
+      onPaneContextMenu={openMenu}
+      onPaneClick={closeMenu}
+      onMoveEnd={rememberViewport}
+      defaultViewport={initialViewport ?? origin}
       minZoom={0.2}
       maxZoom={2.5}
-      proOptions={{ hideAttribution: true }}
+      proOptions={proOptions}
       className="!bg-transparent"
     >
+      <CanvasTools snap={snap} setSnap={setSnap} />
+    </ReactFlow>
+  )
+})
+
+// 工具栏只关心选择、吸附和空图状态。
+const CanvasTools = memo(function CanvasTools({ snap, setSnap }: {
+  snap: boolean
+  setSnap: React.Dispatch<React.SetStateAction<boolean>>
+}) {
+  const [mapOpen, setMapOpen] = useState(true)
+  const selected = useCanvasStore(s => s.selectedNodeIds)
+  const hasNodes = useCanvasStore(s => s.nodes.length > 0)
+  const rf = useReactFlow()
+  return (
+    <>
       <Background
         id="grid-lines"
         variant={BackgroundVariant.Lines}
@@ -174,7 +201,7 @@ export const CanvasViewport = memo(function CanvasViewport() {
       <Background id="grid-dots" variant={BackgroundVariant.Dots} gap={28} size={1} color="var(--border)" />
       {snap && <GridOrigin />}
       <ZoomLevel />
-      {mapOpen && nodes.length > 0 && (
+      {mapOpen && hasNodes && (
         <CanvasMiniMap />
       )}
       <Controls
@@ -194,6 +221,6 @@ export const CanvasViewport = memo(function CanvasViewport() {
           <MapIcon className={mapOpen ? "text-vermilion" : ""} />
         </ControlButton>
       </Controls>
-    </ReactFlow>
+    </>
   )
 })

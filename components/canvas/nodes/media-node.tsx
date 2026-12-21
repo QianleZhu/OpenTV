@@ -10,9 +10,9 @@
 // (chips 占位 + 参考图/资产图锚定 + 提示词(资产名高亮)+ 参数条 + 发送)。
 
 import { MediaPreview, PreviewImage } from "./media-preview"
-import { memo, useRef, useState, type ComponentType } from "react"
+import { memo, useMemo, useRef, useState, type ComponentType } from "react"
 import { createPortal } from "react-dom"
-import { NodeToolbar, Position, useNodeConnections, useNodesData, type NodeProps } from "@xyflow/react"
+import { NodeToolbar, Position, useNodesData, type NodeProps } from "@xyflow/react"
 import {
   ArrowUp,
   AudioLines,
@@ -229,7 +229,8 @@ const CONFIG: Record<
   },
 }
 
-function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }) {
+// 位置和拖动状态由外层 React Flow 处理，内容只依赖业务属性。
+const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<NodeProps, "id" | "data" | "selected"> & { kind: MediaKind }) {
   const toast = useToast()
   const { updateNodeData, insertGraph, getNode, getNodes, removeNode: deleteNode } = useCanvasStore(s => s.graph)
   const projectId = useCanvasStore(s => s.projectId)
@@ -287,8 +288,10 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
   const assetNames = bound ? (record?.assets ?? []).map((a) => a.name) : []
 
   // 输入 = 连线(独立节点):图片节点 → 参考图;文本节点 → 提示词兜底
-  const connections = useNodeConnections({ handleType: "target", id })
-  const sources = useNodesData(connections.map((c) => c.source))
+  // 只有边变化时才重新找输入，平移、缩放和拖动都复用来源列表。
+  const edges = useCanvasStore(s => s.edges)
+  const sourceIds = useMemo(() => edges.filter(e => e.target === id).map(e => e.source), [edges, id])
+  const sources = useNodesData(sourceIds)
   const connRefs = sources
     .filter((s) => s?.type === "image")
     .map((s) => {
@@ -936,6 +939,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
             width={d.imgW}
             height={d.imgH}
             imageRef={imageRef}
+            selected={selected}
           />
         ) : isGen ? (
           // 图片/视频节点 = 纯 AI 生成,无上传:空态给骨架提示(接图片输入 + 写提示词生成)
@@ -964,7 +968,7 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
       </div>
 
       {/* composer:选中时浮在卡片下方(LibTV 式) */}
-      {isGen && (
+      {isGen && selected && (
         <NodeToolbar isVisible={selected} position={Position.Bottom} offset={12}>
           <div className="nodrag nowheel nopan w-[460px] rounded-2xl border border-border bg-card p-3 shadow-xl">
             {/* chips 行(占位);抽帧这类无提示词的预设不需要参考/特效/运镜 */}
@@ -1367,14 +1371,17 @@ function MediaNode({ id, data, selected, kind }: NodeProps & { kind: MediaKind }
       <NodePorts />
     </div>
   )
-}
+})
 
-export const ImageNode = memo(function ImageNode(props: NodeProps) {
-  return <MediaNode {...props} kind="image" />
+// 只传内容组件实际读取的属性。
+export const ImageNode = memo(function ImageNode({ id, data, selected }: NodeProps) {
+  return <MediaNode id={id} data={data} selected={selected} kind="image" />
 })
-export const VideoNode = memo(function VideoNode(props: NodeProps) {
-  return <MediaNode {...props} kind="video" />
+// 视频播放状态独立于拖动位置。
+export const VideoNode = memo(function VideoNode({ id, data, selected }: NodeProps) {
+  return <MediaNode id={id} data={data} selected={selected} kind="video" />
 })
-export const AudioNode = memo(function AudioNode(props: NodeProps) {
-  return <MediaNode {...props} kind="audio" />
+// 音频播放状态独立于拖动位置。
+export const AudioNode = memo(function AudioNode({ id, data, selected }: NodeProps) {
+  return <MediaNode id={id} data={data} selected={selected} kind="audio" />
 })

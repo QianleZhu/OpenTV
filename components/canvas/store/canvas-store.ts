@@ -90,6 +90,18 @@ export function createCanvasStore({ projectId, projectName, initialGraph, graphV
       getEdges: () => get().edges,
       // React Flow 的交互变化仅在此应用一次。
       onNodesChange: changes => set(state => {
+        // 单节点拖动只复制数组和目标节点，松手仍走完整的增量记录流程。
+        const change = changes[0]
+        if (changes.length === 1 && change.type === "position" && change.dragging) {
+          const index = state.nodes.findIndex(node => node.id === change.id)
+          if (index < 0) return state
+          const node = state.nodes[index]
+          const position = change.position ?? node.position
+          if (node.dragging && node.position.x === position.x && node.position.y === position.y) return state
+          const nodes = state.nodes.slice()
+          nodes[index] = { ...node, position, dragging: true }
+          return { nodes }
+        }
         const nodes = applyNodeChanges(changes, state.nodes)
         const touched = new Set<string>()
         const structure = changes.some(c => c.type === "remove" || c.type === "add" || c.type === "replace")

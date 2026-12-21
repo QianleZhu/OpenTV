@@ -73,6 +73,23 @@ it("连续拖动不提交选择面板渲染，取消选择时更新", () => {
   expect(rendered).toHaveBeenCalledTimes(1)
 })
 
+// 连续收到相同位置时跳过通知，不影响最终落点的持久化。
+it("单节点拖动复用数据和选择，重复坐标不触发更新", () => {
+  const store = createProject()
+  const before = store.getState()
+  const move = { type: "position" as const, id: "n", dragging: true, position: { x: 8, y: 4 } }
+  before.graph.onNodesChange([move])
+  const during = store.getState()
+  expect(during.nodes[0].data).toBe(before.nodes[0].data)
+  expect(during.selectedNodeIds).toBe(before.selectedNodeIds)
+  expect(during.revision).toBe(before.revision)
+  before.graph.onNodesChange([move])
+  expect(store.getState()).toBe(during)
+  before.graph.onNodesChange([{ ...move, dragging: false }])
+  expect(store.getState().revision).toBe(before.revision + 1)
+  expect(delta(before.buffer.pending).nodes.upsert[0].position).toEqual(move.position)
+})
+
 it("只收集最终落点，同批新增再删除抵消，保留真实尺寸", () => {
   const store = createProject()
   const { graph, buffer } = store.getState()
