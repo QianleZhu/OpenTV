@@ -1,3 +1,4 @@
+import { controlTask } from "./store"
 import { expect, it, vi } from "vitest"
 import { prisma } from "@/lib/db"
 import { startWorkers, closeQueues } from "@/lib/workflow/tasks/queue"
@@ -35,6 +36,15 @@ it.runIf(process.env.RUN_CANVAS_WORKER === "1")("双击只提交一次，恢复�
     expect(saved.graph).toMatchObject({ nodes: [{ data: { url: "https://example.org/new.png" } }] })
     // 构造 Worker 中断时已受理的真实数据库状态。
     const task = await prisma.canvasTask.findUniqueOrThrow({ where: { id: one!.id } })
+    // 无订单号时禁止自动重提，也不能替别人解除占用。
+    const unknown = await prisma.canvasTask.create({ data: {
+      projectId, userId: actor.id, nodeId: "a", type: "image", requestId: "unknown",
+      input: task.input!, stage: "submitting", status: "uncertain",
+    } })
+    expect(await controlTask(projectId, actor.id, unknown.id, "resume")).toBe(false)
+    expect(await controlTask(projectId, "other", unknown.id, "release")).toBe(false)
+    expect(await controlTask(projectId, actor.id, unknown.id, "release")).toBe(true)
+    expect(await controlTask(projectId, actor.id, unknown.id, "release")).toBe(false)
     const orphan = await prisma.canvasTask.create({ data: {
       projectId, userId: actor.id, nodeId: "a", type: "image", requestId: "orphan",
       input: task.input!, stage: "polling", status: "running", providerTaskId: "existing", heartbeatAt: new Date(0),

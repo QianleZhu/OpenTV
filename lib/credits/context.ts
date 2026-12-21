@@ -14,7 +14,13 @@ import { AsyncLocalStorage } from "node:async_hooks"
 /// 2026-08-10 之前这里是个联合类型,还有一支 "own-key"(用户自带密钥、不计积分)。
 /// 现在**全站一把平台密钥、所有人一律走积分**,所以只剩一种形态 ——
 /// 「不在计费上下文里」(脚本、集成测试)用 undefined 表达,不用再单独一支。
-export type BillingContext = { userId: string; projectId?: string }
+export type BillingContext = {
+  userId: string
+  projectId?: string
+  // 后台任务在供应商调用边界记录受理状态，避免扣费期间中断丢失单号。
+  beforeSubmit?: () => Promise<void>
+  onAccepted?: (id: string) => Promise<void>
+}
 
 const storage = new AsyncLocalStorage<BillingContext>()
 

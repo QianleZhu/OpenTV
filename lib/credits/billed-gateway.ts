@@ -29,9 +29,12 @@ export function withBilling(inner: AiGateway): AiGateway {
 
     // 先向供应商提交图片任务，收到任务 ID 后按站内价格结算。
     async createImageTask(params) {
+      const context = currentBilling()
+      await context?.beforeSubmit?.()
       const taskId = await inner.createImageTask(params)
-      const billing = currentBilling()
-      if (!billing) return taskId
+      if (!context) return taskId
+      await context.onAccepted?.(taskId)
+      const billing = { userId: context.userId, projectId: context.projectId }
 
       try {
         const modelId = canonicalFromProviderId("image", params.model ?? "")
@@ -53,9 +56,12 @@ export function withBilling(inner: AiGateway): AiGateway {
 
     // 先向供应商提交视频任务，再读取计价用的参考素材时长。
     async createVideoTask(params) {
+      const context = currentBilling()
+      await context?.beforeSubmit?.()
       const taskId = await inner.createVideoTask(params)
-      const billing = currentBilling()
-      if (!billing) return taskId
+      if (!context) return taskId
+      await context.onAccepted?.(taskId)
+      const billing = { userId: context.userId, projectId: context.projectId }
 
       try {
         const modelId = canonicalFromProviderId("video", params.model ?? "")

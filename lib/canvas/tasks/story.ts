@@ -60,7 +60,7 @@ export async function acceptStory(projectId: string, userId: string, batch: Batc
     if (!node || node.data.scriptNodeId !== script || (id !== nodeId && node.parentId !== nodeId)) throw new Error("分镜节点已变化")
     const kind = node.data.assetId ? "asset" : node.type === "video" ? "video" : "frame"
     const binding: Binding = { script, kind, id: String(node.data.assetId ?? node.data.shotId) }
-    const before = snapshot(binding, row.shots as Shot[], row.assets as ScriptAsset[], params)
+    const before = snapshot(binding, (row.shots ?? []) as Shot[], (row.assets ?? []) as ScriptAsset[], params)
     const type = kind === "video" ? "video" : "image"
     const childId = requestId + "-" + index
     const request = taskRequest.parse({ nodeId: id, requestId: childId, type,

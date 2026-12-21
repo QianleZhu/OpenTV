@@ -1,8 +1,9 @@
+import { z } from "zod"
 import { acceptStory, storyBatch } from "@/lib/canvas/tasks/story"
 import { prisma } from "@/lib/db"
 import { withProjectAi } from "@/lib/credentials/route"
 import { requireProjectAccess } from "@/lib/projects/access"
-import { acceptTask, taskRequest, taskSummary } from "@/lib/canvas/tasks/store"
+import { controlTask, acceptTask, taskRequest, taskSummary } from "@/lib/canvas/tasks/store"
 
 // 仅受理用户明确发出的媒体生成请求。
 export const POST = withProjectAi(async (request, { projectId, session }) => {
@@ -32,7 +33,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ proj
     const task = await prisma.canvasTask.findFirst({ where: { ...where, requestId }, select: taskSummary })
     if (task?.type === "batch") {
       const items = await prisma.canvasTask.findMany({ where: { ...where, parentTaskId: task.id }, select: taskSummary })
-      return Response.json({ ...task, items })
+      // 以子任务为准，读取进度时无需并发写父行。
+      const counts: Record<string, number> = {}
+      for (const item of items) counts[item.status] = (counts[item.status] ?? 0) + 1
+      const status = counts.running || counts.queued || counts.retrying ? "running"
+        : counts.uncertain ? "uncertain" : counts.completed === items.length ? "completed" : "partial"
+      return Response.json({ ...task, status, counts, items })
     }
     return task ? Response.json(task) : Response.json({ error: "尚未受理" }, { status: 404 })
   }
@@ -42,4 +48,16 @@ export async function GET(request: Request, { params }: { params: Promise<{ proj
     select: taskSummary, orderBy: { createdAt: "desc" }, take: 30,
   })
   return Response.json({ items: [...active, ...recent] })
+}
+
+// 仅任务发起人可变更执行状态，过期按钮不能取消已经开始的任务。
+export async function PATCH(request: Request, { params }: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await params
+  const gate = await requireProjectAccess(request, projectId)
+  if (!gate.ok) return gate.response
+  const parsed = z.object({ id: z.string().min(1), action: z.enum(["cancel", "release", "resume"]) })
+    .safeParse(await request.json().catch(() => null))
+  if (!parsed.success) return Response.json({ error: "请选择有效操作" }, { status: 400 })
+  const changed = await controlTask(projectId, gate.session.user.id, parsed.data.id, parsed.data.action)
+  return changed ? Response.json({ ok: true }) : Response.json({ error: "任务状态已变化" }, { status: 409 })
 }

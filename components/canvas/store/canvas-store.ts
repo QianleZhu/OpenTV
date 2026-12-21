@@ -33,6 +33,7 @@ export type SaveStatus = "localError" | "unauthorized" | "blocked" | "readonly" 
 
 type CanvasState = {
   tasks: Record<string, MediaTask>
+  controlMedia?: (id: string, action: "cancel" | "resume" | "release") => Promise<void>
   submitMedia?: (request: { requestId: string; nodeId: string; type: string; params: object }) => Promise<void>
   userId: string
   lastBatchId: string | null

@@ -13,11 +13,11 @@ export async function submitBatch(projectId: string, actorId: string, batch: Bat
     const version = row?.updatedAt.toISOString() ?? null
     const receipt = await prisma.canvasCommandReceipt.findUnique({ where: { projectId_commandId: key } })
     if (receipt && receipt.actorId !== actorId) return { status: 409, body: { error: "批次编号已占用" } }
-    if (receipt || row?.lastBatchId === commandId) {
-      const committed = receipt?.version.toISOString() ?? version
+    if (receipt) {
+      const committed = receipt.version.toISOString()
       // 两次查询之间若刚刚提交，以回执为准，不返回更早的图。
       const latest = version && committed && version > committed ? { graph: row?.graph, latestVersion: version } : {}
-      return { status: 200, body: { batchId: commandId, version: committed, result: receipt?.result, ...latest } }
+      return { status: 200, body: { batchId: commandId, version: committed, result: receipt.result, ...latest } }
     }
     if (version !== baseVersion) {
       return { status: 409, body: { error: "画布已更新", version, graph: row?.graph } }

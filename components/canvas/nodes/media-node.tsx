@@ -271,6 +271,7 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
   const shot = bound && d.shotId ? record?.shots.find((s) => s.id === d.shotId) : undefined
   const busyKey = asset ? `asset:${d.assetId}` : shot ? `${kind === "image" ? "frame" : "video"}:${d.shotId}` : ""
   const task = useCanvasStore(s => s.tasks[id])
+  const controlMedia = useCanvasStore(s => s.controlMedia)
   const submitMedia = useCanvasStore(s => s.submitMedia)
   const genBusy = (bound && storeBusy.has(busyKey)) || localGen || (task && ["queued", "running", "retrying"].includes(task.status))
 
@@ -428,7 +429,7 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
 
 
   async function generate() {
-    if (genBusy) return
+    if (genBusy || task?.status === "uncertain") return
     setErr(null)
     try {
       if (bound && d.scriptNodeId) {
@@ -942,6 +943,15 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
             <span className="text-xs">{busy ? "上传中…" : `点击上传${cfg.label}`}</span>
           </button>
         )}
+        {controlMedia && task && (task.status === "uncertain" || (task.status === "queued" && !task.providerTaskId)) && (
+          <button className="nodrag px-2 py-1 text-xs text-vermilion" onClick={() => {
+            const action = task.status === "queued" ? "cancel" : task.providerTaskId ? "resume" : "release"
+            if (action === "release" && !window.confirm("请先核对供应商订单。解除占用不会撤销已受理的订单，再次生成会产生新费用。确认解除？")) return
+            void controlMedia(task.id, action).catch(error => toast(error.message, "error"))
+          }}>
+            {task.status === "queued" ? "取消排队" : task.providerTaskId ? "继续查询原订单" : "已核对订单，解除占用"}
+          </button>
+        )}
         {task?.error && !genBusy && <p className="px-2 py-1.5 text-xs text-destructive">{task.error}</p>}
         {task?.status === "candidate" && task.result && task.result.url !== url &&
           <button className="nodrag px-2 py-1.5 text-xs text-vermilion"
@@ -1279,7 +1289,7 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
                 >
                   <button
                     onClick={() => void generate()}
-                    disabled={genBusy || !canSend}
+                    disabled={genBusy || task?.status === "uncertain" || !canSend}
                     aria-label={url ? `重新生成${cfg.label}` : `生成${cfg.label}`}
                     className="flex h-8 w-8 items-center justify-center rounded-full bg-ink text-paper transition-opacity hover:opacity-90 disabled:opacity-30"
                   >

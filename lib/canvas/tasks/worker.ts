@@ -14,12 +14,12 @@ import { adoptStory } from "./story"
 import { inputs, taskRequest } from "./store"
 
 // 已经有供应商编号时只轮询原单，已转存则直接继续回写。
-async function execute(task: CanvasTask, record: (providerTaskId: string) => Promise<void>) {
+async function execute(task: CanvasTask, beforeSubmit: () => Promise<void>, record: (providerTaskId: string) => Promise<void>) {
   const request = taskRequest.parse((task.input as Prisma.JsonObject).request)
   const credentials = await resolvePlatformCredentials()
   if (!credentials) throw new Error("平台未配置 AI 凭证")
   const { projectId, userId, id } = task
-  return runWithAiCredentials(credentials, () => runWithBilling({ projectId, userId }, () => {
+  return runWithAiCredentials(credentials, () => runWithBilling({ projectId, userId, beforeSubmit, onAccepted: record }, () => {
     const existing = task.providerTaskId ?? undefined
     return request.type === "image"
       ? generateAssetImage(projectId, request.params, record, existing, id)
@@ -64,12 +64,17 @@ export async function processCanvasTask(id: string, attempt: number) {
     void tasks.updateMany({ where, data: { heartbeatAt: new Date() } }).catch(console.error)
   }, 15000)
   let provider = task.providerTaskId
+  let submitting = false
   try {
     let url = (task.result as { url?: string } | null)?.url
     if (!url) {
-      const started = await tasks.updateMany({ where, data: { stage: provider ? "polling" : "submitting" } })
-      if (!started.count) return
-      url = await execute(task, async providerTaskId => {
+      url = await execute(task, async () => {
+        // 参数与凭证检查通过后才进入受理不明的风险区间。
+        const started = await tasks.updateMany({ where, data: { stage: "submitting" } })
+        if (!started.count) throw new Error("任务已切换执行轮次")
+        submitting = true
+      }, async providerTaskId => {
+        if (provider === providerTaskId) return
         provider = providerTaskId
         const saved = await tasks.updateMany({ where, data: { providerTaskId, stage: "polling" } })
         if (!saved.count) throw new Error("任务已切换执行轮次")
@@ -80,11 +85,12 @@ export async function processCanvasTask(id: string, attempt: number) {
     const applied = (task.input as Prisma.JsonObject).binding ? await adoptStory(task, url) : await adopt(task, url)
     await tasks.updateMany({ where, data: { status: applied ? "completed" : "candidate", stage: "done", errorCode: null } })
   } catch (error) {
-    const failed = error instanceof ProviderTaskFailed
+    const invalid = !submitting && !provider
+    const failed = invalid || error instanceof ProviderTaskFailed
     const retry = provider && !failed && attempt < 4
     const status = failed ? "failed" : retry ? "retrying" : "uncertain"
     await tasks.updateMany({ where, data: {
-      status, errorCode: failed ? "PROVIDER_FAILED" : provider ? "RECONCILE" : "SUBMISSION_UNKNOWN",
+      status, errorCode: invalid ? "PREPARATION_FAILED" : failed ? "PROVIDER_FAILED" : provider ? "RECONCILE" : "SUBMISSION_UNKNOWN",
       error: error instanceof Error ? error.message : "任务异常",
       nextRetryAt: retry ? new Date(Date.now() + 15000 * attempt) : null,
     } })

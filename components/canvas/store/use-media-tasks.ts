@@ -8,6 +8,7 @@ export type MediaTask = {
   nodeId: string
   type: "image" | "video"
   status: string
+  providerTaskId?: string
   stage: string
   error?: string
   result?: { url: string }
@@ -44,7 +45,7 @@ export function useMediaTasks(flush: () => Promise<boolean>) {
         const changed = new Set<string>()
         for (const task of Object.values(tasks)) {
           const script = state.graph.getNode(task.nodeId)?.data.scriptNodeId
-          if (typeof script === "string" && task.status === "completed" && state.tasks[task.nodeId]?.status !== "completed") {
+          if (typeof script === "string" && task.status === "completed" && (state.tasks[task.nodeId]?.id !== task.id || state.tasks[task.nodeId]?.status !== "completed")) {
             changed.add(script)
           }
         }
@@ -106,7 +107,16 @@ export function useMediaTasks(flush: () => Promise<boolean>) {
         }
       }
     }
-    store.setState({ submitMedia })
+    // 控制操作后统一回读，避免本地按钮状态覆盖 Worker 的进度。
+    async function controlMedia(id: string, action: "cancel" | "resume" | "release") {
+      try {
+        const response = await fetch(url, { method: "PATCH", body: JSON.stringify({ id, action }) })
+        if (!response.ok) throw new Error((await response.json()).error)
+      } finally {
+        await refresh()
+      }
+    }
+    store.setState({ submitMedia, controlMedia })
     void refresh().then(recoverRequests)
     window.addEventListener("online", recoverRequests)
     window.addEventListener("online", refresh)

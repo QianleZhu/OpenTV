@@ -35,7 +35,7 @@ export function inputs(graph: Graph, nodeId: string) {
 
 export const taskSummary = {
   id: true, requestId: true, nodeId: true, type: true, status: true, stage: true, result: true,
-  error: true, errorCode: true, createdAt: true,
+  providerTaskId: true, error: true, errorCode: true, createdAt: true,
 }
 
 // 同一请求先查回执，唯一索引同时限制并发双击。
@@ -62,4 +62,17 @@ export async function acceptTask(projectId: string, userId: string, request: Tas
   const saved = previous ?? await prisma.canvasTask.findUnique({ where })
   if (!saved || !isDeepStrictEqual((saved.input as Prisma.JsonObject).request, request)) return null
   return prisma.canvasTask.findUnique({ where, select: taskSummary })
+}
+
+// 队列取消与 Worker 领取互斥。恢复只轮询已有订单，未知受理结果需人工确认。
+export async function controlTask(projectId: string, userId: string, id: string, action: "cancel" | "resume" | "release") {
+  const resume = action === "resume"
+  const [task] = await prisma.canvasTask.updateManyAndReturn({
+    where: { id, projectId, userId, status: action === "cancel" ? "queued" : "uncertain",
+      providerTaskId: resume ? { not: null } : null },
+    data: { status: resume ? "queued" : "cancelled", attempt: { increment: 1 }, error: null, errorCode: null },
+    select: { id: true, type: true, attempt: true },
+  })
+  if (task && resume) void enqueueCanvas(task).catch(error => console.error("等待补投", error))
+  return !!task
 }
