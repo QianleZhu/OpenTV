@@ -35,7 +35,7 @@ export function EpisodeEditVideo({ doc }: { doc: EditDoc }) {
 // 初稿画面沿用原幕样式，导入的图像和视频按剪辑稿中的位置绘制。
 function Visual({ clip, tokens, width, height }: { clip: VisualClip; tokens: StyleTokens; width: number; height: number }) {
   const rect = clip.transform ?? { x: 0, y: 0, width: 1, height: 1 }
-  const mediaStyle = { width: "100%", height: "100%", objectFit: "cover" as const }
+  const mediaStyle = { width: "100%", height: "100%", objectFit: clip.fit ?? "cover" as const }
   return (
     <AbsoluteFill style={{ left: rect.x * width, top: rect.y * height, width: rect.width * width, height: rect.height * height, overflow: "hidden" }}>
       {clip.kind === "video" ? (

@@ -79,7 +79,9 @@ export async function runNextEpisodeExport(render = renderEpisodeEdit) {
   try {
     doc = editDocSchema.parse(job.snapshot)
     verifySources(doc)
-    const result = await render(job.episode.projectId, doc, (next) => { progress = next })
+    const projectId = job.episode?.projectId ?? job.canvasProjectId
+    if (!projectId) throw new Error("导出任务缺少所属项目")
+    const result = await render(projectId, doc, (next) => { progress = next })
     await prisma.episodeExportJob.updateMany({ where, data: { status: "completed", progress: 100, storageKey: result.storageKey } })
   } catch (error) {
     await prisma.episodeExportJob.updateMany({ where, data: { status: "failed", error: describeFailure(error, doc) } })

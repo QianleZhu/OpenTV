@@ -1,5 +1,7 @@
 "use client"
 
+import { ComposeVideo } from "./compose-video"
+
 // 统一媒体节点:图片(AI 生图/上传)/ 视频(AI 生视频/上传)/ 音频(上传)。
 // 「分镜视频就是视频节点、资产图/分镜图就是图片节点」——同一组件,按 data 里的绑定决定数据源:
 //   · 绑定 assetId              → 资产设定图(读写 Storyboard 记录,生成走 /storyboard/asset-image)
@@ -768,6 +770,9 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
       {selected && url && (
         <NodeToolbar position={Position.Top} offset={10}>
           <div className="flex items-center gap-0.5 rounded-xl border border-border bg-card p-1 shadow-lg">
+            {kind === "video" && <ComposeVideo label="剪辑" ids={[id]} sources={[{
+              originId: shot ? JSON.stringify([d.scriptNodeId, shot.id]) : id, url, name: d.title || "视频",
+            }]} />}
             {cfg.tools.map((t) => {
               const ENABLED = "flex h-7 items-center gap-1 rounded-md px-2 text-xs text-ink transition-colors hover:bg-accent"
 

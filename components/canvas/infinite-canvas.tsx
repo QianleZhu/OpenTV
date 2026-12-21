@@ -6,6 +6,8 @@ import { AnimatePresence, motion } from "motion/react"
 import { ReactFlowProvider, useReactFlow, type Node } from "@xyflow/react"
 import { createCanvasStore, type CanvasProject } from "./store/canvas-store"
 import { CanvasViewport } from "./canvas-viewport"
+import { CanvasEditWorkspace } from "./nodes/composition-node"
+import { ComposeSelection } from "./nodes/compose-video"
 import { CanvasTokens } from "./canvas-tokens"
 import { useCanvasSave } from "./store/use-canvas-save"
 export type { CanvasGraph } from "./store/canvas-store"
@@ -37,6 +39,7 @@ function CanvasProvider(props: CanvasProject) {
     <CanvasContext.Provider value={store}>
       <ReactFlowProvider>
         <CanvasInner />
+        <CanvasEditWorkspace />
       </ReactFlowProvider>
     </CanvasContext.Provider>
   )
@@ -277,6 +280,7 @@ function CanvasInner() {
               )}
             </div>
 
+            <ComposeSelection />
             {/* 添加节点 */}
             <div ref={addRef} className="pointer-events-auto relative">
               <button

@@ -12,7 +12,7 @@ import { EDIT_FPS, type EditClip } from "@/lib/workflow/edit-schema"
 export type MediaKind = "image" | "video" | "audio"
 
 // 浏览器验证素材能解码并读取真实时长，按成片帧率量化源出点。
-export function measureSource(url: string, kind: "video" | "audio") {
+export function measureSource(url: string, kind: "video" | "audio", onSize?: (width: number, height: number) => void) {
   return new Promise<number>((resolve, reject) => {
     // 元素只用于解码，页面播放统一由 Remotion 控制。
     const media = document.createElement(kind)
@@ -27,7 +27,11 @@ export function measureSource(url: string, kind: "video" | "audio") {
       else reject(new Error("无法读取媒体时长，请检查素材编码或换用其他文件"))
     }
     media.preload = "metadata"
-    media.onloadedmetadata = () => done(media.duration)
+    media.onloadedmetadata = () => {
+      // 首镜尺寸决定画布成片画幅，与时长共用一次元数据读取。
+      if (onSize && media instanceof HTMLVideoElement) onSize(media.videoWidth, media.videoHeight)
+      done(media.duration)
+    }
     media.onerror = () => done()
     media.src = url
   })

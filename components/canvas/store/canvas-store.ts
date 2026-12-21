@@ -19,6 +19,7 @@ export type CanvasProject = {
 }
 
 type CanvasUI = {
+  editId?: string
   agentOpen: boolean
   agentWidth: number
   assetLibOpen: boolean

@@ -398,6 +398,7 @@ model Project {
   canvas       Canvas?
   canvasReceipts CanvasCommandReceipt[]
   canvasTokens CanvasAccessToken[]
+  canvasEdits CanvasEdit[]
   workflow     Workflow?
   episodes     Episode[]
   storyboards  Storyboard[]
@@ -406,6 +407,21 @@ model Project {
   @@index([organizationId, kind, deletedAt])
   @@index([createdById])
   @@map("project")
+}
+
+/// 成片独立保存，多轨编辑不参与画布位置变更。
+model CanvasEdit {
+  projectId String
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  nodeId String
+  doc Json
+  version Int @default(1)
+  updatedAt DateTime @updatedAt
+
+  exports EpisodeExportJob[]
+
+  @@id([projectId, nodeId])
+  @@map("canvas_edit")
 }
 
 /// 画布外部授权只保存权限和签发人，撤销时删除记录。
@@ -586,8 +602,12 @@ model EpisodeEdit {
 /// MP4 任务保留提交时的剪辑稿，继续剪辑或重试都不会改变它。
 model EpisodeExportJob {
   id         String     @id @default(cuid())
-  episodeId  String
-  episode    Episode    @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  /// 工作流和画布共用单并发渲染队列，数据库约束每个任务仅有一个归属。
+  canvasProjectId String?
+  canvasNodeId String?
+  canvasEdit CanvasEdit? @relation(fields: [canvasProjectId, canvasNodeId], references: [projectId, nodeId], onDelete: Cascade)
+  episodeId  String?
+  episode    Episode?   @relation(fields: [episodeId], references: [id], onDelete: Cascade)
   revision   Int
   snapshot   Json
   status     String     @default("queued")
@@ -600,6 +620,7 @@ model EpisodeExportJob {
 
   @@index([episodeId, createdAt])
   @@index([status, createdAt])
+  @@index([canvasProjectId, canvasNodeId, createdAt])
   @@map("episode_export_job")
 }
 

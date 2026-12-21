@@ -1,6 +1,7 @@
 "use client"
 
 // 属性区提供精确帧数和位置调整，表单控件沿用 Base UI。
+import { originalAudio } from "@/lib/workflow/edit-commands"
 import { Input } from "@base-ui/react/input"
 import { Button } from "@/components/ui/button"
 import { clipEnd, type EditClip, type EditDoc } from "@/lib/workflow/edit-schema"
@@ -32,11 +33,13 @@ function NumberValue({ label, value, min, max, onChange }: { label: string; valu
 }
 
 // 同时显示选区的时码，单选时允许修改字幕、源入点和画中画位置。
-export function EditInspector({ doc, ids, onCommit, onSplit }: {
+export function EditInspector({ doc, ids, onCommit, onSplit, onExtract, extracting }: {
+  extracting?: boolean; onExtract?: (id: string, url: string) => void
   doc: EditDoc; ids: Set<string>; onCommit: (doc: EditDoc) => void; onSplit: () => void
 }) {
   const selection = [...ids].flatMap((id) => findClip(doc, id) ?? [])
   const item = selection.length === 1 ? selection[0].clip : null
+  const original = item && originalAudio(doc, item.id)
   const voice = item && linkedVoice(doc, item.id)
   const rect = item && "transform" in item && item.transform
     ? item.transform : { x: 0, y: 0, width: 1, height: 1 }
@@ -82,16 +85,23 @@ export function EditInspector({ doc, ids, onCommit, onSplit }: {
               onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur() }} />
           </label>
         )}
+        {original && <Button size="sm" variant="outline" onClick={() => onCommit(updateClip(doc, original.id,
+          c => c.kind === "audio" ? { ...c, videoId: undefined } : c))}>解除原声关联</Button>}
+        {onExtract && item.kind === "video" && !original && <Button size="sm" variant="outline" disabled={extracting}
+          onClick={() => onExtract(item.id, item.asset.url)}>{extracting ? "提取中…" : "分离音频"}</Button>}
+        {onExtract && item.kind === "video" && <Button size="sm" variant="outline"
+          onClick={() => patch(c => c.kind === "video" ? { ...c, fit: c.fit === "contain" ? "cover" : "contain" } : c)}>
+          {item.fit === "contain" ? "裁切铺满" : "完整显示"}</Button>}
         {"sourceInFrame" in item && <>
           <p className="font-mono text-[10px] text-muted-foreground">
             取用范围 {timecode(item.sourceInFrame, doc.fps)} – {timecode(item.sourceInFrame + item.durationInFrames, doc.fps)}
           </p>
           <div className="grid grid-cols-2 items-end gap-2">
-            <NumberValue label="素材入点帧" value={item.sourceInFrame} min={0} max={item.sourceFrames - item.durationInFrames}
-              onChange={(value) => patch((clip) => "sourceInFrame" in clip ? { ...clip, sourceInFrame: value } : clip)} />
+            {!original && <NumberValue label="素材入点帧" value={item.sourceInFrame} min={0} max={item.sourceFrames - item.durationInFrames}
+              onChange={(value) => patch((clip) => "sourceInFrame" in clip ? { ...clip, sourceInFrame: value } : clip)} />}
             <NumberValue label="音量 %" value={Math.round(item.volume * 100)} min={0} max={100}
               onChange={(value) => patch((clip) => "volume" in clip ? { ...clip, volume: value / 100 } : clip)} />
-            <Button size="sm" variant="outline" aria-pressed={item.muted}
+            <Button size="sm" variant="outline" disabled={Boolean(original && item.kind === "video")} aria-pressed={item.muted}
               onClick={() => patch((clip) => "muted" in clip ? { ...clip, muted: !clip.muted } : clip)}>
               {item.muted ? "取消静音" : "静音"}
             </Button>

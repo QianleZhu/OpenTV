@@ -27,10 +27,38 @@ export function linkedVoice(doc: EditDoc, id: string) {
   return voices.clips.find((voice) => voice.subtitleId && (voice.subtitleId === id || voice.id === id))
 }
 
+// 分离原声后通过片段编号联动，其他配乐与人声保持独立。
+export function originalAudio(doc: EditDoc, id: string) {
+  for (const track of doc.tracks) {
+    if (track.kind !== "voice") continue
+    const audio = track.clips.find(c => c.videoId && (c.videoId === id || c.id === id))
+    if (audio) return audio
+  }
+}
+
+// 提取成功后一次提交静音和音轨，撤销时同时恢复。
+export function separateAudio(doc: EditDoc, id: string, url: string): EditDoc {
+  const clip = findClip(doc, id)?.clip
+  if (clip?.kind !== "video" || originalAudio(doc, id)) return doc
+  const next = updateClip(doc, id, current => ({ ...current, muted: true }))
+  return { ...next, tracks: [...next.tracks, {
+    kind: "voice", name: "原声", id: uid(), clips: [{
+      id: uid(), kind: "audio", videoId: id, asset: { url, name: clip.asset.name + " 原声" },
+      sourceInFrame: clip.sourceInFrame, sourceFrames: clip.sourceFrames, startFrame: clip.startFrame,
+      durationInFrames: clip.durationInFrames, volume: clip.volume, muted: clip.muted,
+    }],
+  }] }
+}
+
 // 多选中同时包含人声和字幕时，只移动一次。
 function includePairs(doc: EditDoc, ids: ReadonlySet<string>) {
   const result = new Set(ids)
   for (const id of ids) {
+    const audio = originalAudio(doc, id)
+    if (audio?.videoId) {
+      result.add(audio.videoId)
+      result.add(audio.id)
+    }
     const voice = linkedVoice(doc, id)
     if (voice?.subtitleId) {
       result.add(voice.id)
@@ -98,7 +126,33 @@ export function trimClip(doc: EditDoc, id: string, side: "start" | "end", frame:
     }))
     return editDocSchema.safeParse(synced).success ? synced : doc
   }
-  return trimSingle(doc, id, side, frame)
+  const pair = originalAudio(doc, id)
+  const target = pair?.videoId ?? id
+  const entry = findClip(doc, target)
+  const next = trimSingle(doc, target, side, frame)
+  if (!entry || next === doc) return next
+  const trimmed = findClip(next, target)!.clip
+  const shift = trimmed.durationInFrames - entry.clip.durationInFrames
+  const ripple = entry.track.id === doc.magneticTrackId
+  // 主轨缩短时仅移动后续镜头及关联原声，保留配乐和字幕的绝对时间。
+  const adjusted = mapClips(next, c => {
+    if (c.id === target && ripple) return { ...c, startFrame: entry.clip.startFrame }
+    if (ripple && c.startFrame > entry.clip.startFrame && entry.track.clips.some(item => item.id === c.id)) {
+      return { ...c, startFrame: c.startFrame + shift }
+    }
+    return c
+  })
+  return syncOriginals(adjusted)
+}
+
+// 原声与画面共用素材入点和时间区间，解除关联后独立编辑。
+function syncOriginals(doc: EditDoc) {
+  return mapClips(doc, c => {
+    if (c.kind !== "audio" || !c.videoId) return c
+    const video = findClip(doc, c.videoId)?.clip
+    return video?.kind === "video" ? { ...c, startFrame: video.startFrame,
+      sourceInFrame: video.sourceInFrame, durationInFrames: video.durationInFrames } : c
+  })
 }
 
 // 单片段裁剪受同轨邻居与素材长度约束。
@@ -146,6 +200,7 @@ export function splitClips(doc: EditDoc, ids: ReadonlySet<string>, frame: number
         {
           ...shiftSource(clip, leftLength),
           id: rightIds.get(clip.id)!,
+          ...(clip.kind === "audio" && clip.videoId ? { videoId: rightIds.get(clip.videoId) } : {}),
           ...(clip.kind === "audio" && clip.subtitleId ? { subtitleId: rightIds.get(clip.subtitleId) } : {}),
           startFrame: frame,
           durationInFrames: clip.durationInFrames - leftLength,
@@ -159,7 +214,16 @@ export function splitClips(doc: EditDoc, ids: ReadonlySet<string>, frame: number
 
 // 删除后只合拢原所在轨上的空位。
 export function deleteClips(doc: EditDoc, ids: ReadonlySet<string>, closeGap = false): EditDoc {
-  if (closeGap) ids = includePairs(doc, ids)
+  // 关联原声随画面一并删除，解除关联后可以单独删除。
+  const removing = new Set(ids)
+  for (const id of ids) {
+    const audio = originalAudio(doc, id)
+    if (audio?.videoId) {
+      removing.add(audio.videoId)
+      removing.add(audio.id)
+    }
+  }
+  ids = closeGap ? includePairs(doc, removing) : removing
   if (![...ids].some((id) => findClip(doc, id))) return doc
   // 两条轨道的独立素材可能不等长，合缝后仍以人声为准。
   const next = {
@@ -181,7 +245,7 @@ export function deleteClips(doc: EditDoc, ids: ReadonlySet<string>, closeGap = f
     }),
   }
   if (!closeGap) return next
-  const synced = mapClips(next, (clip) => {
+  const synced = mapClips(syncOriginals(next), (clip) => {
     const voice = clip.kind === "subtitle" && linkedVoice(next, clip.id)
     return voice ? { ...clip, startFrame: voice.startFrame } : clip
   })
@@ -222,6 +286,7 @@ export function replaceClip(doc: EditDoc, id: string, incoming: EditClip): EditD
   if ("sourceFrames" in incoming && sourceInFrame + timing.durationInFrames > incoming.sourceFrames) return doc
   const replacement = {
     ...incoming, ...timing, ...sound,
+    ...("fit" in clip && (incoming.kind === "image" || incoming.kind === "video") ? { fit: clip.fit } : {}),
     ...(clip.kind === "audio" ? { subtitleId: clip.subtitleId } : {}),
     ...((incoming.kind === "image" || incoming.kind === "video") && position ? { transform: position } : {}),
     ...(incoming.kind === "image" && clip.kind === "image" ? { scene: clip.scene } : {}),

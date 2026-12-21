@@ -1,5 +1,7 @@
 "use client"
 
+import { ComposeVideo } from "./compose-video"
+
 // 组壳:纯容器 + 批量执行(整组生成)。
 // 组里真正的实体是统一的 图片/视频 节点(media-node,带 assetId/shotId 绑定),
 // 引用关系 = 连线(资产图节点 → 引用它的脚本/分镜图/分镜视频节点)。
@@ -15,7 +17,7 @@ import { generateShotMedia, useStoryboard } from "./storyboard-store"
 
 type ShellData = { scriptNodeId?: string; kind?: "frames" | "videos"; title?: string }
 
-function GroupShellInner({ data, selected }: NodeProps) {
+function GroupShellInner({ id, data, selected }: NodeProps) {
   const d = (data ?? {}) as ShellData
   const projectId = useCanvasStore(s => s.projectId)
   const toast = useToast()
@@ -105,6 +107,9 @@ function GroupShellInner({ data, selected }: NodeProps) {
               {batching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
               {batching ? "整组生成中…" : `整组生成(${missing.length})`}
             </button>
+            {kind === "videos" && <ComposeVideo label="一键合成" ids={[id]} sources={shots.map((shot, i) => ({
+              name: "第 " + (i + 1) + " 镜", url: shot.videoUrl, originId: JSON.stringify([d.scriptNodeId, shot.id]),
+            }))} />}
             {done > 0 && (
               <button
                 onClick={() => void downloadAll()}
@@ -127,7 +132,7 @@ function GroupShellInner({ data, selected }: NodeProps) {
         </span>
       </div>
       {/* 分镜图/视频组壳:左侧入端点,承接「脚本 → 壳」的数据脉络线(资产组壳无边,不需要) */}
-      {kind && <NodePorts output={false} />}
+      {kind && <NodePorts output={kind === "videos"} />}
     </div>
   )
 }

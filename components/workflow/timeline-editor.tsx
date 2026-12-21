@@ -8,7 +8,7 @@ import type { PlayerRef } from "@remotion/player"
 import { Expand, ListPlus, Magnet, Minus, Pause, Play, Plus, Redo2, Scissors, SkipBack, SkipForward, Trash2, Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useToast } from "@/components/ui/toast"
-import { updateClip, applyGeneratedAudio, addVisualTrack, deleteClips, findClip, insertClip, replaceClip, splitClips } from "@/lib/workflow/edit-commands"
+import { separateAudio, updateClip, applyGeneratedAudio, addVisualTrack, deleteClips, findClip, insertClip, replaceClip, splitClips } from "@/lib/workflow/edit-commands"
 import { clipEnd, editDuration, type EditClip, type EditDoc } from "@/lib/workflow/edit-schema"
 import type { VideoDoc } from "@/lib/video-dsl/schema"
 import type { EditCandidate, SubtitleProposal } from "@/lib/workflow/edit-candidate"
@@ -34,7 +34,7 @@ export function TimelineEditor({ actions, initialDoc, settings, onChange, projec
   settings: ReactNode
   onChange: (doc: EditDoc) => void
   projectId: string
-  sourceDoc: VideoDoc
+  sourceDoc?: VideoDoc
   onSelectClip: (id: string | undefined) => void
   assetMount: HTMLElement | null
 }) {
@@ -57,6 +57,26 @@ export function TimelineEditor({ actions, initialDoc, settings, onChange, projec
   const [replacing, setReplacing] = useState<string | null>(null)
   const [reading, setReading] = useState(false)
   const latestDoc = useRef(initialDoc)
+  const [extracting, setExtracting] = useState(false)
+
+  // 提取期间允许继续编辑，回写时核对素材地址并使用最新入点。
+  async function extractOriginal(id: string, videoUrl: string) {
+    setExtracting(true)
+    try {
+      const response = await fetch(`/api/projects/${projectId}/extract-audio`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ videoUrl, purpose: "edit" }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error)
+      const current = latestDoc.current
+      const video = findClip(current, id)?.clip
+      if (video?.kind === "video" && video.asset.url === videoUrl) commit(separateAudio(current, id, result.url))
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "提取音轨失败", "error")
+    } finally {
+      setExtracting(false)
+    }
+  }
   const toast = useToast()
   const resize = useRef<{ y: number; height: number } | null>(null)
   const player = useRef<PlayerRef>(null)
@@ -68,8 +88,8 @@ export function TimelineEditor({ actions, initialDoc, settings, onChange, projec
   const selectedId = selected.size === 1 ? [...selected][0] : undefined
   const selectedItem = selectedId ? findClip(doc, selectedId)?.clip : undefined
   const origin = selectedItem?.originId
-  const scene = sourceDoc.scenes.find((scene) => scene.id === origin)
-  const line = sourceDoc.scenes.flatMap((scene) => scene.lines).find((line) => line.id === origin)
+  const scene = sourceDoc?.scenes.find((scene) => scene.id === origin)
+  const line = sourceDoc?.scenes.flatMap((scene) => scene.lines).find((line) => line.id === origin)
   const newSource = selectedItem && (selectedItem.kind === "image" || selectedItem.kind === "video") ? scene?.imageUrl
     : selectedItem?.kind === "audio" || selectedItem?.kind === "subtitle" ? line?.audioUrl : undefined
 
@@ -300,8 +320,8 @@ export function TimelineEditor({ actions, initialDoc, settings, onChange, projec
           <div className="flex shrink-0 gap-2 border-b border-border px-2 py-1">
             <Button size="sm" variant={showSettings ? "ghost" : "secondary"} aria-pressed={!showSettings}
               onClick={() => setShowSettings(false)}>片段属性</Button>
-            <Button size="sm" variant={showSettings ? "secondary" : "ghost"} aria-pressed={showSettings}
-              onClick={() => setShowSettings(true)}>节目设定</Button>
+            {settings && <Button size="sm" variant={showSettings ? "secondary" : "ghost"} aria-pressed={showSettings}
+              onClick={() => setShowSettings(true)}>节目设定</Button>}
           </div>
           <div ref={inspector} className="min-h-0 flex-1 overflow-auto">
             {showSettings ? settings : <>
@@ -358,7 +378,7 @@ export function TimelineEditor({ actions, initialDoc, settings, onChange, projec
                   </div>
                 )}
               </div>}
-              <EditInspector key={[...selected].join(",")} doc={doc} ids={selected} onCommit={commit} onSplit={split} />
+              <EditInspector key={[...selected].join(",")} doc={doc} ids={selected} onCommit={commit} onSplit={split} extracting={extracting} onExtract={sourceDoc ? undefined : extractOriginal} />
               <div className="space-y-2 px-3 pb-3 text-xs">
                 {selectedId && replaceKinds.length > 0 && (
                   replacing === selectedId ? (

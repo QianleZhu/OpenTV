@@ -6,6 +6,7 @@
 
 import type { EdgeTypes, NodeTypes } from "@xyflow/react"
 import { FileText, Image as ImageIcon, Music, ScanText, ScrollText, Video, type LucideIcon } from "lucide-react"
+import { CompositionNode } from "./composition-node"
 import { TextNode } from "./text-node"
 import { ScriptNode } from "./script-node"
 import { ImageNode, VideoNode, AudioNode } from "./media-node"
@@ -14,6 +15,7 @@ import { GroupShellNode } from "./group-nodes"
 import { FlowEdge } from "../edges/flow-edge"
 
 export const nodeTypes: NodeTypes = {
+  composition: CompositionNode,
   text: TextNode,
   script: ScriptNode,
   image: ImageNode,
