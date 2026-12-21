@@ -11,7 +11,8 @@ import {
   videoReferenceLimits,
 } from "@/lib/ai/model-registry"
 import { storageKeys } from "@/lib/storage/keys"
-import { anchorPrompt, collectAssetRefs, refUrls } from "./refs"
+import { resolveLooks } from "./looks"
+import { anchorPrompt, refUrls } from "./refs"
 import type { ScriptAsset, Shot } from "./types"
 
 /// 通用生视频参数(独立视频节点 / 分镜视频共用)
@@ -39,6 +40,7 @@ export async function generateVideo(
   onTask?: (taskId: string) => Promise<void>,
   existingTaskId?: string,
   artifactId?: string,
+  onTempUrl?: (tempUrl: string) => Promise<void>,
 ): Promise<string> {
   const gateway = getConfiguredProvider()?.gateway()
   if (!gateway) throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 API Key")
@@ -72,10 +74,11 @@ export async function generateVideo(
   // 生视频超时 30 分钟。带参考视频/参考音频时任务更慢,20 分钟会在排队高峰误杀已经在跑的任务
   const [url] = await gateway.pollTask(taskId, { timeoutMs: 1_800_000 })
   if (!url) throw new Error("生视频未返回结果")
+  await onTempUrl?.(url)
   return persistVideo(projectId, url, artifactId)
 }
 
-/// 编译分镜中的资产引用，再用选定的视频模型提交生成。
+/// 编译分镜中的资产引用（含角色造型绑定），再用选定的视频模型提交生成。
 export async function generateShotVideo(
   projectId: string,
   input: {
@@ -94,7 +97,8 @@ export async function generateShotVideo(
 
   // 先解析旧视频模型，确保提示词使用真正提交的模型的参考写法。
   const model = resolveVideoSelection(input.model, input.quality)
-  const refs = collectAssetRefs(prompt, input.assets)
+  const { refs, missing } = resolveLooks(input.shot, input.assets, prompt)
+  if (missing.length) throw new Error(`缺少造型图 ${missing.join("、")}`)
   return generateVideo(
     projectId,
     {
@@ -117,7 +121,11 @@ export async function persistVideo(projectId: string, url: string, artifactId?: 
     const res = await fetch(url)
     if (!res.ok) throw new Error("供应商素材读取失败")
     const contentType = res.headers.get("content-type") ?? "video/mp4"
+    if (artifactId && !contentType.startsWith("video/") && !contentType.includes("octet-stream")) {
+      throw new Error("供应商返回的不是视频内容")
+    }
     const body = new Uint8Array(await res.arrayBuffer())
+    if (artifactId && body.byteLength === 0) throw new Error("供应商返回空视频")
     const { uploadBuffer } = await import("@/lib/storage/upload")
     const key = storageKeys.projectAsset(projectId, `shot-${artifactId ?? crypto.randomUUID()}.mp4`)
     // 等待 OSS 写入，让异步拒绝也能走下方的临时链接兜底。

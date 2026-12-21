@@ -134,7 +134,7 @@ export async function acceptStory(projectId: string, userId: string, batch: Batc
       const rows = await tx.canvasTask.createManyAndReturn({ data: children.map(child => ({ ...child, parentTaskId: parent.id })) })
       return { parent, rows }
     })
-    for (const row of rows) void enqueueCanvas(row).catch(error => console.error("分镜等待补投", error))
+    for (const row of rows) void enqueueCanvas({ ...row, parentTaskId: parent.id }).catch(error => console.error("分镜等待补投", error))
     return parent
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {

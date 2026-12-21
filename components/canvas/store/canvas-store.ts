@@ -40,6 +40,7 @@ export type ConflictInfo = {
 
 type CanvasState = {
   tasks: Record<string, MediaTask>
+  candidates: Record<string, MediaTask[]>
   controlMedia?: (id: string, action: "cancel" | "resume" | "release") => Promise<void>
   submitMedia?: (request: { requestId: string; nodeId: string; type: string; params: object }) => Promise<void>
   userId: string
@@ -90,7 +91,7 @@ export function createCanvasStore({ projectId, projectName, initialGraph, graphV
   // 私有批次只由业务写入和持久化调度器操作，视图不订阅 Map。
   const buffer = { pending: empty() }
   return createStore<CanvasState>()((set, get) => ({
-    tasks: {}, userId, lastBatchId: lastBatchId ?? null, revision: 0, buffer, conflictInfo: null,
+    tasks: {}, candidates: {}, userId, lastBatchId: lastBatchId ?? null, revision: 0, buffer, conflictInfo: null,
     setConflictInfo: conflictInfo => set({ conflictInfo }),
     projectId, projectName, initialViewport: initialGraph.viewport,
     nodes, edges, selectedNodeIds: selection(nodes),

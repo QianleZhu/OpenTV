@@ -13,8 +13,8 @@ const options = {
   connection: { url: process.env.REDIS_URL || "redis://localhost:6379" },
 }
 
-// 两种业务共享媒体并发预算，任务来源只在 Worker 分派时使用。
-export async function enqueueCanvas(task: { id: string; attempt: number; type: string }) {
+// 两种业务共享媒体并发预算，交互单次生成优先于批量子任务。
+export async function enqueueCanvas(task: { id: string; attempt: number; type: string; parentTaskId?: string | null }) {
   const lane = task.type
   if (lane !== "image" && lane !== "video") throw new Error("不支持该画布任务")
   let queue = queues.get(lane)
@@ -23,7 +23,8 @@ export async function enqueueCanvas(task: { id: string; attempt: number; type: s
     queues.set(lane, queue)
   }
   await queue.add(lane, { source: "canvas", id: task.id, attempt: task.attempt }, {
-    jobId: `canvas-${task.id}-${task.attempt}`, removeOnComplete: 100, removeOnFail: 100, priority: 1,
+    jobId: `canvas-${task.id}-${task.attempt}`, removeOnComplete: 100, removeOnFail: 100,
+    priority: task.parentTaskId ? 2 : 1,
   })
 }
 

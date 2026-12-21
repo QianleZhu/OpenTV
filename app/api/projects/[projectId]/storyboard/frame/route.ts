@@ -7,7 +7,8 @@ import { NextResponse } from "next/server"
 import { withProjectAi } from "@/lib/credentials/route"
 import { generateAssetImage } from "@/lib/script/asset-image"
 import { IMAGE_GENERATING_WINDOW_MS, isGenerating } from "@/lib/script/generating"
-import { anchorPrompt, collectAssetRefs, refUrls } from "@/lib/script/refs"
+import { resolveLooks } from "@/lib/script/looks"
+import { anchorPrompt, refUrls } from "@/lib/script/refs"
 import { getStoryboard, patchShot } from "@/lib/script/store"
 
 export const maxDuration = 300
@@ -35,7 +36,8 @@ export const POST = withProjectAi(async (request, { projectId }) => {
   try {
     await patchShot(projectId, nodeId, shotId, { frameGeneratingAt: started, frameTaskId: null },
       { frameGeneratingAt: shot.frameGeneratingAt, frameTaskId: shot.frameTaskId })
-    const refs = collectAssetRefs(prompt, record.assets)
+    const { refs, missing } = resolveLooks(shot, record.assets, prompt)
+    if (missing.length) throw new Error(`缺少造型图 ${missing.join("、")}`)
     const frameUrl = await generateAssetImage(
       projectId,
       {

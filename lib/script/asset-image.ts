@@ -13,6 +13,7 @@ export async function generateAssetImage(
   onTask?: (taskId: string) => Promise<void>,
   existingTaskId?: string,
   artifactId?: string,
+  onTempUrl?: (tempUrl: string) => Promise<void>,
 ): Promise<string> {
   const gateway = getConfiguredProvider()?.gateway()
   if (!gateway) throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 API Key")
@@ -30,6 +31,7 @@ export async function generateAssetImage(
   await onTask?.(taskId)
   const [url] = await gateway.pollTask(taskId, { timeoutMs: 180_000 })
   if (!url) throw new Error("生图未返回结果")
+  await onTempUrl?.(url)
 
   return persistToOss(projectId, url, artifactId)
 }
@@ -41,12 +43,16 @@ export async function persistToOss(projectId: string, url: string, artifactId?: 
     const res = await fetch(url)
     if (!res.ok) throw new Error("供应商素材读取失败")
     const contentType = res.headers.get("content-type") ?? "image/png"
+    if (artifactId && !contentType.startsWith("image/") && !contentType.includes("octet-stream")) {
+      throw new Error("供应商返回的不是图片内容")
+    }
     const ext = contentType.includes("jpeg") || contentType.includes("jpg")
       ? "jpg"
       : contentType.includes("webp")
         ? "webp"
         : "png"
     const body = new Uint8Array(await res.arrayBuffer())
+    if (artifactId && body.byteLength === 0) throw new Error("供应商返回空图片")
     const { uploadBuffer } = await import("@/lib/storage/upload")
     const key = storageKeys.projectAsset(projectId, `asset-${artifactId ?? crypto.randomUUID()}.${ext}`)
     // 等待 OSS 写入，让异步拒绝也能走下方的临时链接兜底。

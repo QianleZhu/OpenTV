@@ -45,6 +45,17 @@ it.runIf(process.env.RUN_CANVAS_WORKER === "1")("双击只提交一次，恢复�
     expect(await controlTask(projectId, "other", unknown.id, "release")).toBe(false)
     expect(await controlTask(projectId, actor.id, unknown.id, "release")).toBe(true)
     expect(await controlTask(projectId, actor.id, unknown.id, "release")).toBe(false)
+    // 转存失败进入 dead_letter 时保留临时地址，恢复只补转存且不重新下单或轮询；因节点已有新图，结果保留为候选。
+    const dead = await prisma.canvasTask.create({ data: {
+      projectId, userId: actor.id, nodeId: "a", type: "image", requestId: "dead-upload",
+      input: task.input!, stage: "uploading", status: "dead_letter", providerTaskId: "existing-upload",
+      result: { tempUrl: "https://example.org/temp-upload.png" },
+    } })
+    expect(await controlTask(projectId, actor.id, dead.id, "resume")).toBe(true)
+    await vi.waitFor(async () => expect(await prisma.canvasTask.findUnique({ where: { id: dead.id } }))
+      .toMatchObject({ status: "candidate", result: { url: "https://example.org/temp-upload.png" } }), { timeout: 8000 })
+    expect(provider.createImageTask).toHaveBeenCalledTimes(1)
+    expect(provider.pollTask).toHaveBeenCalledTimes(1)
     const orphan = await prisma.canvasTask.create({ data: {
       projectId, userId: actor.id, nodeId: "a", type: "image", requestId: "orphan",
       input: task.input!, stage: "polling", status: "running", providerTaskId: "existing", heartbeatAt: new Date(0),

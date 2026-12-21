@@ -51,10 +51,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ proj
     }
     return task ? Response.json(task) : Response.json({ error: "尚未受理" }, { status: 404 })
   }
-  const active = await prisma.canvasTask.findMany({ where: { ...where, status: { in: ["queued", "running", "retrying", "uncertain"] } }, select: taskSummary })
+  const active = await prisma.canvasTask.findMany({
+    where: { ...where, status: { in: ["queued", "running", "retrying", "uncertain", "dead_letter"] } },
+    select: taskSummary,
+  })
   const recent = query.has("active") ? [] : await prisma.canvasTask.findMany({
-    where: { ...where, status: { in: ["completed", "failed", "candidate"] } },
-    select: taskSummary, orderBy: { createdAt: "desc" }, take: 30,
+    where: { ...where, status: { in: ["completed", "failed", "candidate", "cancelled"] } },
+    select: taskSummary, orderBy: { createdAt: "desc" }, take: 50,
   })
   return Response.json({ items: [...active, ...recent] })
 }

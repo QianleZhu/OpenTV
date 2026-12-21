@@ -4,6 +4,7 @@ import { z } from "zod"
 import { prisma } from "@/lib/db"
 import { enqueueCanvas } from "@/lib/workflow/tasks/queue"
 import type { Graph } from "../delta"
+import { publishTask } from "../events"
 
 // 受理时固定实际请求和上游输入，重放不因画布后续变化而改变原单。
 const params = z.object({
@@ -35,7 +36,7 @@ export function inputs(graph: Graph, nodeId: string) {
 
 export const taskSummary = {
   id: true, requestId: true, nodeId: true, type: true, status: true, stage: true, result: true,
-  providerTaskId: true, error: true, errorCode: true, createdAt: true,
+  providerTaskId: true, error: true, errorCode: true, createdAt: true, updatedAt: true,
 }
 
 // 同一请求先查回执，唯一索引同时限制并发双击。
@@ -53,7 +54,8 @@ export async function acceptTask(projectId: string, userId: string, request: Tas
       const input = { request, before: inputs(graph, nodeId) } as unknown as Prisma.InputJsonObject
       const task = await prisma.canvasTask.create({ data: { ...key, nodeId, type, input }, select: taskSummary })
       // 数据库提交即受理，Redis 暂时不可用时由 Worker 定期补投。
-      void enqueueCanvas({ ...task, attempt: 1 }).catch(error => console.error("等待补投", error))
+      void enqueueCanvas({ ...task, attempt: 1, parentTaskId: null }).catch(error => console.error("等待补投", error))
+      publishTask(projectId, task.id, nodeId, task.status)
       return task
     } catch (error) {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error
@@ -64,15 +66,23 @@ export async function acceptTask(projectId: string, userId: string, request: Tas
   return prisma.canvasTask.findUnique({ where, select: taskSummary })
 }
 
-// 队列取消与 Worker 领取互斥。恢复只轮询已有订单，未知受理结果需人工确认。
+// 队列取消与 Worker 领取互斥；运行中取消停止自动应用；恢复支持 uncertain 和 dead_letter 的已有订单。
 export async function controlTask(projectId: string, userId: string, id: string, action: "cancel" | "resume" | "release") {
   const resume = action === "resume"
+  const cancel = action === "cancel"
   const [task] = await prisma.canvasTask.updateManyAndReturn({
-    where: { id, projectId, userId, status: action === "cancel" ? "queued" : "uncertain",
-      providerTaskId: resume ? { not: null } : null },
+    where: {
+      id, projectId, userId,
+      ...(cancel
+        ? { status: { in: ["queued", "running", "retrying"] } }
+        : resume
+          ? { status: { in: ["uncertain", "dead_letter"] }, providerTaskId: { not: null } }
+          : { status: "uncertain", providerTaskId: null }),
+    },
     data: { status: resume ? "queued" : "cancelled", attempt: { increment: 1 }, error: null, errorCode: null },
-    select: { id: true, type: true, attempt: true },
+    select: { id: true, nodeId: true, type: true, attempt: true, parentTaskId: true },
   })
   if (task && resume) void enqueueCanvas(task).catch(error => console.error("等待补投", error))
+  if (task) publishTask(projectId, task.id, task.nodeId, resume ? "queued" : "cancelled")
   return !!task
 }

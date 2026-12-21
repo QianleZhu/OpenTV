@@ -47,6 +47,8 @@ function GroupShellInner({ id, data, selected }: NodeProps) {
   const tasks = useCanvasStore(s => s.tasks)
   const children = graph.getNodes().filter(n => n.parentId === id)
   const active = children.filter(n => ["queued", "running", "retrying"].includes(tasks[n.id]?.status)).length
+  const failedCount = children.filter(n => tasks[n.id]?.status === "failed").length
+  const attentionCount = children.filter(n => ["uncertain", "dead_letter"].includes(tasks[n.id]?.status)).length
 
   const preview = useRef<HTMLDialogElement>(null)
   const [previewing, setPreviewing] = useState(false)
@@ -154,7 +156,9 @@ function GroupShellInner({ id, data, selected }: NodeProps) {
               className="nodrag nowheel m-auto max-h-[70vh] w-80 overflow-y-auto rounded-xl border border-border bg-card p-5 text-sm text-ink shadow-xl backdrop:bg-black/40"
             >
               <h3 className="font-medium">生成输入已变化</h3>
-              <p className="my-2 text-xs text-muted-foreground">按原模型参数重新生成选中镜头，将消耗积分。</p>
+              <p className="my-2 text-xs text-muted-foreground">
+                共 {changes.length} 镜受影响，其余 {Math.max(0, done - changes.length)} 镜可继续复用。按原模型参数重新生成选中镜头将消耗积分。
+              </p>
               {changes.map(item => (
                 <label
                   key={item.id}
@@ -209,6 +213,9 @@ function GroupShellInner({ id, data, selected }: NodeProps) {
         <span className="text-xs font-medium text-ink">{d.title || "组"}</span>
         <span className="ml-auto text-[11px] text-muted-foreground">
           {done}/{total}
+          {active > 0 ? ` · 运行 ${active}` : ""}
+          {failedCount > 0 ? ` · 失败 ${failedCount}` : ""}
+          {attentionCount > 0 ? ` · 待核对 ${attentionCount}` : ""}
         </span>
       </div>
       {/* 分镜图/视频组壳:左侧入端点,承接「脚本 → 壳」的数据脉络线(资产组壳无边,不需要) */}

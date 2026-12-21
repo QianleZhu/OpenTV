@@ -5,16 +5,25 @@ import { runWithAiCredentials } from "@/lib/ai/credentials"
 import { ProviderTaskFailed } from "@/lib/ai/gateway"
 import { runWithBilling } from "@/lib/credits/context"
 import { resolvePlatformCredentials } from "@/lib/credentials/platform"
-import { generateAssetImage } from "@/lib/script/asset-image"
-import { generateVideo } from "@/lib/script/video"
+import { generateAssetImage, persistToOss } from "@/lib/script/asset-image"
+import { generateVideo, persistVideo } from "@/lib/script/video"
 import { enqueueCanvas } from "@/lib/workflow/tasks/queue"
 import type { Graph } from "../delta"
+import { publishTask } from "../events"
 import { submitBatch } from "../submit"
 import { adoptStory } from "./story"
 import { inputs, taskRequest } from "./store"
 
-// 已经有供应商编号时只轮询原单，已转存则直接继续回写。
-async function execute(task: CanvasTask, beforeSubmit: () => Promise<void>, record: (providerTaskId: string) => Promise<void>) {
+// 自动恢复按 5s / 15s / 45s 退避，耗尽后进入 dead_letter 等待人工核对恢复。
+const BACKOFF_MS = [5000, 15000, 45000]
+
+// 已经有供应商编号时只轮询原单，已拿到临时地址则只补转存。
+async function execute(
+  task: CanvasTask,
+  beforeSubmit: () => Promise<void>,
+  record: (providerTaskId: string) => Promise<void>,
+  recordTemp: (tempUrl: string) => Promise<void>,
+) {
   const request = taskRequest.parse((task.input as Prisma.JsonObject).request)
   const credentials = await resolvePlatformCredentials()
   if (!credentials) throw new Error("平台未配置 AI 凭证")
@@ -22,8 +31,8 @@ async function execute(task: CanvasTask, beforeSubmit: () => Promise<void>, reco
   return runWithAiCredentials(credentials, () => runWithBilling({ projectId, userId, beforeSubmit, onAccepted: record }, () => {
     const existing = task.providerTaskId ?? undefined
     return request.type === "image"
-      ? generateAssetImage(projectId, request.params, record, existing, id)
-      : generateVideo(projectId, request.params, record, existing, id)
+      ? generateAssetImage(projectId, request.params, record, existing, id, recordTemp)
+      : generateVideo(projectId, request.params, record, existing, id, recordTemp)
   }))
 }
 
@@ -59,6 +68,7 @@ export async function processCanvasTask(id: string, attempt: number) {
     where: { id, attempt, status: "queued" }, data: { status: "running", heartbeatAt: new Date(), error: null },
   })
   if (!task) return
+  publishTask(task.projectId, task.id, task.nodeId, "running")
   const where = { id, attempt, status: "running" }
   const timer = setInterval(() => {
     void tasks.updateMany({ where, data: { heartbeatAt: new Date() } }).catch(console.error)
@@ -66,7 +76,22 @@ export async function processCanvasTask(id: string, attempt: number) {
   let provider = task.providerTaskId
   let submitting = false
   try {
-    let url = (task.result as { url?: string } | null)?.url
+    const savedResult = (task.result as { url?: string; tempUrl?: string } | null) ?? null
+    let url = savedResult?.url
+    if (!url && savedResult?.tempUrl) {
+      // 上次转存失败已保留临时地址，优先只补转存，临时地址失效再回落查原单。
+      try {
+        url = task.type === "image"
+          ? await persistToOss(task.projectId, savedResult.tempUrl, task.id)
+          : await persistVideo(task.projectId, savedResult.tempUrl, task.id)
+      } catch {
+        url = undefined
+      }
+      if (url) {
+        const stored = await tasks.updateMany({ where, data: { result: { url }, stage: "stored" } })
+        if (!stored.count) return
+      }
+    }
     if (!url) {
       url = await execute(task, async () => {
         // 参数与凭证检查通过后才进入受理不明的风险区间。
@@ -78,22 +103,30 @@ export async function processCanvasTask(id: string, attempt: number) {
         provider = providerTaskId
         const saved = await tasks.updateMany({ where, data: { providerTaskId, stage: "polling" } })
         if (!saved.count) throw new Error("任务已切换执行轮次")
+      }, async tempUrl => {
+        const saved = await tasks.updateMany({ where, data: { result: { tempUrl }, stage: "uploading" } })
+        if (!saved.count) throw new Error("任务已切换执行轮次")
       })
       const stored = await tasks.updateMany({ where, data: { result: { url }, stage: "stored" } })
       if (!stored.count) return
     }
     const applied = (task.input as Prisma.JsonObject).binding ? await adoptStory(task, url) : await adopt(task, url)
-    await tasks.updateMany({ where, data: { status: applied ? "completed" : "candidate", stage: "done", errorCode: null } })
+    const finalStatus = applied ? "completed" : "candidate"
+    const updated = await tasks.updateMany({ where, data: { status: finalStatus, stage: "done", errorCode: null } })
+    if (updated.count) publishTask(task.projectId, task.id, task.nodeId, finalStatus)
   } catch (error) {
     const invalid = !submitting && !provider
     const failed = invalid || error instanceof ProviderTaskFailed
-    const retry = provider && !failed && attempt < 4
-    const status = failed ? "failed" : retry ? "retrying" : "uncertain"
-    await tasks.updateMany({ where, data: {
-      status, errorCode: invalid ? "PREPARATION_FAILED" : failed ? "PROVIDER_FAILED" : provider ? "RECONCILE" : "SUBMISSION_UNKNOWN",
+    const retry = Boolean(provider) && !failed && attempt <= BACKOFF_MS.length
+    const status = failed ? "failed" : retry ? "retrying" : provider ? "dead_letter" : "uncertain"
+    const delayMs = BACKOFF_MS[attempt - 1] ?? BACKOFF_MS[BACKOFF_MS.length - 1]
+    const updated = await tasks.updateMany({ where, data: {
+      status,
+      errorCode: invalid ? "PREPARATION_FAILED" : failed ? "PROVIDER_FAILED" : provider ? "RECONCILE" : "SUBMISSION_UNKNOWN",
       error: error instanceof Error ? error.message : "任务异常",
-      nextRetryAt: retry ? new Date(Date.now() + 15000 * attempt) : null,
+      nextRetryAt: retry ? new Date(Date.now() + delayMs) : null,
     } })
+    if (updated.count) publishTask(task.projectId, task.id, task.nodeId, status)
   } finally {
     clearInterval(timer)
   }
@@ -110,6 +143,6 @@ export async function recoverCanvasTasks() {
       { status: "retrying", nextRetryAt: { lte: new Date() } }] },
     data: { status: "queued", attempt: { increment: 1 }, nextRetryAt: null },
   })
-  const rows = await tasks.findMany({ where: { status: "queued" }, select: { id: true, type: true, attempt: true } })
+  const rows = await tasks.findMany({ where: { status: "queued" }, select: { id: true, type: true, attempt: true, parentTaskId: true } })
   for (const task of rows) await enqueueCanvas(task)
 }

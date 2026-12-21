@@ -271,8 +271,10 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
   const shot = bound && d.shotId ? record?.shots.find((s) => s.id === d.shotId) : undefined
   const busyKey = asset ? `asset:${d.assetId}` : shot ? `${kind === "image" ? "frame" : "video"}:${d.shotId}` : ""
   const task = useCanvasStore(s => s.tasks[id])
+  const nodeCandidates = useCanvasStore(s => s.candidates[id])
   const controlMedia = useCanvasStore(s => s.controlMedia)
   const submitMedia = useCanvasStore(s => s.submitMedia)
+  const [candidatesOpen, setCandidatesOpen] = useState(false)
   const genBusy = (bound && storeBusy.has(busyKey)) || localGen || (task && ["queued", "running", "retrying"].includes(task.status))
 
   const url = bound ? (asset ? asset.imageUrl : kind === "image" ? shot?.frameUrl : shot?.videoUrl) : d.url
@@ -333,7 +335,9 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
     .join("\n")
 
   // 绑定分镜/分镜图:资产图锚定(提示词引用到的资产,生成时按序作参考图)
-  const anchorRefs = bound && shot && record ? resolveLooks(shot, record.assets, promptVal).refs : []
+  const lookResolution = bound && shot && record ? resolveLooks(shot, record.assets, promptVal) : null
+  const anchorRefs = lookResolution?.refs ?? []
+  const missingLooks = lookResolution?.missing ?? []
 
   // 内置预设(仅独立图片节点——预设的产物统一是图片):提示词由预设 + 参数现场合成,
   // 输入框留给「额外补充」。老画布里的画面推演节点存的是字面提示词、没有 presetKey——
@@ -548,9 +552,10 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
     }
   }
 
-  // 带预设的节点提示词框可以是空的(「点击生成」即可),但缺输入时不给发
+  // 带预设的节点提示词框可以是空的(「点击生成」即可),但缺输入或缺少指定造型图时不给发
   const canSend =
     !refsMissing &&
+    missingLooks.length === 0 &&
     (bound
       ? !!promptVal.trim()
       : preset
@@ -943,24 +948,83 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
             <span className="text-xs">{busy ? "上传中…" : `点击上传${cfg.label}`}</span>
           </button>
         )}
-        {controlMedia && task && (task.status === "uncertain" || (task.status === "queued" && !task.providerTaskId)) && (
-          <button className="nodrag px-2 py-1 text-xs text-vermilion" onClick={() => {
-            const action = task.status === "queued" ? "cancel" : task.providerTaskId ? "resume" : "release"
-            if (action === "release" && !window.confirm("请先核对供应商订单。解除占用不会撤销已受理的订单，再次生成会产生新费用。确认解除？")) return
-            void controlMedia(task.id, action).catch(error => toast(error.message, "error"))
-          }}>
-            {task.status === "queued" ? "取消排队" : task.providerTaskId ? "继续查询原订单" : "已核对订单，解除占用"}
-          </button>
+        {controlMedia && task && (["uncertain", "dead_letter"].includes(task.status) || ["queued", "running", "retrying"].includes(task.status)) && (
+          <div className="nodrag flex flex-wrap items-center gap-2 border-t border-border/60 px-2 py-1 text-xs">
+            {["queued", "running", "retrying"].includes(task.status) && (
+              <button
+                className="text-muted-foreground hover:text-destructive"
+                onClick={() => {
+                  if (task.status !== "queued" && !window.confirm("任务已提交或正在执行，取消仅停止自动应用结果，不保证免除已产生的供应商费用。确认取消？")) return
+                  void controlMedia(task.id, "cancel").catch(error => toast(error.message, "error"))
+                }}
+              >
+                {task.status === "queued" ? "取消排队" : "取消自动应用"}
+              </button>
+            )}
+            {["uncertain", "dead_letter"].includes(task.status) && (
+              <button
+                className="text-vermilion"
+                onClick={() => {
+                  const action = task.providerTaskId ? "resume" : "release"
+                  if (action === "release" && !window.confirm("请先核对供应商订单。解除占用不会撤销已受理的订单，再次生成会产生新费用。确认解除？")) return
+                  void controlMedia(task.id, action).catch(error => toast(error.message, "error"))
+                }}
+              >
+                {task.providerTaskId ? (task.stage === "uploading" ? "继续保存素材" : "继续查询原订单") : "已核对订单，解除占用"}
+              </button>
+            )}
+          </div>
         )}
         {task?.error && !genBusy && <p className="px-2 py-1.5 text-xs text-destructive">{task.error}</p>}
-        {task?.status === "candidate" && task.result && task.result.url !== url &&
-          <button className="nodrag px-2 py-1.5 text-xs text-vermilion"
-            onClick={() => {
-              const url = task.result?.url
-              if (d.scriptNodeId && d.assetId) patchAssetData(d.scriptNodeId, d.assetId, { imageUrl: url })
-              else if (d.scriptNodeId && d.shotId) patchShotPrompt(d.scriptNodeId, d.shotId, kind === "image" ? { frameUrl: url } : { videoUrl: url })
-              else updateNodeData(id, { url })
-            }}>输入已变化，采用本次候选</button>}
+        {(() => {
+          const alternates = (nodeCandidates ?? []).filter(c => c.result?.url && c.result.url !== url)
+          if (!alternates.length) return null
+          return (
+            <div className="nodrag border-t border-border/60 px-2 py-1.5 text-xs">
+              <button
+                type="button"
+                className="text-vermilion hover:underline"
+                onClick={() => setCandidatesOpen(o => !o)}
+              >
+                {candidatesOpen ? "收起候选结果" : `查看 ${alternates.length} 个候选结果`}
+              </button>
+              {candidatesOpen && (
+                <div className="mt-2 space-y-2">
+                  {alternates.slice(0, 6).map(cand => {
+                    const candUrl = cand.result!.url
+                    return (
+                      <div key={cand.id} className="flex items-center gap-2 rounded-lg border border-border bg-background p-1.5">
+                        {kind === "video" ? (
+                          <video src={candUrl} muted className="h-10 w-16 shrink-0 rounded object-cover" />
+                        ) : (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={candUrl} alt="候选" className="h-10 w-16 shrink-0 rounded object-cover" />
+                        )}
+                        <div className="flex flex-1 items-center justify-end gap-2">
+                          <a href={candUrl} target="_blank" rel="noreferrer" className="text-muted-foreground hover:text-ink">
+                            查看
+                          </a>
+                          <button
+                            type="button"
+                            className="font-medium text-vermilion hover:underline"
+                            onClick={() => {
+                              if (d.scriptNodeId && d.assetId) patchAssetData(d.scriptNodeId, d.assetId, { imageUrl: candUrl })
+                              else if (d.scriptNodeId && d.shotId) patchShotPrompt(d.scriptNodeId, d.shotId, kind === "image" ? { frameUrl: candUrl } : { videoUrl: candUrl })
+                              else updateNodeData(id, { url: candUrl })
+                              setCandidatesOpen(false)
+                            }}
+                          >
+                            采用
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )
+        })()}
         {err && <p className="px-2 py-1.5 text-xs text-destructive">{err}</p>}
       </div>
 

@@ -37,8 +37,12 @@ export function useMediaTasks(flush: () => Promise<boolean>) {
         const { items } = await response.json() as { items: MediaTask[] }
         if (disposed || current !== revision) return
         const tasks: Record<string, MediaTask> = {}
+        const candidates: Record<string, MediaTask[]> = {}
         for (const item of items) {
           tasks[item.nodeId] ??= item
+          if ((item.status === "candidate" || item.status === "completed") && item.result?.url) {
+            (candidates[item.nodeId] ??= []).push(item)
+          }
           localStorage.removeItem(prefix + item.requestId)
         }
         const state = store.getState()
@@ -49,7 +53,7 @@ export function useMediaTasks(flush: () => Promise<boolean>) {
             changed.add(script)
           }
         }
-        store.setState({ tasks })
+        store.setState({ tasks, candidates })
         for (const script of changed) void refreshStoryboard(script)
         if (!items.some(t => ["queued", "running", "retrying"].includes(t.status))) return
       } catch {
@@ -120,9 +124,16 @@ export function useMediaTasks(flush: () => Promise<boolean>) {
     void refresh().then(recoverRequests)
     window.addEventListener("online", recoverRequests)
     window.addEventListener("online", refresh)
+    const onTaskEvent = () => void refresh()
+    let events: EventSource | undefined
+    if (typeof EventSource !== "undefined") {
+      events = new EventSource(`/api/projects/${projectId}/canvas/events`)
+      events.addEventListener("task.changed", onTaskEvent)
+    }
     return () => {
       disposed = true
       clearTimeout(timer)
+      events?.close()
       window.removeEventListener("online", refresh)
       window.removeEventListener("online", recoverRequests)
     }
