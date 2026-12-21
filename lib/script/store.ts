@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util"
+import { EditConflict, mergeFields } from "@/lib/canvas/merge-fields"
 // 脚本节点分镜生成的持久化(Storyboard 表)。服务端专用。
 // 关键:生成在服务端「分离执行」——startStoryboard 先写 running 并立即返回,
 // 生成在响应返回后继续跑并把结果写库(持久 Node 进程)。因此客户端中途离开也不丢、
@@ -37,61 +39,63 @@ export async function getStoryboard(projectId: string, nodeId: string): Promise<
   return row ? toRecord(row) : null
 }
 
-/// 追加一个资产(读-改-写,避免与整块 assets 写抢覆盖)。
+// 分镜与资产共用一行版本，竞争时只重放指定 ID 上的变化。
+async function editItem<T extends Shot | ScriptAsset>(
+  projectId: string, nodeId: string, column: "shots" | "assets", id: string,
+  action: { add: T } | { patch: Partial<T> } | { remove: true },
+): Promise<T[]> {
+  let base: T | undefined
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const row = await prisma.storyboard.findUnique({ where: { projectId_nodeId: { projectId, nodeId } } })
+    if (!row) throw new EditConflict(id, "分镜记录", null)
+    const items = (row[column] ?? []) as unknown as T[]
+    const current = items.find(item => item.id === id)
+    let next: T[]
+    if ("add" in action) {
+      if (current && isDeepStrictEqual(current, action.add)) return items
+      if (current) throw new EditConflict(id, "编号", current)
+      next = [...items, action.add]
+    } else if ("remove" in action) {
+      if (!current) return items
+      if (base && !isDeepStrictEqual(base, current)) throw new EditConflict(id, "删除", current)
+      next = items.filter(item => item.id !== id)
+    } else {
+      if (!current) throw new EditConflict(id, "目标", null)
+      // 重试始终相对首次读取计算变化，禁止改写稳定编号。
+      base ??= current
+      const merged = mergeFields(id, base, { ...base, ...action.patch, id }, current)
+      next = items.map(item => item.id === id ? merged : item)
+    }
+    base ??= current
+    // 确保连续更新也会推进版本，使旧数组无法覆盖刚提交的结果。
+    const updatedAt = new Date(Math.max(Date.now(), row.updatedAt.getTime() + 1))
+    const { count } = await prisma.storyboard.updateMany({
+      where: { id: row.id, updatedAt: row.updatedAt },
+      data: { [column]: next as unknown as Prisma.InputJsonValue, updatedAt },
+    })
+    if (count) return next
+  }
+  throw new EditConflict(id, "版本", await getStoryboard(projectId, nodeId))
+}
+
+// 按稳定编号追加资产，重复请求不产生副本。
 export async function addAsset(projectId: string, nodeId: string, asset: ScriptAsset): Promise<void> {
-  const row = await prisma.storyboard.findUnique({ where: { projectId_nodeId: { projectId, nodeId } } })
-  if (!row) throw new Error("分镜记录不存在")
-  const assets = [...((row.assets as ScriptAsset[] | null) ?? []), asset]
-  await prisma.storyboard.update({
-    where: { projectId_nodeId: { projectId, nodeId } },
-    data: { assets: assets as unknown as Prisma.InputJsonValue },
-  })
+  await editItem(projectId, nodeId, "assets", asset.id, { add: asset })
 }
 
-/// 精准更新单个分镜(读-改-写)。阶段3 合成提示词并发写回时用,避免整块 shots 抢覆盖。
-export async function patchShot(
-  projectId: string,
-  nodeId: string,
-  shotId: string,
-  patch: Partial<Shot>,
-): Promise<void> {
-  const row = await prisma.storyboard.findUnique({ where: { projectId_nodeId: { projectId, nodeId } } })
-  if (!row) throw new Error("分镜记录不存在")
-  const shots = ((row.shots as Shot[] | null) ?? []).map((s) => (s.id === shotId ? { ...s, ...patch } : s))
-  await prisma.storyboard.update({
-    where: { projectId_nodeId: { projectId, nodeId } },
-    data: { shots: shots as unknown as Prisma.InputJsonValue },
-  })
+// 合成任务仅修改对应镜头。
+export async function patchShot(projectId: string, nodeId: string, shotId: string, patch: Partial<Shot>): Promise<void> {
+  await editItem<Shot>(projectId, nodeId, "shots", shotId, { patch })
 }
 
-/// 删除一个资产(读-改-写)。
+// 删除期间资产若被编辑，交由用户重新确认。
 export async function deleteAsset(projectId: string, nodeId: string, assetId: string): Promise<void> {
-  const row = await prisma.storyboard.findUnique({ where: { projectId_nodeId: { projectId, nodeId } } })
-  if (!row) throw new Error("分镜记录不存在")
-  const assets = ((row.assets as ScriptAsset[] | null) ?? []).filter((a) => a.id !== assetId)
-  await prisma.storyboard.update({
-    where: { projectId_nodeId: { projectId, nodeId } },
-    data: { assets: assets as unknown as Prisma.InputJsonValue },
-  })
+  await editItem<ScriptAsset>(projectId, nodeId, "assets", assetId, { remove: true })
 }
 
-/// 精准更新单个资产(读-改-写,避免与整块 assets 写抢覆盖)。生图/上传/改名都走这里。
-export async function patchAsset(
-  projectId: string,
-  nodeId: string,
-  assetId: string,
-  patch: Partial<ScriptAsset>,
-): Promise<ScriptAsset[]> {
-  const row = await prisma.storyboard.findUnique({ where: { projectId_nodeId: { projectId, nodeId } } })
-  if (!row) throw new Error("分镜记录不存在")
-  const assets = ((row.assets as ScriptAsset[] | null) ?? []).map((a) =>
-    a.id === assetId ? { ...a, ...patch } : a,
-  )
-  await prisma.storyboard.update({
-    where: { projectId_nodeId: { projectId, nodeId } },
-    data: { assets: assets as unknown as Prisma.InputJsonValue },
-  })
-  return assets
+// 返回实际写入的资产列表，供工作台同步。
+export async function patchAsset(projectId: string, nodeId: string, assetId: string, patch: Partial<ScriptAsset>) {
+  return editItem<ScriptAsset>(projectId, nodeId, "assets", assetId, { patch })
 }
 
 /// 编辑落库:更新提供的字段(阶段 / 分镜 / 资产)。工作台改分镜、切阶段都走这里。

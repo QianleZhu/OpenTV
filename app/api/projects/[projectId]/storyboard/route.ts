@@ -1,3 +1,4 @@
+import { EditConflict } from "@/lib/canvas/merge-fields"
 // 脚本节点阶段1 的分镜生成(持久化任务,按 项目+节点)。
 //   POST   {nodeId, script, instruction?, model?}  → 写 running 并分离执行生成,立即返回记录
 //   GET    ?nodeId=                                 → 读当前记录(running/done/error)或 null
@@ -103,30 +104,38 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     | null
   const nodeId = body?.nodeId?.trim()
   if (!nodeId) return NextResponse.json({ error: "缺少 nodeId" }, { status: 400 })
-  // 单个分镜精准更新(组节点里改提示词等),避免与整块 shots 写抢覆盖
-  if (body?.shotId && body.shot) {
-    await patchShot(projectId, nodeId, body.shotId, body.shot)
+  try {
+    // 单个分镜精准更新(组节点里改提示词等),避免与整块 shots 写抢覆盖
+    if (body?.shotId && body.shot) {
+      await patchShot(projectId, nodeId, body.shotId, body.shot)
+      return NextResponse.json({ ok: true })
+    }
+    // 新增资产
+    if (body?.addAsset) {
+      await addAsset(projectId, nodeId, body.addAsset)
+      return NextResponse.json({ ok: true })
+    }
+    // 删除资产
+    if (body?.removeAssetId) {
+      await deleteAsset(projectId, nodeId, body.removeAssetId)
+      return NextResponse.json({ ok: true })
+    }
+    // 单个资产精准更新(改名 / 改生图提示词 / 上传图)走 patchAsset,避免与整块写抢覆盖
+    if (body?.assetId && body.asset) {
+      await patchAsset(projectId, nodeId, body.assetId, body.asset)
+      return NextResponse.json({ ok: true })
+    }
+    await patchStoryboard(projectId, nodeId, {
+      stage: typeof body?.stage === "number" ? body.stage : undefined,
+      shots: Array.isArray(body?.shots) ? body.shots : undefined,
+      assets: Array.isArray(body?.assets) ? body.assets : undefined,
+    })
     return NextResponse.json({ ok: true })
+  } catch (error) {
+    // 让工作台能保留本地输入并展示服务端的新内容。
+    if (!(error instanceof EditConflict)) throw error
+    return NextResponse.json({
+      error: error.message, id: error.id, field: error.field, latest: error.latest,
+    }, { status: 409 })
   }
-  // 新增资产
-  if (body?.addAsset) {
-    await addAsset(projectId, nodeId, body.addAsset)
-    return NextResponse.json({ ok: true })
-  }
-  // 删除资产
-  if (body?.removeAssetId) {
-    await deleteAsset(projectId, nodeId, body.removeAssetId)
-    return NextResponse.json({ ok: true })
-  }
-  // 单个资产精准更新(改名 / 改生图提示词 / 上传图)走 patchAsset,避免与整块写抢覆盖
-  if (body?.assetId && body.asset) {
-    await patchAsset(projectId, nodeId, body.assetId, body.asset)
-    return NextResponse.json({ ok: true })
-  }
-  await patchStoryboard(projectId, nodeId, {
-    stage: typeof body?.stage === "number" ? body.stage : undefined,
-    shots: Array.isArray(body?.shots) ? body.shots : undefined,
-    assets: Array.isArray(body?.assets) ? body.assets : undefined,
-  })
-  return NextResponse.json({ ok: true })
 }
