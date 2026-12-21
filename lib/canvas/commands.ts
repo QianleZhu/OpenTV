@@ -21,13 +21,14 @@ export const commands = z.strictObject({
     z.strictObject({ op: z.literal("move_node"), id, position }),
     z.strictObject({ op: z.literal("delete_node"), id }),
     z.strictObject({ op: z.literal("connect"), source: id, target: id }),
-    z.strictObject({ op: z.literal("layout"), nodes: z.array(id).min(1), direction: z.enum(["LR", "TB"]) }),
+    z.strictObject({ op: z.literal("layout"), nodes: z.array(id).min(1), direction: z.enum(["LR", "TB"]),
+      skipIds: z.array(id).optional() }),
   ])).min(1),
 })
 
 export class CommandError extends Error {
   // 索引对应原始请求中的操作位置。
-  constructor(readonly operationIndex: number, message: string) {
+  constructor(readonly operationIndex: number, message: string, readonly targetId?: string, readonly field?: string) {
     super(message)
   }
 }
@@ -38,6 +39,7 @@ export function compileCommands(graph: Graph, input: z.infer<typeof commands>,
   const nodes = new Map(graph.nodes.map(n => [n.id, n]))
   const edges = new Map(graph.edges.map(e => [e.id, e]))
   const refs = new Map<string, string>()
+  const skipped: string[] = []
   let index = 0
   // 只允许访问当前批次中尚存在的目标。
   function lookup(key: string) {
@@ -68,7 +70,7 @@ export function compileCommands(graph: Graph, input: z.infer<typeof commands>,
         refs.set(op.ref, node.id)
       } else if (op.expected) {
         for (const [key, value] of Object.entries(op.expected)) {
-          if (node.data[key] !== value) throw new CommandError(index, "字段已更新，请重新读取节点")
+          if (node.data[key] !== value) throw new CommandError(index, "字段已更新，请重新读取节点", node.id, key)
         }
       }
       const data = { ...node.data, ...op.fields }
@@ -104,8 +106,13 @@ export function compileCommands(graph: Graph, input: z.infer<typeof commands>,
       const id = crypto.randomUUID()
       edges.set(id, { id, type: "flow", source: source.id, target: target.id })
     } else if (op.op === "layout") {
+      const skip = new Set(op.skipIds ?? [])
       op.nodes.forEach((key, i) => {
         const node = editable(key)
+        if (skip.has(node.id)) {
+          skipped.push(node.id)
+          return
+        }
         nodes.set(node.id, { ...node, position: op.direction === "LR" ? { x: i * 440, y: 0 } : { x: 0, y: i * 480 } })
       })
     } else {
@@ -124,5 +131,5 @@ export function compileCommands(graph: Graph, input: z.infer<typeof commands>,
     return { upsert: [...after.values()].filter(item => !original.has(item)),
       remove: before.filter(item => !after.has(item.id)).map(item => item.id) }
   }
-  return { refs: Object.fromEntries(refs), nodes: diff(graph.nodes, nodes), edges: diff(graph.edges, edges) }
+  return { refs: Object.fromEntries(refs), skipped, nodes: diff(graph.nodes, nodes), edges: diff(graph.edges, edges) }
 }

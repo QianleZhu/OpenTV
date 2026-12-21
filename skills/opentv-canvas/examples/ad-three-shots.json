@@ -1,0 +1,56 @@
+{
+  "commandId": "ad-three-shots-001",
+  "baseVersion": null,
+  "operations": [
+    {
+      "op": "create_node",
+      "ref": "brief",
+      "type": "text",
+      "position": { "x": 0, "y": 0 },
+      "fields": {
+        "title": "15秒咖啡广告大纲",
+        "content": "第1镜(5s)：晨光咖啡馆窗边，女主端起热拿铁。\n第2镜(5s)：缓慢推近特写，拉花热气升腾，女主轻抿一口望向窗外。\n第3镜(5s)：产品特写，咖啡杯置于木桌晨光中，定格收尾。"
+      }
+    },
+    {
+      "op": "create_node",
+      "ref": "hero",
+      "type": "image",
+      "position": { "x": 0, "y": 320 },
+      "fields": { "title": "女主角定妆", "prompt": "年轻女性米色风衣，自然柔和妆容，窗边晨光侧脸，写实摄影" }
+    },
+    {
+      "op": "create_node",
+      "ref": "cafe",
+      "type": "image",
+      "position": { "x": 0, "y": 640 },
+      "fields": { "title": "咖啡馆场景", "prompt": "原木色手冲咖啡馆靠窗双人桌，清晨斜射阳光，浅景深" }
+    },
+    {
+      "op": "create_node",
+      "ref": "shot1",
+      "type": "video",
+      "position": { "x": 460, "y": 0 },
+      "fields": { "title": "第1镜 · 开场", "duration": 5, "prompt": "中景，@女主角定妆 坐在 @咖啡馆场景 窗边，双手端起陶瓷咖啡杯，镜头缓慢右移" }
+    },
+    {
+      "op": "create_node",
+      "ref": "shot2",
+      "type": "video",
+      "position": { "x": 920, "y": 0 },
+      "fields": { "title": "第2镜 · 表演", "duration": 5, "prompt": "近景推镜，@女主角定妆 在 @咖啡馆场景 轻抿一口咖啡后转头望向窗外，微风吹动发丝" }
+    },
+    {
+      "op": "create_node",
+      "ref": "shot3",
+      "type": "video",
+      "position": { "x": 1380, "y": 0 },
+      "fields": { "title": "第3镜 · 产品特写", "duration": 5, "prompt": "微距特写，@咖啡馆场景 木桌上热咖啡拉花冒着细腻白气，晨光穿过杯沿，画面平稳定格" }
+    },
+    { "op": "connect", "source": "$hero", "target": "$shot1" },
+    { "op": "connect", "source": "$cafe", "target": "$shot1" },
+    { "op": "connect", "source": "$hero", "target": "$shot2" },
+    { "op": "connect", "source": "$cafe", "target": "$shot2" },
+    { "op": "connect", "source": "$cafe", "target": "$shot3" }
+  ]
+}
