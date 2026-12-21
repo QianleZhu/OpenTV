@@ -1,5 +1,5 @@
-// 服务端按业务字段重放修改，数组、坐标和正文均作为完整值比较。
-import { isDeepStrictEqual as equal } from "node:util"
+// 按业务字段重放修改，数组、坐标和正文均作为完整值比较。
+import equal from "fast-deep-equal"
 
 export class EditConflict extends Error {
   // 携带最新目标，供调用方展示或重新编辑。

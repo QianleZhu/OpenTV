@@ -67,3 +67,12 @@ export function delta(pending: Pending): Delta {
 export function dirty(pending: Pending) {
   return Boolean(pending.nodes.items.size || pending.edges.items.size)
 }
+
+// 将重放结果恢复为可继续编辑的草稿，依据新基线判定新增和删除。
+export function restored<T extends Node | Edge>(records: T[], change: Changes<T>): Part<T> {
+  const existing = new Set(records.map(item => item.id))
+  const part: Part<T> = { items: new Map(), order: change.order }
+  for (const id of change.remove) put(part, id, true, null)
+  for (const item of change.upsert) put(part, item.id, existing.has(item.id), item)
+  return part
+}

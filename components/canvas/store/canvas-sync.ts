@@ -1,7 +1,8 @@
-import { mergeGraph } from "@/lib/canvas/delta"
+import { rebase } from "@/lib/canvas/rebase"
+import { mergeGraph, type Graph } from "@/lib/canvas/delta"
 import type { createCanvasStore } from "./canvas-store"
 import { canvasJournal, type Draft } from "./canvas-journal"
-import { append, delta, dirty, empty } from "./pending-diff"
+import { append, delta, dirty, empty, restored } from "./pending-diff"
 
 type Store = ReturnType<typeof createCanvasStore>
 type Timer = ReturnType<typeof setTimeout>
@@ -20,6 +21,8 @@ export function createCanvasSync(store: Store) {
   const { userId, projectId, buffer, setSaveStatus } = store.getState()
   const key = JSON.stringify([userId, projectId])
   const journal = canvasJournal(key)
+  const initial = store.getState()
+  let confirmed: Graph = { nodes: initial.nodes, edges: initial.edges }
   let local: Timer | undefined
   let idle: Timer | undefined
   let limit: Timer | undefined
@@ -29,7 +32,7 @@ export function createCanvasSync(store: Store) {
   let due = false
   let sending: Promise<boolean> | undefined
   let writing: Promise<void> = Promise.resolve()
-  let ack: { id: string; version: string } | undefined
+  let ack: { id: string; version: string; graph: Graph } | undefined
   let unsubscribe = () => {}
   let release = () => {}
 
@@ -49,7 +52,7 @@ export function createCanvasSync(store: Store) {
       const changes = buffer.pending
       buffer.pending = empty()
       try {
-        const draft = await journal.write(store.getState().version, changes)
+        const draft = await journal.write(store.getState().version, changes, confirmed)
         if (!dirty(draft.pending) && !draft.inFlight && !dirty(buffer.pending)) {
           cancelTimers()
           setSaveStatus("saved")
@@ -91,9 +94,39 @@ export function createCanvasSync(store: Store) {
     return false
   }
 
+  // 与本地写入共用事务顺序，远端数据不增加业务修订号。
+  async function reconcile(remote: Graph, version: string, committed: boolean) {
+    await persist()
+    const previous = store.getState()
+    const operation = writing.then(async () => {
+      const draft = await journal.reconcile(version, remote, committed)
+      const flight = draft.inFlight ? mergeGraph(remote, draft.inFlight) : remote
+      const pending = mergeGraph(flight, delta(draft.pending))
+      // 事务期间产生的输入仍留在内存，保留远端已修改的其他字段。
+      if (dirty(buffer.pending)) {
+        const { change } = rebase(previous, delta(buffer.pending), pending)
+        buffer.pending = {
+          nodes: restored(pending.nodes, change.nodes),
+          edges: restored(pending.edges, change.edges),
+        }
+      }
+      const graph = mergeGraph(pending, delta(buffer.pending))
+      const state = store.getState()
+      const selected = new Set(state.selectedNodeIds)
+      const nodes = graph.nodes.map(n => selected.has(n.id) ? { ...n, selected: true } : n)
+      confirmed = remote
+      store.setState({ nodes, edges: graph.edges, selectedNodeIds: nodes.filter(n => n.selected).map(n => n.id),
+        version, saveStatus: "pending" })
+      due = true
+    })
+    writing = operation
+    await operation
+  }
+
   // 只有已提交到 IndexedDB 的 inFlight 才能发送。
   async function drain(): Promise<boolean> {
     try {
+      let retries = 0
       do {
         due = false
         cancelTimers()
@@ -116,13 +149,34 @@ export function createCanvasSync(store: Store) {
             })
             if (response.status === 429) return backoff(response.headers.get("Retry-After"))
             if (response.status >= 500 || response.status === 408) return backoff()
+            if (response.status === 409 && retries++ < 2) {
+              const latest = await response.json().catch(() => null)
+              if (latest?.graph && latest.version) {
+                try {
+                  await reconcile(latest.graph, latest.version, false)
+                  continue
+                } catch {
+                  setSaveStatus("conflict")
+                  return false
+                }
+              }
+            }
             if (!response.ok) {
               setSaveStatus(response.status === 409 ? "conflict" : response.status === 401 ? "unauthorized" : "blocked")
               return false
             }
             const result = await response.json()
             if (!result.version || result.batchId !== inFlight.batchId) return backoff()
-            ack = { id: inFlight.batchId, version: result.version }
+            if (result.latestVersion && result.graph) {
+              try {
+                await reconcile(result.graph, result.latestVersion, true)
+                continue
+              } catch {
+                setSaveStatus("conflict")
+                return false
+              }
+            }
+            ack = { id: inFlight.batchId, version: result.version, graph: mergeGraph(confirmed, inFlight) }
           } catch {
             return backoff()
           }
@@ -130,6 +184,7 @@ export function createCanvasSync(store: Store) {
         // 确认落盘失败时保留 ack，下次仅重试本地事务。
         if (stopped) return false
         const draft = await journal.confirm(ack.id, ack.version)
+        confirmed = ack.graph
         // 重试原批会清掉旧计时器，已落盘的下一批仍须续传。
         if (dirty(draft.pending) && !limit) due = true
         const pending = dirty(draft.pending) || dirty(buffer.pending) || Boolean(limit) || due
@@ -179,6 +234,21 @@ export function createCanvasSync(store: Store) {
   async function restore(draft: Draft) {
     const state = store.getState()
     if (draft.baseVersion !== state.version) {
+      if (state.version && !draft.inFlight && draft.before) {
+        try {
+          await reconcile(confirmed, state.version, false)
+          void flush()
+        } catch {
+          setSaveStatus("conflict")
+        }
+        return
+      }
+      if (state.version && draft.inFlight && draft.flightBase && draft.inFlight.batchId !== state.lastBatchId) {
+        // 原批次可能已在更早版本提交，先用原编号查回执。
+        setSaveStatus("pending")
+        await flush()
+        return
+      }
       if (!state.version || !draft.inFlight || draft.inFlight.batchId !== state.lastBatchId) {
         setSaveStatus("conflict")
         return

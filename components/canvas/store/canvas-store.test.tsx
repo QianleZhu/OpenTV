@@ -279,3 +279,39 @@ it("同批新增删除抵消，不写网络，失焦提前保存后不重复提�
   expect(patch).toHaveBeenCalledTimes(1)
   await sync.stop()
 })
+
+it("远端移动后重放本地改词，保留选择并换用新批次号", async () => {
+  const store = createProject("replay")
+  const sync = createCanvasSync(store)
+  await sync.start()
+  const graph = { nodes: [{ id: "n", position: { x: 5, y: 9 }, data: {} }], edges: [] }
+  const patch = vi.fn().mockResolvedValueOnce(Response.json({ graph, version: "v2" }, { status: 409 }))
+    .mockImplementationOnce((_, req) => Response.json({ batchId: JSON.parse(req.body).batchId, version: "v3" }))
+  vi.stubGlobal("fetch", patch)
+  store.getState().graph.updateNodeData("n", { prompt: "近景" })
+  expect(await sync.flush()).toBe(true)
+  const [first, second] = patch.mock.calls.map(call => JSON.parse(call[1].body))
+  expect(first.batchId).not.toBe(second.batchId)
+  expect(second).toMatchObject({ baseVersion: "v2", nodes: { upsert: [{ position: { x: 5, y: 9 }, data: { prompt: "近景" } }] } })
+  expect(store.getState()).toMatchObject({ version: "v3", selectedNodeIds: ["n"] })
+  await sync.stop()
+})
+
+it("历史回执使用最新图，只补交在途期间的标题", async () => {
+  const store = createProject("receipt")
+  const sync = createCanvasSync(store)
+  await sync.start()
+  const graph = { nodes: [{ id: "n", position: { x: 5, y: 9 }, data: { prompt: "近景" } }], edges: [] }
+  const patch = vi.fn().mockImplementationOnce((_, req) => {
+    store.getState().graph.updateNodeData("n", { title: "镜头" })
+    return Response.json({ batchId: JSON.parse(req.body).batchId, version: "v2", latestVersion: "v3", graph })
+  }).mockImplementationOnce((_, req) => Response.json({ batchId: JSON.parse(req.body).batchId, version: "v4" }))
+  vi.stubGlobal("fetch", patch)
+  store.getState().graph.updateNodeData("n", { prompt: "近景" })
+  expect(await sync.flush()).toBe(true)
+  expect(JSON.parse(patch.mock.calls[1][1].body)).toMatchObject({
+    baseVersion: "v3", nodes: { upsert: [{ position: { x: 5, y: 9 }, data: { title: "镜头", prompt: "近景" } }] },
+  })
+  expect(store.getState().version).toBe("v4")
+  await sync.stop()
+})
