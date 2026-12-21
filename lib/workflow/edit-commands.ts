@@ -274,6 +274,76 @@ export function insertClip(doc: EditDoc, trackId: string, incoming: EditClip): E
   return { ...doc, tracks: doc.tracks.map((row) => row === track ? setClips(row, [...row.clips, { ...incoming, startFrame }]) : row) }
 }
 
+// 主轨重排：交换主画面轨上相邻片段并同步关联原声，其他轨道保持不变。
+export function reorderMainClip(doc: EditDoc, id: string, direction: -1 | 1): EditDoc {
+  const track = doc.tracks.find(row => row.id === doc.magneticTrackId && row.kind === "visual")
+  if (!track || track.kind !== "visual") return doc
+  const ordered = [...track.clips].sort((a, b) => a.startFrame - b.startFrame)
+  const index = ordered.findIndex(c => c.id === id)
+  const target = index + direction
+  if (index < 0 || target < 0 || target >= ordered.length) return doc
+  const nextOrder = ordered.slice()
+  const [moved] = nextOrder.splice(index, 1)
+  nextOrder.splice(target, 0, moved)
+  let cursor = 0
+  const repacked = nextOrder.map(clip => {
+    const updated = { ...clip, startFrame: cursor }
+    cursor += clip.durationInFrames
+    return updated
+  })
+  const nextDoc: EditDoc = {
+    ...doc,
+    tracks: doc.tracks.map(row => row === track ? setClips(row, repacked) : row),
+  }
+  return syncOriginals(nextDoc)
+}
+
+// 用新版本视频替换片段：保留位置、音量、裁剪与适配；新素材过短时先压缩取用范围并合拢主轨；支持保留或同步替换已分离原声。
+export function replaceVideoSource(
+  doc: EditDoc,
+  id: string,
+  nextUrl: string,
+  nextFrames: number,
+  nextName?: string,
+  audioMode: "keep" | "replace" = "keep",
+  nextAudioUrl?: string,
+): EditDoc {
+  const entry = findClip(doc, id)
+  if (!entry || entry.clip.kind !== "video" || nextFrames < 1) return doc
+  const clip = entry.clip
+  const sourceInFrame = Math.min(clip.sourceInFrame, Math.max(0, nextFrames - 1))
+  const maxDuration = Math.max(1, nextFrames - sourceInFrame)
+  const durationInFrames = Math.min(clip.durationInFrames, maxDuration)
+  const shift = durationInFrames - clip.durationInFrames
+  const ripple = entry.track.id === doc.magneticTrackId && shift !== 0
+  const pair = originalAudio(doc, id)
+  const updated = mapClips(doc, current => {
+    if (current.id === id && current.kind === "video") {
+      return {
+        ...current,
+        asset: { url: nextUrl, name: nextName ?? current.asset.name },
+        sourceInFrame,
+        sourceFrames: nextFrames,
+        durationInFrames,
+      }
+    }
+    if (ripple && entry.track.clips.some(item => item.id === current.id) && current.startFrame > clip.startFrame) {
+      return { ...current, startFrame: Math.max(0, current.startFrame + shift) }
+    }
+    if (pair && current.id === pair.id && current.kind === "audio" && audioMode === "replace" && nextAudioUrl) {
+      return {
+        ...current,
+        asset: { url: nextAudioUrl, name: (nextName ?? clip.asset.name) + " 原声" },
+        sourceInFrame,
+        sourceFrames: nextFrames,
+        durationInFrames,
+      }
+    }
+    return current
+  })
+  return syncOriginals(updated)
+}
+
 // 替换沿用目标片段的身份、轨道位置和时长。
 export function replaceClip(doc: EditDoc, id: string, incoming: EditClip): EditDoc {
   const entry = findClip(doc, id)

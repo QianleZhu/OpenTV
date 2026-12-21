@@ -8,7 +8,7 @@ import type { PlayerRef } from "@remotion/player"
 import { Expand, ListPlus, Magnet, Minus, Pause, Play, Plus, Redo2, Scissors, SkipBack, SkipForward, Trash2, Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useToast } from "@/components/ui/toast"
-import { separateAudio, updateClip, applyGeneratedAudio, addVisualTrack, deleteClips, findClip, insertClip, replaceClip, splitClips } from "@/lib/workflow/edit-commands"
+import { separateAudio, originalAudio, updateClip, applyGeneratedAudio, addVisualTrack, deleteClips, findClip, insertClip, replaceClip, splitClips } from "@/lib/workflow/edit-commands"
 import { clipEnd, editDuration, type EditClip, type EditDoc } from "@/lib/workflow/edit-schema"
 import type { VideoDoc } from "@/lib/video-dsl/schema"
 import type { EditCandidate, SubtitleProposal } from "@/lib/workflow/edit-candidate"
@@ -25,10 +25,12 @@ const Player = dynamic(() => import("./edit-player"), {
 export type TimelineEditorActions = {
   applySubtitle: (proposal: SubtitleProposal) => void
   openCandidates: (items: EditCandidate[]) => void
+  commitDoc: (change: (doc: EditDoc) => EditDoc) => void
+  insertMedia: (kind: MediaKind, url: string, name: string) => Promise<void>
 }
 
 // 编辑器将已完成的命令交给上层保存，候选稿仅更新当前显示。
-export function TimelineEditor({ actions, initialDoc, settings, onChange, projectId, sourceDoc, onSelectClip, assetMount }: {
+export function TimelineEditor({ actions, initialDoc, settings, onChange, projectId, sourceDoc, onSelectClip, assetMount, inspectorExtra }: {
   actions: Ref<TimelineEditorActions>
   initialDoc: EditDoc
   settings: ReactNode
@@ -37,6 +39,7 @@ export function TimelineEditor({ actions, initialDoc, settings, onChange, projec
   sourceDoc?: VideoDoc
   onSelectClip: (id: string | undefined) => void
   assetMount: HTMLElement | null
+  inspectorExtra?: ReactNode
 }) {
   const [doc, setDoc] = useState(initialDoc)
   const [draft, setDraft] = useState<EditDoc | null>(null)
@@ -58,6 +61,7 @@ export function TimelineEditor({ actions, initialDoc, settings, onChange, projec
   const [reading, setReading] = useState(false)
   const latestDoc = useRef(initialDoc)
   const [extracting, setExtracting] = useState(false)
+  const [clipMenu, setClipMenu] = useState<{ id: string; x: number; y: number } | null>(null)
 
   // 提取期间允许继续编辑，回写时核对素材地址并使用最新入点。
   async function extractOriginal(id: string, videoUrl: string) {
@@ -278,7 +282,12 @@ export function TimelineEditor({ actions, initialDoc, settings, onChange, projec
     }
     commit(updateClip(doc, target.id, clip => clip.kind === "subtitle" ? { ...clip, text: proposal.text } : clip))
   }
-  useImperativeHandle(actions, () => ({ applySubtitle, openCandidates }))
+  useImperativeHandle(actions, () => ({
+    applySubtitle,
+    openCandidates,
+    commitDoc: (change: (current: EditDoc) => EditDoc) => commit(change(latestDoc.current)),
+    insertMedia: (kind: MediaKind, url: string, name: string) => pick(kind, url, name),
+  }))
 
   const readyCandidate = candidateDoc !== doc
   const mediaKinds: MediaKind[] = track?.kind === "visual" ? ["image", "video"]
@@ -378,6 +387,7 @@ export function TimelineEditor({ actions, initialDoc, settings, onChange, projec
                   </div>
                 )}
               </div>}
+              {inspectorExtra}
               <EditInspector key={[...selected].join(",")} doc={doc} ids={selected} onCommit={commit} onSplit={split} extracting={extracting} onExtract={sourceDoc ? undefined : extractOriginal} />
               <div className="space-y-2 px-3 pb-3 text-xs">
                 {selectedId && replaceKinds.length > 0 && (
@@ -433,8 +443,60 @@ export function TimelineEditor({ actions, initialDoc, settings, onChange, projec
           {!assetMount && assets}
         </div>
         <EditTimeline doc={doc} shown={draft ?? doc} frame={shownFrame} scale={scale} snap={snap} selected={selected}
-          activeTrack={activeTrack} onTrack={setActiveTrack} onSelect={select} onSeek={seek} onDraft={setDraft} onCommit={commit} />
+          activeTrack={activeTrack} onTrack={setActiveTrack} onSelect={select} onSeek={seek} onDraft={setDraft} onCommit={commit}
+          onClipContextMenu={(id, x, y) => setClipMenu({ id, x, y })} />
       </section>
+      {clipMenu && (() => {
+        const target = findClip(doc, clipMenu.id)?.clip
+        if (!target) return null
+        const pair = originalAudio(doc, target.id)
+        return (
+          <>
+            <div className="fixed inset-0 z-40" onClick={() => setClipMenu(null)} onContextMenu={e => { e.preventDefault(); setClipMenu(null) }} />
+            <div
+              className="fixed z-50 w-44 rounded-xl border border-border bg-card p-1 text-xs text-ink shadow-xl"
+              style={{ left: clipMenu.x, top: clipMenu.y }}
+            >
+              {!sourceDoc && target.kind === "video" && !pair && (
+                <button
+                  type="button"
+                  disabled={extracting}
+                  onClick={() => { setClipMenu(null); void extractOriginal(target.id, target.asset.url) }}
+                  className="flex w-full rounded-lg px-3 py-1.5 text-left hover:bg-accent disabled:opacity-50"
+                >
+                  {extracting ? "提取音轨中…" : "分离音频"}
+                </button>
+              )}
+              {pair && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClipMenu(null)
+                    commit(updateClip(doc, pair.id, c => c.kind === "audio" ? { ...c, videoId: undefined } : c))
+                  }}
+                  className="flex w-full rounded-lg px-3 py-1.5 text-left hover:bg-accent"
+                >
+                  解除原声关联
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => { setClipMenu(null); split() }}
+                className="flex w-full rounded-lg px-3 py-1.5 text-left hover:bg-accent"
+              >
+                在播放头分割
+              </button>
+              <button
+                type="button"
+                onClick={() => { setClipMenu(null); commit(deleteClips(doc, new Set([target.id]), true)) }}
+                className="flex w-full rounded-lg px-3 py-1.5 text-left text-destructive hover:bg-accent"
+              >
+                删除并合缝
+              </button>
+            </div>
+          </>
+        )
+      })()}
       {assetMount && createPortal(assets || <p className="text-xs text-muted-foreground">选择画面、人声或背景音乐轨后添加素材</p>, assetMount)}
     </div>
   )

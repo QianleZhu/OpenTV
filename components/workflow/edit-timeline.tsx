@@ -45,10 +45,11 @@ type Props = {
   onSeek: (frame: number, final?: boolean) => void
   onDraft: (doc: EditDoc | null) => void
   onCommit: (doc: EditDoc) => void
+  onClipContextMenu?: (id: string, x: number, y: number) => void
 }
 
 // 捕获指针，让横向多选和跨轨拖动都能沿着同一手势提交。
-export function EditTimeline({ doc, shown, frame, scale, snap, selected, activeTrack, onTrack, onSelect, onSeek, onDraft, onCommit }: Props) {
+export function EditTimeline({ doc, shown, frame, scale, snap, selected, activeTrack, onTrack, onSelect, onSeek, onDraft, onCommit, onClipContextMenu }: Props) {
   const area = useRef<HTMLDivElement>(null)
   const rulerDrag = useRef(false)
   const drag = useRef<{
@@ -167,6 +168,13 @@ export function EditTimeline({ doc, shown, frame, scale, snap, selected, activeT
                       <Button title={name} aria-pressed={isSelected} aria-label={name} variant="ghost" size="xs"
                         className="absolute inset-0 h-full w-full cursor-grab touch-none flex-col items-start justify-start gap-0 overflow-hidden rounded-none px-1.5 hover:bg-vermilion/10"
                         data-edit-clip={clip.id}
+                        onContextMenu={(event) => {
+                          if (!onClipContextMenu) return
+                          event.preventDefault()
+                          onSelect(new Set([clip.id]))
+                          onTrack(track.id)
+                          onClipContextMenu(clip.id, event.clientX, event.clientY)
+                        }}
                         onClick={(event) => {
                           if (event.detail === 0) {
                             onSelect(new Set([clip.id]))

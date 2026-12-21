@@ -1,11 +1,10 @@
 "use client"
 
 // 属性区提供精确帧数和位置调整，表单控件沿用 Base UI。
-import { originalAudio } from "@/lib/workflow/edit-commands"
 import { Input } from "@base-ui/react/input"
 import { Button } from "@/components/ui/button"
 import { clipEnd, type EditClip, type EditDoc } from "@/lib/workflow/edit-schema"
-import { findClip, linkedVoice, moveClips, trimClip, updateClip } from "@/lib/workflow/edit-commands"
+import { findClip, linkedVoice, moveClips, originalAudio, reorderMainClip, trimClip, updateClip } from "@/lib/workflow/edit-commands"
 import { clipLabel, timecode } from "./edit-timeline"
 
 const field = "h-8 w-full appearance-none rounded-md border border-border bg-background px-2.5 text-xs focus-visible:outline-2 focus-visible:outline-ring"
@@ -84,6 +83,12 @@ export function EditInspector({ doc, ids, onCommit, onSplit, onExtract, extracti
               }}
               onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur() }} />
           </label>
+        )}
+        {selection.length === 1 && selection[0].track.id === doc.magneticTrackId && (
+          <div className="flex items-center gap-2">
+            <Button size="xs" variant="outline" onClick={() => onCommit(reorderMainClip(doc, item.id, -1))}>主轨前移</Button>
+            <Button size="xs" variant="outline" onClick={() => onCommit(reorderMainClip(doc, item.id, 1))}>主轨后移</Button>
+          </div>
         )}
         {original && <Button size="sm" variant="outline" onClick={() => onCommit(updateClip(doc, original.id,
           c => c.kind === "audio" ? { ...c, videoId: undefined } : c))}>解除原声关联</Button>}
