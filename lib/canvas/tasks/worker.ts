@@ -10,6 +10,7 @@ import { generateVideo } from "@/lib/script/video"
 import { enqueueCanvas } from "@/lib/workflow/tasks/queue"
 import type { Graph } from "../delta"
 import { submitBatch } from "../submit"
+import { adoptStory } from "./story"
 import { inputs, taskRequest } from "./store"
 
 // 已经有供应商编号时只轮询原单，已转存则直接继续回写。
@@ -76,7 +77,7 @@ export async function processCanvasTask(id: string, attempt: number) {
       const stored = await tasks.updateMany({ where, data: { result: { url }, stage: "stored" } })
       if (!stored.count) return
     }
-    const applied = await adopt(task, url)
+    const applied = (task.input as Prisma.JsonObject).binding ? await adoptStory(task, url) : await adopt(task, url)
     await tasks.updateMany({ where, data: { status: applied ? "completed" : "candidate", stage: "done", errorCode: null } })
   } catch (error) {
     const failed = error instanceof ProviderTaskFailed

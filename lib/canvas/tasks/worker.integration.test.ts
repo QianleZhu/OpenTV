@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest"
 import { prisma } from "@/lib/db"
 import { startWorkers, closeQueues } from "@/lib/workflow/tasks/queue"
+import { acceptStory } from "./story"
 import { acceptTask } from "./store"
 import { recoverCanvasTasks } from "./worker"
 
@@ -46,6 +47,21 @@ it.runIf(process.env.RUN_CANVAS_WORKER === "1")("双击只提交一次，恢复�
     expect(provider.createImageTask).toHaveBeenCalledTimes(1)
     expect(provider.pollTask).toHaveBeenLastCalledWith("existing", expect.anything())
     expect((await prisma.canvas.findUniqueOrThrow({ where: { projectId } })).graph).toEqual(graph)
+    // 浏览器只发一次整组请求，后续十二镜由 Worker 独立领取和写回。
+    const shots = Array.from({ length: 12 }, (_, i) => ({ id: String(i), imagePrompt: "镜头" + i }))
+    await prisma.storyboard.create({ data: { projectId, nodeId: "script", story: "测试", shots, assets: [] } })
+    const nodes = shots.map(s => ({ ...node, id: "n" + s.id, parentId: "group", data: { shotId: s.id, scriptNodeId: "script" } }))
+    const group = { ...node, id: "group", type: "shotGroup", data: { scriptNodeId: "script" } }
+    await prisma.canvas.update({ where: { projectId }, data: { graph: { nodes: [group, ...nodes], edges: [] } } })
+    const batch = { type: "storyboard" as const, nodeId: group.id, requestId: "group", params: { targets: nodes.map(n => n.id) } }
+    const parent = await acceptStory(projectId, actor.id, batch)
+    expect((await acceptStory(projectId, actor.id, batch))?.id).toBe(parent?.id)
+    await vi.waitFor(async () => {
+      expect(await prisma.canvasTask.count({ where: { parentTaskId: parent!.id, status: "completed" } })).toBe(12)
+    }, { timeout: 6000 })
+    const story = await prisma.storyboard.findFirstOrThrow({ where: { projectId } })
+    expect(story.shots).toEqual(shots.map(s => ({ ...s, frameUrl: "https://example.org/new.png" })))
+    expect(provider.createImageTask).toHaveBeenCalledTimes(13)
   } finally {
     await Promise.all(workers.map(worker => worker.close()))
     await closeQueues()

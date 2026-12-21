@@ -1,5 +1,6 @@
 "use client"
 
+import { CharacterLooks, ShotLooks } from "./character-looks"
 import { ComposeVideo } from "./compose-video"
 
 // 统一媒体节点:图片(AI 生图/上传)/ 视频(AI 生视频/上传)/ 音频(上传)。
@@ -80,6 +81,7 @@ import {
   videoQualities,
   videoSupportsAudio,
 } from "@/lib/ai/model-registry"
+import { resolveLooks } from "@/lib/script/looks"
 import { anchorPrompt, collectAssetRefs, handwrittenRefTokens, refUrls, withAudioAnchor } from "@/lib/script/refs"
 import {
   buildPresetPrompt,
@@ -99,8 +101,6 @@ import { HighlightArea } from "./highlight-area"
 import { MediaLightbox } from "./media-lightbox"
 import { ImageAnnotator } from "./image-annotator"
 import {
-  generateAssetMedia,
-  generateShotMedia,
   patchAssetData,
   patchShotPrompt,
   useStoryboard,
@@ -272,7 +272,7 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
   const busyKey = asset ? `asset:${d.assetId}` : shot ? `${kind === "image" ? "frame" : "video"}:${d.shotId}` : ""
   const task = useCanvasStore(s => s.tasks[id])
   const submitMedia = useCanvasStore(s => s.submitMedia)
-  const genBusy = bound ? storeBusy.has(busyKey) : localGen || (task && ["queued", "running", "retrying"].includes(task.status))
+  const genBusy = (bound && storeBusy.has(busyKey)) || localGen || (task && ["queued", "running", "retrying"].includes(task.status))
 
   const url = bound ? (asset ? asset.imageUrl : kind === "image" ? shot?.frameUrl : shot?.videoUrl) : d.url
   const promptVal = bound
@@ -332,7 +332,7 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
     .join("\n")
 
   // 绑定分镜/分镜图:资产图锚定(提示词引用到的资产,生成时按序作参考图)
-  const anchorRefs = bound && shot && record ? collectAssetRefs(promptVal, record.assets) : []
+  const anchorRefs = bound && shot && record ? resolveLooks(shot, record.assets, promptVal).refs : []
 
   // 内置预设(仅独立图片节点——预设的产物统一是图片):提示词由预设 + 参数现场合成,
   // 输入框留给「额外补充」。老画布里的画面推演节点存的是字面提示词、没有 presetKey——
@@ -432,27 +432,14 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
     setErr(null)
     try {
       if (bound && d.scriptNodeId) {
-        // 绑定实体:走 storyboard 可持久生成(服务端写回记录,离开不丢)
-        if (asset && d.assetId) {
-          await generateAssetMedia(d.scriptNodeId, d.assetId, {
-            model: imageModel, size: d.aspectRatio ?? "16:9", resolution,
-          })
-        } else if (shot && d.shotId) {
-          await generateShotMedia(
-            d.scriptNodeId,
-            kind === "image" ? "frame" : "video",
-            d.shotId,
-            kind === "image"
-              ? { model: imageModel, size: d.aspectRatio ?? "16:9", resolution }
-              : {
-                  model: videoModel,
-                  durationSec: duration,
-                  aspectRatio,
-                  quality,
-                  ...(audioSupported ? { generateAudio: d.audio ?? true } : {}),
-                },
-          )
-        }
+        // 绑定节点和整组使用同一受理接口，由服务端读取已保存的镜头与造型。
+        if (!submitMedia) throw new Error("任务队列尚未就绪")
+        setLocalGen(true)
+        await submitMedia({ requestId: uid(), nodeId: id, type: "storyboard",
+          params: kind === "image" ? { targets: [id], model: imageModel, aspectRatio: d.aspectRatio ?? "16:9", resolution }
+            : { targets: [id], model: videoModel, durationSec: duration, aspectRatio, quality,
+              ...(audioSupported ? { generateAudio: d.audio ?? true } : {}) },
+        })
         return
       }
       // 抽帧宫格:不调模型,走 ffmpeg 抽帧 + sharp 拼格
@@ -958,7 +945,12 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
         {task?.error && !genBusy && <p className="px-2 py-1.5 text-xs text-destructive">{task.error}</p>}
         {task?.status === "candidate" && task.result && task.result.url !== url &&
           <button className="nodrag px-2 py-1.5 text-xs text-vermilion"
-            onClick={() => updateNodeData(id, { url: task.result?.url })}>输入已变化，采用本次候选</button>}
+            onClick={() => {
+              const url = task.result?.url
+              if (d.scriptNodeId && d.assetId) patchAssetData(d.scriptNodeId, d.assetId, { imageUrl: url })
+              else if (d.scriptNodeId && d.shotId) patchShotPrompt(d.scriptNodeId, d.shotId, kind === "image" ? { frameUrl: url } : { videoUrl: url })
+              else updateNodeData(id, { url })
+            }}>输入已变化，采用本次候选</button>}
         {err && <p className="px-2 py-1.5 text-xs text-destructive">{err}</p>}
       </div>
 
@@ -1057,6 +1049,8 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
               </div>
             )}
 
+            {asset?.kind === "character" && d.scriptNodeId && <CharacterLooks asset={asset} script={d.scriptNodeId} />}
+            {shot && record && d.scriptNodeId && <ShotLooks script={d.scriptNodeId} shot={shot} assets={record.assets} prompt={promptVal} />}
             {/* 参考图:绑定 → 资产图锚定;独立 → 连线进来的图片节点。
                 抽帧类预设不吃参考图(源是视频),连进来也用不上,不显示免得以为有用 */}
             {!promptless && (anchorRefs.length > 0 || edgeRefs.length > 0) && (

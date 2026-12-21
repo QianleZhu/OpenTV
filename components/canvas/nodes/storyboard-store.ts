@@ -65,7 +65,7 @@ function notify(e: Entry) {
   for (const l of e.listeners) l()
 }
 
-async function refresh(scriptNodeId: string): Promise<void> {
+export async function refresh(scriptNodeId: string): Promise<void> {
   const e = entries.get(scriptNodeId)
   if (!e) return
   try {

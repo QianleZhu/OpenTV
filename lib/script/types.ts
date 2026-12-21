@@ -20,7 +20,18 @@ export const SHOT_SIZES = [
 export type ShotSize = (typeof SHOT_SIZES)[number]
 
 /// 资产:人物 / 场景 / 道具。name 是规范名(镜头描述里逐字引用 + 高亮),后续据此生成定妆/场景图。
+// 角色身份下保留多套造型，每套造型可以独立选图或由镜头固定旧版。
+export type Appearance = {
+  id: string
+  name: string
+  selectedId: string
+  versions: { id: string; url: string }[]
+}
+
 export type ScriptAsset = {
+  appearances?: Appearance[]
+  defaultAppearanceId?: string
+  sceneAppearances?: Record<string, string>
   id: string
   kind: AssetKind
   name: string
@@ -39,6 +50,8 @@ export type ScriptAsset = {
 /// 分镜:一条镜头(与工作台表格列对应)。最终提示词在阶段3 合成(两段:分镜图 + 视频运动)。
 /// duration 受 Seedance 约束:4–15 秒;段内更细的动作切换写进 videoPrompt 的时间分段。
 export type Shot = {
+  sceneId?: string
+  characters?: { characterId: string; appearanceId: string; versionId?: string }[]
   id: string
   duration?: number // 秒(4–15,Seedance 约束)
   scene?: string // 画面描述

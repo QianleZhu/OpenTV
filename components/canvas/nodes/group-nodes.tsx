@@ -13,7 +13,8 @@ import { useToast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
 import { useCanvasStore } from "../canvas-context"
 import { NodePorts } from "./node-ports"
-import { generateShotMedia, useStoryboard } from "./storyboard-store"
+import { uid } from "@/lib/uid"
+import { useStoryboard } from "./storyboard-store"
 
 type ShellData = { scriptNodeId?: string; kind?: "frames" | "videos"; title?: string }
 
@@ -41,17 +42,27 @@ function GroupShellInner({ id, data, selected }: NodeProps) {
         : (record?.assets ?? []).filter((a) => a.imageUrl).length
   const total = kind ? shots.length : (record?.assets ?? []).length
 
+  const graph = useCanvasStore(s => s.graph)
+  const submit = useCanvasStore(s => s.submitMedia)
+  const tasks = useCanvasStore(s => s.tasks)
+  const children = graph.getNodes().filter(n => n.parentId === id)
+  const active = children.filter(n => ["queued", "running", "retrying"].includes(tasks[n.id]?.status)).length
+
+  // 按镜号一次提交整组，受理成功后不依赖页面生命周期。
   const batchAll = async () => {
     if (!d.scriptNodeId || !kind) return
     setBatching(true)
     try {
-      for (const s of missing) {
-        try {
-          await generateShotMedia(d.scriptNodeId, kind === "frames" ? "frame" : "video", s.id)
-        } catch {
-          /* 单格失败跳过继续 */
-        }
-      }
+      if (!submit) throw new Error("任务队列尚未就绪")
+      const targets = missing.map(shot => {
+        const child = children.find(n => n.data.shotId === shot.id)
+        if (!child) throw new Error("未找到分镜节点 " + shot.id)
+        return child.id
+      })
+      await submit({ type: "storyboard", requestId: uid(), nodeId: id, params: { targets } })
+      toast("已受理 " + targets.length + " 个镜头", "success")
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "整组提交失败", "error")
     } finally {
       setBatching(false)
     }
@@ -101,11 +112,11 @@ function GroupShellInner({ id, data, selected }: NodeProps) {
           <div className="flex items-center gap-1 rounded-xl border border-border bg-card p-1 shadow-lg">
             <button
               onClick={() => void batchAll()}
-              disabled={batching || busy.size > 0 || missing.length === 0}
+              disabled={batching || active > 0 || busy.size > 0 || missing.length === 0}
               className="flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-ink transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
             >
               {batching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-              {batching ? "整组生成中…" : `整组生成(${missing.length})`}
+              {batching ? "确认受理中…" : active ? `处理中 ${active} 镜` : `整组生成(${missing.length})`}
             </button>
             {kind === "videos" && <ComposeVideo label="一键合成" ids={[id]} sources={shots.map((shot, i) => ({
               name: "第 " + (i + 1) + " 镜", url: shot.videoUrl, originId: JSON.stringify([d.scriptNodeId, shot.id]),

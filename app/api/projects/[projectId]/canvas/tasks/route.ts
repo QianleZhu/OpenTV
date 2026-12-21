@@ -1,3 +1,4 @@
+import { acceptStory, storyBatch } from "@/lib/canvas/tasks/story"
 import { prisma } from "@/lib/db"
 import { withProjectAi } from "@/lib/credentials/route"
 import { requireProjectAccess } from "@/lib/projects/access"
@@ -5,9 +6,16 @@ import { acceptTask, taskRequest, taskSummary } from "@/lib/canvas/tasks/store"
 
 // 仅受理用户明确发出的媒体生成请求。
 export const POST = withProjectAi(async (request, { projectId, session }) => {
-  const parsed = taskRequest.safeParse(await request.json().catch(() => null))
+  const parsed = taskRequest.or(storyBatch).safeParse(await request.json().catch(() => null))
   if (!parsed.success) return Response.json({ error: "生成参数不完整" }, { status: 400 })
-  const task = await acceptTask(projectId, session.user.id, parsed.data)
+  let task
+  try {
+    task = parsed.data.type === "storyboard"
+      ? await acceptStory(projectId, session.user.id, parsed.data)
+      : await acceptTask(projectId, session.user.id, parsed.data)
+  } catch (error) {
+    return Response.json({ error: error instanceof Error ? error.message : "分镜受理失败" }, { status: 400 })
+  }
   if (!task) return Response.json({ error: "目标已变化或已有活动任务，请刷新任务列表" }, { status: 409 })
   return Response.json({ ...task, taskId: task.id }, { status: 202 })
 })
@@ -22,6 +30,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ proj
   const where = { projectId, userId: gate.session.user.id }
   if (requestId) {
     const task = await prisma.canvasTask.findFirst({ where: { ...where, requestId }, select: taskSummary })
+    if (task?.type === "batch") {
+      const items = await prisma.canvasTask.findMany({ where: { ...where, parentTaskId: task.id }, select: taskSummary })
+      return Response.json({ ...task, items })
+    }
     return task ? Response.json(task) : Response.json({ error: "尚未受理" }, { status: 404 })
   }
   const active = await prisma.canvasTask.findMany({ where: { ...where, status: { in: ["queued", "running", "retrying", "uncertain"] } }, select: taskSummary })

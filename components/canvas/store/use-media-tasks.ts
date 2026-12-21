@@ -1,4 +1,5 @@
 import { useEffect } from "react"
+import { refresh as refreshStoryboard } from "../nodes/storyboard-store"
 import { useCanvasApi } from "../canvas-context"
 
 export type MediaTask = {
@@ -39,7 +40,16 @@ export function useMediaTasks(flush: () => Promise<boolean>) {
           tasks[item.nodeId] ??= item
           localStorage.removeItem(prefix + item.requestId)
         }
+        const state = store.getState()
+        const changed = new Set<string>()
+        for (const task of Object.values(tasks)) {
+          const script = state.graph.getNode(task.nodeId)?.data.scriptNodeId
+          if (typeof script === "string" && task.status === "completed" && state.tasks[task.nodeId]?.status !== "completed") {
+            changed.add(script)
+          }
+        }
         store.setState({ tasks })
+        for (const script of changed) void refreshStoryboard(script)
         if (!items.some(t => ["queued", "running", "retrying"].includes(t.status))) return
       } catch {
         if (disposed || current !== revision) return
