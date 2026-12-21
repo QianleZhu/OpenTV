@@ -1,0 +1,102 @@
+{
+  "commandId": "cafe-5-demo",
+  "baseVersion": null,
+  "operations": [
+    {
+      "op": "create_node",
+      "ref": "scene",
+      "type": "image",
+      "fields": {
+        "title": "咖啡馆",
+        "prompt": "晨光穿过咖啡馆木窗"
+      }
+    },
+    {
+      "op": "create_node",
+      "ref": "shot1",
+      "type": "video",
+      "fields": {
+        "title": "第1镜",
+        "duration": 5,
+        "prompt": "远景，沿街店门打开"
+      }
+    },
+    {
+      "op": "connect",
+      "source": "$scene",
+      "target": "$shot1"
+    },
+    {
+      "op": "create_node",
+      "ref": "shot2",
+      "type": "video",
+      "fields": {
+        "title": "第2镜",
+        "duration": 5,
+        "prompt": "中景，店员取下围裙"
+      }
+    },
+    {
+      "op": "connect",
+      "source": "$scene",
+      "target": "$shot2"
+    },
+    {
+      "op": "create_node",
+      "ref": "shot3",
+      "type": "video",
+      "fields": {
+        "title": "第3镜",
+        "duration": 5,
+        "prompt": "特写，咖啡豆落入磨豆机"
+      }
+    },
+    {
+      "op": "connect",
+      "source": "$scene",
+      "target": "$shot3"
+    },
+    {
+      "op": "create_node",
+      "ref": "shot4",
+      "type": "video",
+      "fields": {
+        "title": "第4镜",
+        "duration": 5,
+        "prompt": "近景，热水注入滤杯"
+      }
+    },
+    {
+      "op": "connect",
+      "source": "$scene",
+      "target": "$shot4"
+    },
+    {
+      "op": "create_node",
+      "ref": "shot5",
+      "type": "video",
+      "fields": {
+        "title": "第5镜",
+        "duration": 5,
+        "prompt": "特写，镜头推进杯身标志"
+      }
+    },
+    {
+      "op": "connect",
+      "source": "$scene",
+      "target": "$shot5"
+    },
+    {
+      "op": "layout",
+      "nodes": [
+        "$scene",
+        "$shot1",
+        "$shot2",
+        "$shot3",
+        "$shot4",
+        "$shot5"
+      ],
+      "direction": "LR"
+    }
+  ]
+}

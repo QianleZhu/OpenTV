@@ -397,6 +397,7 @@ model Project {
   agentConfigs AgentConfig[]
   canvas       Canvas?
   canvasReceipts CanvasCommandReceipt[]
+  canvasTokens CanvasAccessToken[]
   workflow     Workflow?
   episodes     Episode[]
   storyboards  Storyboard[]
@@ -407,12 +408,26 @@ model Project {
   @@map("project")
 }
 
+/// 画布外部授权只保存权限和签发人，撤销时删除记录。
+model CanvasAccessToken {
+  id String @id @default(cuid())
+  projectId String
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId String
+  scopes String[]
+  createdAt DateTime @default(now())
+
+  @@index([projectId, userId])
+  @@map("canvas_access_token")
+}
+
 /// 画布批次的提交结果，跨后续写入确认丢失响应的请求。
 model CanvasCommandReceipt {
   projectId String
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   commandId String
   actorId String
+  result Json?
   version DateTime
   createdAt DateTime @default(now())
 

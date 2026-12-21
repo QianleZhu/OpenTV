@@ -315,3 +315,21 @@ it("历史回执使用最新图，只补交在途期间的标题", async () => {
   expect(store.getState().version).toBe("v4")
   await sync.stop()
 })
+
+it("外部变更触发补查，保留选区且不回传 PATCH", async () => {
+  const events = Object.assign(new EventTarget(), { close: vi.fn() })
+  vi.stubGlobal("EventSource", vi.fn(function () { return events }))
+  const store = createProject("external")
+  const sync = createCanvasSync(store)
+  const graph = { nodes: [{ id: "n", position: { x: 9, y: 0 }, data: {} }], edges: [] }
+  const fetchGraph = vi.fn().mockResolvedValue(Response.json({ version: "v3", graph }))
+  vi.stubGlobal("fetch", fetchGraph)
+  await sync.start()
+  events.dispatchEvent(new Event("canvas.changed"))
+  await vi.waitFor(() => expect(store.getState().version).toBe("v3"))
+  expect(store.getState().selectedNodeIds).toEqual(["n"])
+  expect(store.getState().revision).toBe(0)
+  expect(await sync.flush()).toBe(true)
+  expect(fetchGraph).toHaveBeenCalledTimes(1)
+  await sync.stop()
+})

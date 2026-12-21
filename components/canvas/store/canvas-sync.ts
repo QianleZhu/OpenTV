@@ -262,6 +262,46 @@ export function createCanvasSync(store: Store) {
     void flush()
   }
 
+  let events: EventSource | undefined
+  let requested = false
+  let checking = false
+
+  // 本地有输入时交给保存流程三方合并，空闲时只更新视图，不产生新 PATCH。
+  async function checkRemote() {
+    const state = store.getState()
+    if (!requested || checking || stopped || state.saveStatus !== "saved" ||
+      state.nodes.some(n => n.dragging || n.resizing)) return
+    requested = false
+    checking = true
+    try {
+      const response = await fetch(`/api/projects/${projectId}/canvas`, { cache: "no-store" })
+      if (!response.ok) return
+      const { graph, version } = await response.json() as { graph: Graph; version: string }
+      const current = store.getState()
+      if (stopped || !graph || !version || (current.version && current.version >= version)) return
+      if (current.saveStatus !== "saved" || current.nodes.some(n => n.dragging || n.resizing)) {
+        requested = true
+        return
+      }
+      const selected = new Set(current.selectedNodeIds)
+      const nodes = graph.nodes.map(n => selected.has(n.id) ? { ...n, selected: true } : n)
+      confirmed = graph
+      store.setState({ nodes, edges: graph.edges, version, selectedNodeIds: nodes.filter(n => n.selected).map(n => n.id) })
+    } catch {
+      // 网络恢复时由重新订阅或页面可见事件补查。
+    } finally {
+      checking = false
+      if (requested) void checkRemote()
+    }
+  }
+
+  // 连续事件合并成一次补查，跨版本只取最新快照。
+  function requestCheck() {
+    if (document.hidden) return
+    requested = true
+    void checkRemote()
+  }
+
   // 支持 Web Locks 的浏览器中，同一用户的第二个标签页不参与草稿写入。
   async function start() {
     // 严格模式会同步卸载再挂载，已销毁的实例不能占用新实例的锁。
@@ -286,14 +326,23 @@ export function createCanvasSync(store: Store) {
     if (stopped || store.getState().saveStatus === "conflict") return
     unsubscribe = store.subscribe((state, prev) => {
       if (state.revision !== prev.revision) changed()
+      else if (requested && state.saveStatus === "saved") void checkRemote()
     })
     window.addEventListener("online", resume)
+    if (typeof EventSource !== "undefined") {
+      events = new EventSource(`/api/projects/${projectId}/canvas/events`)
+      events.addEventListener("check", requestCheck)
+      events.addEventListener("canvas.changed", requestCheck)
+      document.addEventListener("visibilitychange", requestCheck)
+    }
   }
 
   // 退出时尽量提交最后一批本地变更，停止网络调度。
   function stop(discard = false) {
     stopped = true
     unsubscribe()
+    events?.close()
+    document.removeEventListener("visibilitychange", requestCheck)
     window.removeEventListener("online", resume)
     clearTimeout(retry)
     cancelTimers()

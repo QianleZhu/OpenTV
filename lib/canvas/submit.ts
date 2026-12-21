@@ -1,10 +1,11 @@
 // 画布命令与回执原子提交，重试时区分原提交版本和当前图版本。
 import { Prisma } from "@prisma/client"
+import { publishCanvas } from "./events"
 import { prisma } from "@/lib/db"
 import { mergeGraph, type Batch, type Graph } from "./delta"
 
 // 版本落后时返回最新图，浏览器据此重放尚未确认的操作。
-export async function submitBatch(projectId: string, actorId: string, batch: Batch) {
+export async function submitBatch(projectId: string, actorId: string, batch: Batch, result?: Prisma.InputJsonObject) {
   const { batchId: commandId, baseVersion } = batch
   const key = { projectId, commandId }
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -16,7 +17,7 @@ export async function submitBatch(projectId: string, actorId: string, batch: Bat
       const committed = receipt?.version.toISOString() ?? version
       // 两次查询之间若刚刚提交，以回执为准，不返回更早的图。
       const latest = version && committed && version > committed ? { graph: row?.graph, latestVersion: version } : {}
-      return { status: 200, body: { batchId: commandId, version: committed, ...latest } }
+      return { status: 200, body: { batchId: commandId, version: committed, result: receipt?.result, ...latest } }
     }
     if (version !== baseVersion) {
       return { status: 409, body: { error: "画布已更新", version, graph: row?.graph } }
@@ -37,10 +38,14 @@ export async function submitBatch(projectId: string, actorId: string, batch: Bat
         } else {
           await tx.canvas.create({ data: { projectId, ...data } })
         }
-        await tx.canvasCommandReceipt.create({ data: { ...key, actorId, version: updatedAt } })
+        await tx.canvasCommandReceipt.create({ data: { ...key, actorId, result, version: updatedAt } })
         return true
       })
-      if (saved) return { status: 200, body: { version: updatedAt.toISOString(), batchId: commandId } }
+      if (saved) {
+        const version = updatedAt.toISOString()
+        publishCanvas(projectId, version, batch, actorId)
+        return { status: 200, body: { version, batchId: commandId } }
+      }
     } catch (error) {
       // 并发首次创建或原请求刚完成，重新读取回执。
       if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error
