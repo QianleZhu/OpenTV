@@ -29,11 +29,11 @@ export function generatingKeys(
   const keys = new Set<string>()
   if (!rec) return keys
   for (const a of rec.assets ?? []) {
-    if (isGenerating(a.generatingAt, IMAGE_GENERATING_WINDOW_MS, now)) keys.add(`asset:${a.id}`)
+    if (a.generatingTaskId || isGenerating(a.generatingAt, IMAGE_GENERATING_WINDOW_MS, now)) keys.add(`asset:${a.id}`)
   }
   for (const s of rec.shots ?? []) {
-    if (isGenerating(s.frameGeneratingAt, IMAGE_GENERATING_WINDOW_MS, now)) keys.add(`frame:${s.id}`)
-    if (isGenerating(s.videoGeneratingAt, VIDEO_GENERATING_WINDOW_MS, now)) keys.add(`video:${s.id}`)
+    if (s.frameTaskId || isGenerating(s.frameGeneratingAt, IMAGE_GENERATING_WINDOW_MS, now)) keys.add(`frame:${s.id}`)
+    if (s.videoTaskId || isGenerating(s.videoGeneratingAt, VIDEO_GENERATING_WINDOW_MS, now)) keys.add(`video:${s.id}`)
   }
   return keys
 }

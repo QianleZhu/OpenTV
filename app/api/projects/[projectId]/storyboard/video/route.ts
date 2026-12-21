@@ -1,3 +1,5 @@
+import { ProviderTaskFailed } from "@/lib/ai/gateway"
+import { EditConflict } from "@/lib/canvas/merge-fields"
 // POST = 生成某个分镜的「分镜视频」:Seedance 参考图生视频(@资产名→@图片N + duration 下发)
 // → 转存 OSS → patchShot 写回 videoUrl。生成慢(排队+渲染),超时放最长。
 
@@ -31,11 +33,14 @@ export const POST = withProjectAi(async (request, { projectId }) => {
 
   // 生成中标记持久化 + 重复触发闸门(约定见 lib/script/generating.ts)。
   // 生视频是最贵的一档,重复触发的代价也最大
-  if (isGenerating(shot.videoGeneratingAt, VIDEO_GENERATING_WINDOW_MS))
+  if (shot.videoTaskId || isGenerating(shot.videoGeneratingAt, VIDEO_GENERATING_WINDOW_MS))
     return NextResponse.json({ error: "这格视频正在生成中(刷新页面也不会丢),生视频要几分钟,稍等" }, { status: 409 })
-  await patchShot(projectId, nodeId, shotId, { videoGeneratingAt: new Date().toISOString() })
-
+  // 领取任务时校验读取到的标记，只有一个并发请求可以提交给供应商。
+  const started = new Date().toISOString()
+  let submitted = false
   try {
+    await patchShot(projectId, nodeId, shotId, { videoGeneratingAt: started, videoTaskId: null },
+      { videoGeneratingAt: shot.videoGeneratingAt, videoTaskId: shot.videoTaskId })
     const videoUrl = await generateShotVideo(
       projectId,
       {
@@ -48,12 +53,19 @@ export const POST = withProjectAi(async (request, { projectId }) => {
         generateAudio: body?.generateAudio,
       },
       // 任务创建成功即持久化 taskId:本请求死了(热重载/断连),resolve 对账也能接手
-      (taskId) => patchShot(projectId, nodeId, shotId, { videoTaskId: taskId }),
+      async (taskId) => {
+        await patchShot(projectId, nodeId, shotId, { videoTaskId: taskId }, { videoGeneratingAt: started })
+        submitted = true
+      },
     )
-    await patchShot(projectId, nodeId, shotId, { videoUrl, videoGeneratingAt: null, videoTaskId: null })
+    await patchShot(projectId, nodeId, shotId, { videoUrl, videoGeneratingAt: null, videoTaskId: null }, { videoGeneratingAt: started })
     return NextResponse.json({ videoUrl }, { headers: { "Cache-Control": "no-store" } })
   } catch (e) {
-    await patchShot(projectId, nodeId, shotId, { videoGeneratingAt: null, videoTaskId: null }).catch(() => {})
+    if (e instanceof EditConflict) return NextResponse.json({ error: e.message }, { status: 409 })
+    // 已受理的任务遇到轮询超时或转存异常，保留任务号供对账继续查询。
+    if (!submitted || e instanceof ProviderTaskFailed) {
+      await patchShot(projectId, nodeId, shotId, { videoGeneratingAt: null, videoTaskId: null }, { videoGeneratingAt: started }).catch(() => {})
+    }
     console.error("[shot-video] 生成失败", e)
     return NextResponse.json({ error: e instanceof Error ? e.message : "生成失败,请重试" }, { status: 500 })
   }

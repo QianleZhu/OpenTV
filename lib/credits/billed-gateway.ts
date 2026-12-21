@@ -2,7 +2,7 @@
 
 import "server-only"
 
-import type { AiGateway } from "@/lib/ai/gateway"
+import { ProviderTaskFailed, type AiGateway } from "@/lib/ai/gateway"
 import { canonicalFromProviderId } from "@/lib/ai/model-registry"
 import { downloadToTemp, readVideoDuration } from "@/lib/media/keyframes/ffmpeg"
 import { currentBilling } from "./context"
@@ -81,7 +81,7 @@ export function withBilling(inner: AiGateway): AiGateway {
       try {
         return await inner.pollTask(taskId, options)
       } catch (error) {
-        if (currentBilling()) {
+        if (error instanceof ProviderTaskFailed && currentBilling()) {
           await refundByTaskId(taskId).catch((refundError) =>
             console.error("[credits] 任务退款失败", taskId, refundError),
           )

@@ -1,3 +1,5 @@
+import { ProviderTaskFailed } from "@/lib/ai/gateway"
+import { EditConflict } from "@/lib/canvas/merge-fields"
 // POST = 阶段2:为某个资产 AI 生图。用传入 prompt(通常是 asset.imagePrompt)生成 →
 // 转存 OSS → 写回该资产 imageUrl(服务端权威,离开也不丢)→ 返回 imageUrl。
 // 生成较慢(生图 + 轮询),放长超时。
@@ -24,11 +26,14 @@ export const POST = withProjectAi(async (request, { projectId }) => {
   const record = await getStoryboard(projectId, nodeId)
   const asset = record?.assets.find((a) => a.id === assetId)
   if (!record || !asset) return NextResponse.json({ error: "资产不存在" }, { status: 404 })
-  if (isGenerating(asset.generatingAt, IMAGE_GENERATING_WINDOW_MS))
+  if (asset.generatingTaskId || isGenerating(asset.generatingAt, IMAGE_GENERATING_WINDOW_MS))
     return NextResponse.json({ error: "这张设定图正在生成中(刷新页面也不会丢),稍等片刻" }, { status: 409 })
-  await patchAsset(projectId, nodeId, assetId, { generatingAt: new Date().toISOString() })
-
+  // 领取任务时校验读取到的标记，只有一个并发请求可以提交给供应商。
+  const started = new Date().toISOString()
+  let submitted = false
   try {
+    await patchAsset(projectId, nodeId, assetId, { generatingAt: started, generatingTaskId: null },
+      { generatingAt: asset.generatingAt, generatingTaskId: asset.generatingTaskId })
     const imageUrl = await generateAssetImage(
       projectId,
       {
@@ -40,13 +45,18 @@ export const POST = withProjectAi(async (request, { projectId }) => {
       },
       // 任务创建成功即持久化 taskId(resolve 对账用,约定见 video 路由)
       async (taskId) => {
-        await patchAsset(projectId, nodeId, assetId, { generatingTaskId: taskId })
+        await patchAsset(projectId, nodeId, assetId, { generatingTaskId: taskId }, { generatingAt: started })
+        submitted = true
       },
     )
-    await patchAsset(projectId, nodeId, assetId, { imageUrl, generatingAt: null, generatingTaskId: null })
+    await patchAsset(projectId, nodeId, assetId, { imageUrl, generatingAt: null, generatingTaskId: null }, { generatingAt: started })
     return NextResponse.json({ imageUrl }, { headers: { "Cache-Control": "no-store" } })
   } catch (e) {
-    await patchAsset(projectId, nodeId, assetId, { generatingAt: null, generatingTaskId: null }).catch(() => {})
+    if (e instanceof EditConflict) return NextResponse.json({ error: e.message }, { status: 409 })
+    // 已受理的任务遇到轮询超时或转存异常，保留任务号供对账继续查询。
+    if (!submitted || e instanceof ProviderTaskFailed) {
+      await patchAsset(projectId, nodeId, assetId, { generatingAt: null, generatingTaskId: null }, { generatingAt: started }).catch(() => {})
+    }
     console.error("[asset-image] 生成失败", e)
     return NextResponse.json({ error: e instanceof Error ? e.message : "生成失败,请重试" }, { status: 500 })
   }

@@ -4,7 +4,7 @@
 // (凭证来自组织的配置表,不再读 .env——见 lib/ai/credentials.ts)。
 
 import { currentAiCredentials, requireAiCredentials } from "./credentials"
-import type { AiGateway, ChatMessage } from "./gateway"
+import { ProviderTaskFailed, type AiGateway, type ChatMessage } from "./gateway"
 import { AUDIO_MODELS, canonicalFromProviderId, resolveImageResolution, resolveModelId } from "./model-registry"
 
 export type EvolinkFetch = (
@@ -264,7 +264,7 @@ export function createEvolinkClient(config: EvolinkClientConfig) {
           return task.results
         }
         if (task.status === "failed") {
-          throw new Error(task.error?.message ?? "生成任务失败")
+          throw new ProviderTaskFailed(task.error?.message ?? "生成任务失败")
         }
         if (Date.now() - startedAt >= timeoutMs) {
           throw new Error(`生成任务超时(${Math.round(timeoutMs / 1000)}s)`)

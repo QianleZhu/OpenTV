@@ -42,7 +42,7 @@ export async function getStoryboard(projectId: string, nodeId: string): Promise<
 // 分镜与资产共用一行版本，竞争时只重放指定 ID 上的变化。
 async function editItem<T extends Shot | ScriptAsset>(
   projectId: string, nodeId: string, column: "shots" | "assets", id: string,
-  action: { add: T } | { patch: Partial<T> } | { remove: true },
+  action: { add: T } | { patch: Partial<T>; expected?: Partial<T> } | { remove: true },
 ): Promise<T[]> {
   let base: T | undefined
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -61,6 +61,10 @@ async function editItem<T extends Shot | ScriptAsset>(
       next = items.filter(item => item.id !== id)
     } else {
       if (!current) throw new EditConflict(id, "目标", null)
+      // 供应商回调必须仍属于当前任务，避免迟到的结果清掉新任务标记。
+      for (const [key, value] of Object.entries(action.expected ?? {})) {
+        if (Reflect.get(current, key) !== value) throw new EditConflict(id, key, current)
+      }
       // 重试始终相对首次读取计算变化，禁止改写稳定编号。
       base ??= current
       const merged = mergeFields(id, base, { ...base, ...action.patch, id }, current)
@@ -84,8 +88,8 @@ export async function addAsset(projectId: string, nodeId: string, asset: ScriptA
 }
 
 // 合成任务仅修改对应镜头。
-export async function patchShot(projectId: string, nodeId: string, shotId: string, patch: Partial<Shot>): Promise<void> {
-  await editItem<Shot>(projectId, nodeId, "shots", shotId, { patch })
+export async function patchShot(projectId: string, nodeId: string, shotId: string, patch: Partial<Shot>, expected?: Partial<Shot>): Promise<void> {
+  await editItem<Shot>(projectId, nodeId, "shots", shotId, { patch, expected })
 }
 
 // 删除期间资产若被编辑，交由用户重新确认。
@@ -94,8 +98,8 @@ export async function deleteAsset(projectId: string, nodeId: string, assetId: st
 }
 
 // 返回实际写入的资产列表，供工作台同步。
-export async function patchAsset(projectId: string, nodeId: string, assetId: string, patch: Partial<ScriptAsset>) {
-  return editItem<ScriptAsset>(projectId, nodeId, "assets", assetId, { patch })
+export async function patchAsset(projectId: string, nodeId: string, assetId: string, patch: Partial<ScriptAsset>, expected?: Partial<ScriptAsset>) {
+  return editItem<ScriptAsset>(projectId, nodeId, "assets", assetId, { patch, expected })
 }
 
 /// 编辑落库:更新提供的字段(阶段 / 分镜 / 资产)。工作台改分镜、切阶段都走这里。

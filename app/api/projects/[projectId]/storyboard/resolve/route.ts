@@ -8,7 +8,7 @@
 //   failed    → 清标记 + 退积分(镜像计费装饰器 pollTask 失败的处理)
 //   running   → 原样返回,界面继续转(这是真实的「还在生成」,不是猜的)
 //
-// 幂等 & 竞态:原提交请求可能还活着并率先写回 —— 动手前重读一次记录,已有 url 就只清标记。
+// 幂等 & 竞态:原提交请求可能还活着并率先写回 —— 动手前重读一次记录,按任务号确认归属。
 import { NextResponse } from "next/server"
 import { getConfiguredProvider } from "@/lib/ai/providers/registry"
 import { withProjectAi } from "@/lib/credentials/route"
@@ -52,23 +52,28 @@ export const POST = withProjectAi(async (request, { projectId }) => {
   const entity = record ? pick(record, kind, id) : null
   if (!record || !entity) return NextResponse.json({ error: "实体不存在" }, { status: 404 })
 
+  // 对账期间可能重新生成，清理和写回都必须匹配原任务。
+  const assetExpected = { generatingAt: entity.at, generatingTaskId: entity.taskId }
+  const shotExpected = kind === "frame"
+    ? { frameGeneratingAt: entity.at, frameTaskId: entity.taskId }
+    : { videoGeneratingAt: entity.at, videoTaskId: entity.taskId }
   const clear = async () => {
-    if (kind === "asset") await patchAsset(projectId, nodeId, id, { generatingAt: null, generatingTaskId: null })
-    else if (kind === "frame") await patchShot(projectId, nodeId, id, { frameGeneratingAt: null, frameTaskId: null })
-    else await patchShot(projectId, nodeId, id, { videoGeneratingAt: null, videoTaskId: null })
+    if (kind === "asset") await patchAsset(projectId, nodeId, id, { generatingAt: null, generatingTaskId: null }, assetExpected)
+    else if (kind === "frame") await patchShot(projectId, nodeId, id, { frameGeneratingAt: null, frameTaskId: null }, shotExpected)
+    else await patchShot(projectId, nodeId, id, { videoGeneratingAt: null, videoTaskId: null }, shotExpected)
   }
   const writeUrl = async (url: string) => {
     if (kind === "asset")
-      await patchAsset(projectId, nodeId, id, { imageUrl: url, generatingAt: null, generatingTaskId: null })
+      await patchAsset(projectId, nodeId, id, { imageUrl: url, generatingAt: null, generatingTaskId: null }, assetExpected)
     else if (kind === "frame")
-      await patchShot(projectId, nodeId, id, { frameUrl: url, frameGeneratingAt: null, frameTaskId: null })
-    else await patchShot(projectId, nodeId, id, { videoUrl: url, videoGeneratingAt: null, videoTaskId: null })
+      await patchShot(projectId, nodeId, id, { frameUrl: url, frameGeneratingAt: null, frameTaskId: null }, shotExpected)
+    else await patchShot(projectId, nodeId, id, { videoUrl: url, videoGeneratingAt: null, videoTaskId: null }, shotExpected)
   }
   const ok = (payload: Record<string, unknown>) =>
     NextResponse.json(payload, { headers: { "Cache-Control": "no-store" } })
 
   const windowMs = kind === "video" ? VIDEO_GENERATING_WINDOW_MS : IMAGE_GENERATING_WINDOW_MS
-  if (!isGenerating(entity.at, windowMs)) {
+  if (!entity.taskId && !isGenerating(entity.at, windowMs)) {
     // 标记不在或已过窗口:过期残留顺手清掉,别让下一轮再来问
     if (entity.at || entity.taskId) await clear()
     return ok({ status: entity.url ? "done" : "idle", url: entity.url ?? null })
@@ -102,12 +107,12 @@ export const POST = withProjectAi(async (request, { projectId }) => {
       await clear()
       return ok({ status: "failed", error: "任务完成但未返回结果" })
     }
-    // 原提交请求可能同时也在收尾:重读一次,已有 url 就不重复转存
+    // 同一任务仍挂在记录上时，已有 URL 属于上次生成。
     const fresh = await getStoryboard(projectId, nodeId)
-    const freshUrl = fresh ? pick(fresh, kind, id)?.url : undefined
-    if (freshUrl) {
-      await clear()
-      return ok({ status: "done", url: freshUrl })
+    const current = fresh && pick(fresh, kind, id)
+    if (current?.taskId !== entity.taskId) {
+      if (current?.taskId) return ok({ status: "running" })
+      return ok({ status: current?.url ? "done" : "idle", url: current?.url ?? null })
     }
     const url = kind === "video" ? await persistVideo(projectId, raw) : await persistToOss(projectId, raw)
     await writeUrl(url)
