@@ -7,7 +7,7 @@ import { ComposeVideo } from "./compose-video"
 //   · 绑定 assetId              → 资产设定图(读写 Storyboard 记录,生成走 /storyboard/asset-image)
 //   · 绑定 shotId(图片节点)   → 分镜图(shot.imagePrompt / frameUrl,走 /storyboard/frame)
 //   · 绑定 shotId(视频节点)   → 分镜视频(shot.videoPrompt / videoUrl,走 /storyboard/video)
-//   · 无绑定                    → 独立生成节点(node.data,走 /generate/*)
+//   · 无绑定                    → 独立生成节点(由画布任务队列受理)
 // 样式对齐 LibTV:标题浮在卡片上方、卡片=纯媒体;选中时下方浮出 composer
 // (chips 占位 + 参考图/资产图锚定 + 提示词(资产名高亮)+ 参数条 + 发送)。
 
@@ -270,7 +270,9 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
   const asset = bound && d.assetId ? record?.assets.find((a) => a.id === d.assetId) : undefined
   const shot = bound && d.shotId ? record?.shots.find((s) => s.id === d.shotId) : undefined
   const busyKey = asset ? `asset:${d.assetId}` : shot ? `${kind === "image" ? "frame" : "video"}:${d.shotId}` : ""
-  const genBusy = bound ? storeBusy.has(busyKey) : localGen
+  const task = useCanvasStore(s => s.tasks[id])
+  const submitMedia = useCanvasStore(s => s.submitMedia)
+  const genBusy = bound ? storeBusy.has(busyKey) : localGen || (task && ["queued", "running", "retrying"].includes(task.status))
 
   const url = bound ? (asset ? asset.imageUrl : kind === "image" ? shot?.frameUrl : shot?.videoUrl) : d.url
   const promptVal = bound
@@ -535,29 +537,13 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
       if (allRefUrls.length > imageUrls.length) {
         setErr(`这个模型最多接 ${maxRefs} 张参考图，多出来的 ${allRefUrls.length - imageUrls.length} 张没有带上`)
       }
-      const res = await fetch(`/api/projects/${projectId}/generate/${kind === "image" ? "image" : "video"}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          kind === "image"
-            ? { prompt, model, imageUrls, size: d.aspectRatio ?? "16:9", resolution }
-            : {
-                prompt,
-                model,
-                imageUrls,
-                mode: mode === "t2v" ? "t2v" : "ref",
-                videoUrls,
-                audioUrls,
-                durationSec: duration,
-                aspectRatio,
-                quality,
-                ...(audioSupported ? { generateAudio: d.audio ?? true } : {}),
-              },
-        ),
+      if (!submitMedia) throw new Error("任务队列尚未就绪")
+      await submitMedia({
+        requestId: uid(), nodeId: id, type: kind,
+        params: kind === "image" ? { prompt, model, imageUrls, size: d.aspectRatio ?? "16:9", resolution }
+          : { prompt, model, imageUrls, mode: mode === "t2v" ? "t2v" : "ref", videoUrls, audioUrls,
+            durationSec: duration, aspectRatio, quality, ...(audioSupported ? { generateAudio: d.audio ?? true } : {}) },
       })
-      const j = (await res.json().catch(() => null)) as { url?: string; error?: string } | null
-      if (!res.ok || !j?.url) throw new Error(j?.error || "生成失败")
-      updateNodeData(id, { url: j.url, mediaType: kind === "image" ? "image/png" : "video/mp4" })
     } catch (e) {
       const message = e instanceof Error ? e.message : "生成失败"
       setErr(message)
@@ -933,7 +919,7 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
         {genBusy ? (
           <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 bg-background text-muted-foreground">
             <Loader2 className="h-5 w-5 animate-spin text-vermilion" />
-            <span className="text-xs">生成中…{kind === "video" ? "(视频较慢)" : ""}</span>
+            <span className="text-xs">{localGen ? "确认受理中…" : task?.status === "queued" ? "已排队" : task?.status === "retrying" ? "等待对账" : "生成中…"}{kind === "video" ? "(视频较慢)" : ""}</span>
           </div>
         ) : url ? (
           <MediaPreview
@@ -969,6 +955,10 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
             <span className="text-xs">{busy ? "上传中…" : `点击上传${cfg.label}`}</span>
           </button>
         )}
+        {task?.error && !genBusy && <p className="px-2 py-1.5 text-xs text-destructive">{task.error}</p>}
+        {task?.status === "candidate" && task.result && task.result.url !== url &&
+          <button className="nodrag px-2 py-1.5 text-xs text-vermilion"
+            onClick={() => updateNodeData(id, { url: task.result?.url })}>输入已变化，采用本次候选</button>}
         {err && <p className="px-2 py-1.5 text-xs text-destructive">{err}</p>}
       </div>
 

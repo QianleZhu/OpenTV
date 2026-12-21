@@ -13,6 +13,20 @@ const options = {
   connection: { url: process.env.REDIS_URL || "redis://localhost:6379" },
 }
 
+// 两种业务共享媒体并发预算，任务来源只在 Worker 分派时使用。
+export async function enqueueCanvas(task: { id: string; attempt: number; type: string }) {
+  const lane = task.type
+  if (lane !== "image" && lane !== "video") throw new Error("不支持该画布任务")
+  let queue = queues.get(lane)
+  if (!queue) {
+    queue = new Queue(lane, options)
+    queues.set(lane, queue)
+  }
+  await queue.add(lane, { source: "canvas", id: task.id, attempt: task.attempt }, {
+    jobId: `canvas-${task.id}-${task.attempt}`, removeOnComplete: 100, removeOnFail: 100, priority: 1,
+  })
+}
+
 // 每次重试使用新的版本，避免旧任务的晚到结果覆盖新任务。
 async function enqueue(task: WorkflowTask) {
   const lane = task.type as Lane
@@ -72,6 +86,10 @@ export async function startWorkers(processTask: (task: WorkflowTask) => Promise<
   const workers = Object.entries(limits).map(([lane, concurrency]) => new Worker(lane, async job => {
     const { id, attempt } = job.data as { id: string; attempt: number }
     const key = { id, attempt }
+    if (job.data.source === "canvas") {
+      const { processCanvasTask } = await import("@/lib/canvas/tasks/worker")
+      return processCanvasTask(id, attempt)
+    }
     const [task] = await tasks.updateManyAndReturn({
       where: { ...key, OR: [{ status: "queued" }, { status: "running", providerTaskId: { not: null } }] }, data: { status: "running", startedAt: new Date() },
     })

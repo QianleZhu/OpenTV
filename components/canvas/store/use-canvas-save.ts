@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react"
+import { useMediaTasks } from "./use-media-tasks"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useCanvasApi } from "../canvas-context"
 import { flushStoryboards, storyboardStatus } from "../nodes/storyboard-writes"
 import { createCanvasSync } from "./canvas-sync"
@@ -42,17 +43,18 @@ export function useCanvasSave() {
   }, [store])
 
   // 手动重试和工作区导航都必须确认两路数据。
-  async function flush(manual = false) {
+  const flush = useCallback(async function flush(manual = false) {
     const { projectId } = store.getState()
     // 分镜请求可能比图保存慢，返回前再次核对两路最新状态。
     try {
       await flushStoryboards(projectId)
       const saved = await ref.current?.flush(manual)
-      return saved && storyboardStatus(projectId) === "saved" && store.getState().saveStatus === "saved"
+      return Boolean(saved) && storyboardStatus(projectId) === "saved" && store.getState().saveStatus === "saved"
     } catch {
       return false
     }
-  }
+  }, [store])
+  useMediaTasks(flush)
 
   // 冲突时用户明确放弃本地编辑后才清除草稿。
   async function discard() {

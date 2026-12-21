@@ -399,6 +399,7 @@ model Project {
   canvasReceipts CanvasCommandReceipt[]
   canvasTokens CanvasAccessToken[]
   canvasEdits CanvasEdit[]
+  canvasTasks CanvasTask[]
   workflow     Workflow?
   episodes     Episode[]
   storyboards  Storyboard[]
@@ -407,6 +408,35 @@ model Project {
   @@index([organizationId, kind, deletedAt])
   @@index([createdById])
   @@map("project")
+}
+
+/// 一次付费意图只受理一次，恢复时复用供应商任务号和已转存结果。
+model CanvasTask {
+  id String @id @default(cuid())
+  projectId String
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId String
+  requestId String
+  nodeId String
+  type String
+  parentTaskId String?
+  input Json
+  status String @default("queued")
+  stage String @default("accepted")
+  attempt Int @default(1)
+  providerTaskId String?
+  result Json?
+  error String?
+  errorCode String?
+  nextRetryAt DateTime?
+  heartbeatAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([projectId, userId, requestId])
+  @@index([status, nextRetryAt])
+  @@index([projectId, nodeId, createdAt])
+  @@map("canvas_task")
 }
 
 /// 成片独立保存，多轨编辑不参与画布位置变更。

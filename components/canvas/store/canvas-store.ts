@@ -1,3 +1,4 @@
+import type { MediaTask } from "./use-media-tasks"
 import { empty, record } from "./pending-diff"
 import { createStore } from "zustand/vanilla"
 import { addEdge, applyNodeChanges, applyEdgeChanges, type Node, type Edge, type Connection, type NodeChange, type EdgeChange } from "@xyflow/react"
@@ -31,6 +32,8 @@ type CanvasUI = {
 export type SaveStatus = "localError" | "unauthorized" | "blocked" | "readonly" | "saved" | "pending" | "saving" | "failed" | "conflict"
 
 type CanvasState = {
+  tasks: Record<string, MediaTask>
+  submitMedia?: (request: { requestId: string; nodeId: string; type: string; params: object }) => Promise<void>
   userId: string
   lastBatchId: string | null
   revision: number
@@ -77,7 +80,7 @@ export function createCanvasStore({ projectId, projectName, initialGraph, graphV
   // 私有批次只由业务写入和持久化调度器操作，视图不订阅 Map。
   const buffer = { pending: empty() }
   return createStore<CanvasState>()((set, get) => ({
-    userId, lastBatchId: lastBatchId ?? null, revision: 0, buffer,
+    tasks: {}, userId, lastBatchId: lastBatchId ?? null, revision: 0, buffer,
     projectId, projectName, initialViewport: initialGraph.viewport,
     nodes, edges, selectedNodeIds: selection(nodes),
     ui, version: graphVersion ?? null, saveStatus: "saved",

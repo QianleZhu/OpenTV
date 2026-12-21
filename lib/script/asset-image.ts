@@ -11,6 +11,8 @@ export async function generateAssetImage(
   projectId: string,
   input: { prompt: string; model?: string; imageUrls?: string[]; size?: string; resolution?: string },
   onTask?: (taskId: string) => Promise<void>,
+  existingTaskId?: string,
+  artifactId?: string,
 ): Promise<string> {
   const gateway = getConfiguredProvider()?.gateway()
   if (!gateway) throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 API Key")
@@ -18,7 +20,7 @@ export async function generateAssetImage(
   const modelId = resolveImageSelection(input.model, input.resolution)
   const model = resolveModelId("image", modelId)
   const refs = input.imageUrls?.filter((u) => typeof u === "string" && u) ?? []
-  const taskId = await gateway.createImageTask({
+  const taskId = existingTaskId ?? await gateway.createImageTask({
     prompt: input.prompt,
     model,
     size: input.size ?? "16:9",
@@ -29,14 +31,15 @@ export async function generateAssetImage(
   const [url] = await gateway.pollTask(taskId, { timeoutMs: 180_000 })
   if (!url) throw new Error("生图未返回结果")
 
-  return persistToOss(projectId, url)
+  return persistToOss(projectId, url, artifactId)
 }
 
 /// 供应商临时 URL → 转存自己的 OSS(resolve 对账收结果时也要用,故导出)
-export async function persistToOss(projectId: string, url: string): Promise<string> {
+export async function persistToOss(projectId: string, url: string, artifactId?: string): Promise<string> {
   if (!process.env.OSS_BUCKET) return url // 未配 OSS(如本地)直接用临时 URL 兜底
   try {
     const res = await fetch(url)
+    if (!res.ok) throw new Error("供应商素材读取失败")
     const contentType = res.headers.get("content-type") ?? "image/png"
     const ext = contentType.includes("jpeg") || contentType.includes("jpg")
       ? "jpg"
@@ -45,10 +48,12 @@ export async function persistToOss(projectId: string, url: string): Promise<stri
         : "png"
     const body = new Uint8Array(await res.arrayBuffer())
     const { uploadBuffer } = await import("@/lib/storage/upload")
-    const key = storageKeys.projectAsset(projectId, `asset-${crypto.randomUUID()}.${ext}`)
+    const key = storageKeys.projectAsset(projectId, `asset-${artifactId ?? crypto.randomUUID()}.${ext}`)
     // 等待 OSS 写入，让异步拒绝也能走下方的临时链接兜底。
     return await uploadBuffer(key, body, { contentType, acl: "public-read" })
   } catch (e) {
+    // 后台任务保留供应商编号，转存失败只重试原单。
+    if (artifactId) throw e
     console.warn("[asset-image] 转存 OSS 失败,回落临时 URL", e)
     return url
   }

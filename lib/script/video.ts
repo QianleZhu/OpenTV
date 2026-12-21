@@ -38,6 +38,7 @@ export async function generateVideo(
   params: VideoGenParams,
   onTask?: (taskId: string) => Promise<void>,
   existingTaskId?: string,
+  artifactId?: string,
 ): Promise<string> {
   const gateway = getConfiguredProvider()?.gateway()
   if (!gateway) throw new Error("尚未配置 AI 服务密钥,请到「设置 → AI 服务」填写你的 API Key")
@@ -71,7 +72,7 @@ export async function generateVideo(
   // 生视频超时 30 分钟。带参考视频/参考音频时任务更慢,20 分钟会在排队高峰误杀已经在跑的任务
   const [url] = await gateway.pollTask(taskId, { timeoutMs: 1_800_000 })
   if (!url) throw new Error("生视频未返回结果")
-  return persistVideo(projectId, url)
+  return persistVideo(projectId, url, artifactId)
 }
 
 /// 编译分镜中的资产引用，再用选定的视频模型提交生成。
@@ -110,17 +111,20 @@ export async function generateShotVideo(
 }
 
 /// 供应商临时 URL → 转存自己的 OSS(resolve 对账收结果时也要用,故导出)
-export async function persistVideo(projectId: string, url: string): Promise<string> {
+export async function persistVideo(projectId: string, url: string, artifactId?: string): Promise<string> {
   if (!process.env.OSS_BUCKET) return url
   try {
     const res = await fetch(url)
+    if (!res.ok) throw new Error("供应商素材读取失败")
     const contentType = res.headers.get("content-type") ?? "video/mp4"
     const body = new Uint8Array(await res.arrayBuffer())
     const { uploadBuffer } = await import("@/lib/storage/upload")
-    const key = storageKeys.projectAsset(projectId, `shot-${crypto.randomUUID()}.mp4`)
+    const key = storageKeys.projectAsset(projectId, `shot-${artifactId ?? crypto.randomUUID()}.mp4`)
     // 等待 OSS 写入，让异步拒绝也能走下方的临时链接兜底。
     return await uploadBuffer(key, body, { contentType, acl: "public-read" })
   } catch (e) {
+    // 后台任务保留供应商编号，转存失败只重试原单。
+    if (artifactId) throw e
     console.warn("[shot-video] 转存 OSS 失败,回落临时 URL", e)
     return url
   }

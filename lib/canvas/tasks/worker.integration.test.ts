@@ -1,0 +1,57 @@
+import { expect, it, vi } from "vitest"
+import { prisma } from "@/lib/db"
+import { startWorkers, closeQueues } from "@/lib/workflow/tasks/queue"
+import { acceptTask } from "./store"
+import { recoverCanvasTasks } from "./worker"
+
+const provider = vi.hoisted(() => ({
+  createImageTask: vi.fn().mockResolvedValue("vendor"),
+  pollTask: vi.fn().mockResolvedValue(["https://example.org/new.png"]),
+}))
+vi.mock("@/lib/credentials/platform", () => ({ resolvePlatformCredentials: async () => ({ apiKey: "test" }) }))
+vi.mock("@/lib/ai/providers/registry", () => ({ getConfiguredProvider: () => ({ gateway: () => provider }) }))
+
+// 独立测试库和 Redis 前缀，供应商只走模拟接口。
+it.runIf(process.env.RUN_CANVAS_WORKER === "1")("双击只提交一次，恢复轮次只轮询原单，改词后保留候选", async () => {
+  vi.stubEnv("OSS_BUCKET", "")
+  const actor = await prisma.user.create({ data: { name: "测试", email: crypto.randomUUID() + "@example.org" } })
+  const org = await prisma.organization.create({ data: { name: "画布任务" } })
+  const project = await prisma.project.create({ data: { name: "任务", createdById: actor.id, organizationId: org.id } })
+  const projectId = project.id
+  const node = { id: "a", type: "image", position: { x: 0, y: 0 }, data: { prompt: "晨光" } }
+  const graph = { nodes: [node], edges: [] }
+  await prisma.canvas.create({ data: { projectId, graph } })
+  const workers = await startWorkers(async () => { throw new Error("画布消息误入工作流") })
+  try {
+    const request = { requestId: "one", type: "image" as const, nodeId: "a", params: { prompt: "晨光" } }
+    const submit = () => acceptTask(projectId, actor.id, request)
+    const [one, two] = await Promise.all([submit(), submit()])
+    expect(one?.id).toBe(two?.id)
+    expect(await acceptTask(projectId, actor.id, { ...request, params: { prompt: "换词" } })).toBeNull()
+    await vi.waitFor(async () => expect((await submit())?.status).toBe("completed"), { timeout: 8000 })
+    expect(provider.createImageTask).toHaveBeenCalledTimes(1)
+    const saved = await prisma.canvas.findUniqueOrThrow({ where: { projectId } })
+    expect(saved.graph).toMatchObject({ nodes: [{ data: { url: "https://example.org/new.png" } }] })
+    // 构造 Worker 中断时已受理的真实数据库状态。
+    const task = await prisma.canvasTask.findUniqueOrThrow({ where: { id: one!.id } })
+    const orphan = await prisma.canvasTask.create({ data: {
+      projectId, userId: actor.id, nodeId: "a", type: "image", requestId: "orphan",
+      input: task.input!, stage: "polling", status: "running", providerTaskId: "existing", heartbeatAt: new Date(0),
+    } })
+    node.data.prompt = "夜景"
+    await prisma.canvas.update({ where: { projectId }, data: { graph } })
+    await recoverCanvasTasks()
+    await vi.waitFor(async () => expect(await prisma.canvasTask.findUnique({ where: { id: orphan.id } }))
+      .toMatchObject({ status: "candidate", attempt: 2 }), { timeout: 8000 })
+    expect(provider.createImageTask).toHaveBeenCalledTimes(1)
+    expect(provider.pollTask).toHaveBeenLastCalledWith("existing", expect.anything())
+    expect((await prisma.canvas.findUniqueOrThrow({ where: { projectId } })).graph).toEqual(graph)
+  } finally {
+    await Promise.all(workers.map(worker => worker.close()))
+    await closeQueues()
+    await prisma.project.delete({ where: { id: projectId } })
+    await prisma.organization.delete({ where: { id: org.id } })
+    await prisma.user.delete({ where: { id: actor.id } })
+    vi.unstubAllEnvs()
+  }
+}, 25000)
