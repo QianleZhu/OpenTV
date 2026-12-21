@@ -1,3 +1,5 @@
+import { importAsset } from "@/lib/assets/import"
+import { NODE_PORTS } from "@/lib/canvas/ports"
 import { prisma } from "@/lib/db"
 import { decryptSecret } from "@/lib/crypto/secret"
 import { findAccessibleProject } from "@/lib/projects/access"
@@ -19,10 +21,31 @@ async function external(request: Request, { params }: Context) {
     return Response.json({ error: "项目令牌无效" }, { status: 401 })
   }
   const token = await prisma.canvasAccessToken.findUnique({ where: { id } })
-  if (!token || token.projectId !== projectId || !token.scopes.includes("read") ||
-    (await findAccessibleProject(projectId, token.userId))?.kind !== "canvas") {
+  const project = token?.projectId === projectId ? await findAccessibleProject(projectId, token.userId) : null
+  if (!token || !token.scopes.includes("read") || project?.kind !== "canvas") {
     return Response.json({ error: "项目未授权" }, { status: 403 })
   }
+  const query = new URL(request.url).searchParams
+  const resource = query.get("resource")
+  // 素材与技巧按独立权限查询，不随图快照一起下发。
+  if (resource === "assets") {
+    const upload = request.method === "POST"
+    if (!token.scopes.includes(upload ? "assets:upload" : "assets:read")) {
+      return Response.json({ error: "缺少素材权限" }, { status: 403 })
+    }
+    if (upload) return importAsset(request, projectId, token.userId)
+    return Response.json({ items: await prisma.asset.findMany({ where: { projectId, deletedAt: null },
+      select: { id: true, kind: true, url: true, meta: true } }) })
+  }
+  if (resource === "skills") {
+    if (!token.scopes.includes("skills:read")) return Response.json({ error: "缺少技巧权限" }, { status: 403 })
+    const skillId = query.get("id")
+    return Response.json({ items: await prisma.promptSkill.findMany({
+      where: { organizationId: project.organizationId, deletedAt: null, ...(skillId ? { id: skillId } : {}) },
+      select: { id: true, name: true, description: true, whenToUse: true, body: Boolean(skillId) },
+    }) })
+  }
+  if (resource === "types") return Response.json({ ports: NODE_PORTS, create: ["text", "image", "video"] })
   const row = await prisma.canvas.findUnique({ where: { projectId } })
   const graph = (row?.graph ?? { nodes: [], edges: [] }) as unknown as Graph
   const version = row?.updatedAt.toISOString() ?? null
@@ -45,7 +68,12 @@ async function external(request: Request, { params }: Context) {
   }
   if (version !== baseVersion) return Response.json({ error: "请重新读取画布", code: "STALE_CONTENT", version }, { status: 409 })
   try {
-    const { refs, nodes, edges } = compileCommands(graph, parsed.data)
+    const assetIds = operations.flatMap(op => op.op === "create_node" && op.assetId ? [op.assetId] : [])
+    if (assetIds.length && !token.scopes.includes("assets:read")) return Response.json({ error: "缺少素材读取权限" }, { status: 403 })
+    const assets = assetIds.length ? await prisma.asset.findMany({
+      where: { projectId, id: { in: assetIds }, deletedAt: null }, select: { id: true, kind: true, url: true },
+    }) : []
+    const { refs, nodes, edges } = compileCommands(graph, parsed.data, assets)
     const result = { refs, nodes: nodes.upsert.map(n => n.id), removed: nodes.remove,
       edges: edges.upsert.map(e => e.id), link: "/canvas/" + projectId }
     if (dryRun) return Response.json({ commandId, version, dryRun, result, nodes, edges })

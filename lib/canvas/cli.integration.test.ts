@@ -1,3 +1,5 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { createServer } from "node:http"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
@@ -89,6 +91,17 @@ it.runIf(process.env.RUN_CANVAS_DB === "1" && Boolean(process.env.REDIS_URL))("�
     expect(demo.result.edges).toHaveLength(5)
     const edges = JSON.parse((await cli("edges", "list")).stdout).edges
     expect(edges.filter((edge: { source: string }) => edge.source === demo.result.refs.scene)).toHaveLength(5)
+    // SDK 客户端通过独立 stdio 进程发现工具并调用真实节点。
+    const mcp = new Client({ name: "canvas-test", version: "1" })
+    try {
+      await mcp.connect(new StdioClientTransport({ command: process.execPath, args: ["packages/mcp/server.mjs"],
+        env: { OPENTV_BASE_URL: url, OPENTV_TOKEN: token, OPENTV_PROJECT_ID: projectId } }))
+      expect((await mcp.listTools()).tools.map(tool => tool.name)).toContain("node_call")
+      const prompt = await mcp.callTool({ name: "node_call", arguments: { id: result.result.refs.cover, name: "getPrompt" } })
+      expect(JSON.stringify(prompt.content)).toContain("晨光")
+    } finally {
+      await mcp.close()
+    }
     const grant = await prisma.canvasAccessToken.findFirstOrThrow({ where: { projectId } })
     await revoke(new Request(url + "?id=" + grant.id, { method: "DELETE" }), ctx)
     await expect(cli("whoami")).rejects.toMatchObject({ code: 3 })

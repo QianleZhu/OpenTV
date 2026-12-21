@@ -4,7 +4,7 @@ import { requireProjectAccess } from "@/lib/projects/access"
 import { z } from "zod"
 
 type Context = { params: Promise<{ projectId: string }> }
-const scopes = z.object({ scopes: z.array(z.enum(["read", "edit", "delete"])).refine(values => values.includes("read")) })
+const scopes = z.object({ scopes: z.array(z.enum(["read", "edit", "delete", "assets:read", "assets:upload", "skills:read"])).refine(values => values.includes("read")) })
 
 // 登录用户仅能管理本人在当前项目签发的授权。
 async function manage(request: Request, { params }: Context) {

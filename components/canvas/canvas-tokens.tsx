@@ -11,6 +11,7 @@ export function CanvasTokens({ projectId }: { projectId: string }) {
   const [open, setOpen] = useState(false)
   const [items, setItems] = useState<Grant[]>([])
   const [level, setLevel] = useState("read")
+  const [extras, setExtras] = useState<string[]>([])
   const [token, setToken] = useState("")
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
@@ -25,7 +26,7 @@ export function CanvasTokens({ projectId }: { projectId: string }) {
         const scopes = ["read", "edit", "delete"].slice(0, level === "read" ? 1 : level === "edit" ? 2 : 3)
         const response = await fetch(id ? url + "?id=" + id : url, {
           method, headers: { "Content-Type": "application/json" },
-          body: method === "POST" ? JSON.stringify({ scopes }) : undefined,
+          body: method === "POST" ? JSON.stringify({ scopes: [...scopes, ...extras] }) : undefined,
         })
         if (!response.ok) throw new Error()
         if (method === "POST") setToken((await response.json()).token)
@@ -56,6 +57,13 @@ export function CanvasTokens({ projectId }: { projectId: string }) {
           <option value="read">只读</option><option value="edit">读取和编辑</option><option value="delete">读取、编辑和删除</option>
         </select>
         <button disabled={busy} className="rounded-md bg-ink px-3 text-card" onClick={() => void refresh("POST")}>签发</button>
+      </div>
+      <div className="flex flex-wrap gap-2 text-xs">
+        {Object.entries({ "assets:read": "查看素材", "assets:upload": "上传素材", "skills:read": "读取组织技巧" }).map(([key, name]) =>
+          <label className="flex items-center gap-1" key={key}>
+            <input type="checkbox" checked={extras.includes(key)} onChange={e => setExtras(e.target.checked
+              ? [...extras, key] : extras.filter(value => value !== key))} />{name}
+          </label>)}
       </div>
       {token && <label className="block text-xs">复制到 OPENTV_TOKEN，仅显示一次
         <input readOnly value={token} onFocus={e => e.target.select()} className="mt-2 w-full rounded border border-border p-2" />

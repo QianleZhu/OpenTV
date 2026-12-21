@@ -15,7 +15,7 @@ const fields = z.strictObject({
 export const commands = z.strictObject({
   commandId: id, baseVersion: z.iso.datetime().nullable(),
   operations: z.array(z.discriminatedUnion("op", [
-    z.strictObject({ op: z.literal("create_node"), ref: id, type: z.enum(["text", "image", "video"]),
+    z.strictObject({ op: z.literal("create_node"), ref: id, assetId: id.optional(), type: z.enum(["text", "image", "video"]),
       fields: fields.default({}), position: position.optional() }),
     z.strictObject({ op: z.literal("update_node"), id, fields, expected: z.record(id, z.unknown()).optional() }),
     z.strictObject({ op: z.literal("move_node"), id, position }),
@@ -33,7 +33,8 @@ export class CommandError extends Error {
 }
 
 // 在副本中顺序解析临时引用，整批成功才生成持久化增量。
-export function compileCommands(graph: Graph, input: z.infer<typeof commands>) {
+export function compileCommands(graph: Graph, input: z.infer<typeof commands>,
+  assets: { id: string; kind: string; url: string | null }[] = []) {
   const nodes = new Map(graph.nodes.map(n => [n.id, n]))
   const edges = new Map(graph.edges.map(e => [e.id, e]))
   const refs = new Map<string, string>()
@@ -59,6 +60,11 @@ export function compileCommands(graph: Graph, input: z.infer<typeof commands>) {
         : editable(op.id)
       if (op.op === "create_node") {
         if (refs.has(op.ref)) throw new CommandError(index, "临时引用重复")
+        if (op.assetId) {
+          const asset = assets.find(a => a.id === op.assetId)
+          if (!asset?.url || asset.kind !== op.type) throw new CommandError(index, "项目素材不存在或类型不匹配")
+          node.data = { uploaded: true, url: asset.url }
+        }
         refs.set(op.ref, node.id)
       } else if (op.expected) {
         for (const [key, value] of Object.entries(op.expected)) {
