@@ -10,7 +10,7 @@
 //
 // 为什么不放已生成的 TTS 音频:这条路线的前提就是不要 AI 配音;要 AI 音频的话
 // 在站内预览/导出成片即可。
-import JSZip from "jszip"
+import { exportZip, type ZipAsset } from "@/lib/media/export-zip"
 import { NextRequest } from "next/server"
 import { requireProjectAccess } from "@/lib/projects/access"
 import { getEpisode, getOrCreateShow } from "@/lib/workflow/store"
@@ -33,53 +33,37 @@ export async function GET(request: NextRequest, { params }: Ctx) {
     return Response.json({ error: "这一集还没有内容,没什么可导出的" }, { status: 400 })
   }
 
-  const zip = new JSZip()
+  // 下载前校验权限和素材状态，便于页面展示错误。
+  if (request.nextUrl.searchParams.has("check")) return new Response(null, { status: 204 })
+  const assets: ZipAsset[] = []
+  const notes: Record<string, string> = {}
   const doc = episode.doc
   const missing: string[] = []
 
   // ── 插画:按幕序号命名。逐张从 OSS 拉下来打进包,单张失败不挡整包 ──
-  const images = zip.folder("images")!
-  await Promise.all(
-    doc.scenes.map(async (scene, i) => {
-      if (!scene.imageUrl) {
-        missing.push(`第 ${i + 1} 幕没有插画`)
-        return
-      }
-      try {
-        const res = await fetch(scene.imageUrl)
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const ext = scene.imageUrl.match(/\.(png|jpe?g|webp)(\?|$)/i)?.[1]?.toLowerCase() ?? "png"
-        images.file(
-          `${String(i + 1).padStart(2, "0")}.${ext === "jpeg" ? "jpg" : ext}`,
-          await res.arrayBuffer(),
-        )
-      } catch (e) {
-        missing.push(`第 ${i + 1} 幕插画下载失败:${e instanceof Error ? e.message : e}`)
-      }
-    }),
-  )
+  for (const [i, scene] of doc.scenes.entries()) {
+    if (!scene.imageUrl) {
+      missing.push(`第 ${i + 1} 幕没有插画`)
+      continue
+    }
+    const ext = scene.imageUrl.match(/\.(png|jpe?g|webp)(\?|$)/i)?.[1]?.toLowerCase() ?? "png"
+    assets.push({ name: "images/" + `${String(i + 1).padStart(2, "0")}.${ext === "jpeg" ? "jpg" : ext}`, url: scene.imageUrl, label: `第 ${i + 1} 幕插画` })
+  }
 
   // ── 台词.txt:一行一句,直接贴进剪映 ──
   const flatLines = doc.scenes.flatMap((s) => s.lines.map((l) => l.text.trim()).filter(Boolean))
-  zip.file("台词.txt", flatLines.join("\n") + "\n")
+  notes["台词.txt"] = flatLines.join("\n") + "\n"
 
   // ── 剧本.txt:结构化对照表 ──
-  zip.file("剧本.txt", buildScript(doc))
+  notes["剧本.txt"] = buildScript(doc)
 
   // ── 字幕.srt:按当前时间轴(配音实测或字数估算) ──
   const timeline = compile(doc, { aspect: show.aspect, style: show.style })
-  zip.file("字幕.srt", buildSrt(timeline))
+  notes["字幕.srt"] = buildSrt(timeline)
 
-  if (missing.length > 0) {
-    zip.file("注意.txt", "以下素材缺失,包里没有:\n" + missing.map((m) => `- ${m}`).join("\n") + "\n")
-  }
-
-  // STORE 不压缩:包体大头是 PNG(本来就是压缩格式),DEFLATE 压不小还要烧几十秒 CPU ——
-  // 实测 31 张图 152MB 的包,打包时长是「按钮像没生效」的主因之一。
-  const buffer = await zip.generateAsync({ type: "nodebuffer", compression: "STORE" })
   const filename = `${(doc.title || "素材包").replace(/[\\/:*?"<>|]/g, "_")}-素材包.zip`
 
-  return new Response(new Uint8Array(buffer), {
+  return new Response(exportZip(assets, notes, missing, request.signal), {
     headers: {
       "Content-Type": "application/zip",
       // 中文文件名走 RFC 5987 的 filename*,再给个 ASCII 兜底

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/db"
 import { createUploadedAsset } from "@/lib/assets/store"
-import { uploadBuffer } from "@/lib/storage"
+import { uploadBuffer, uploadStream } from "@/lib/storage"
 import { storageKeys } from "@/lib/storage/keys"
 
 /// 上传的本地文件:MIME → {资产类型, 扩展名}。图片/视频/音频三类。
@@ -44,10 +44,13 @@ export async function importAsset(request: Request, projectId: string, userId: s
   }
   if (file.size > MAX_BYTES) return NextResponse.json({ error: "文件不能超过 100 MB" }, { status: 413 })
 
-  const body = new Uint8Array(await file.arrayBuffer())
   // 与生成产物同池、公读(与现有资产一致;私有+签名 URL 待整体收敛时再改)
   const key = storageKeys.projectAsset(projectId, `upload/${randomUUID()}.${match.ext}`)
-  const url = await uploadBuffer(key, body, { contentType: file.type, acl: "public-read" })
+  // 大文件直接读取表单文件流，避免再复制整个视频。
+  const options = { contentType: file.type, acl: "public-read" } as const
+  const url = file.size > 5 * 1024 * 1024
+    ? await uploadStream(key, file.stream(), options)
+    : await uploadBuffer(key, new Uint8Array(await file.arrayBuffer()), options)
 
   const created = await createUploadedAsset(
     {

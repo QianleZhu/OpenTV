@@ -129,12 +129,12 @@ export async function persistVideo(projectId: string, url: string, artifactId?: 
     if (artifactId && !contentType.startsWith("video/") && !contentType.includes("octet-stream")) {
       throw new Error("供应商返回的不是视频内容")
     }
-    const body = new Uint8Array(await res.arrayBuffer())
-    if (artifactId && body.byteLength === 0) throw new Error("供应商返回空视频")
-    const { uploadBuffer } = await import("@/lib/storage/upload")
+    // 直接把供应商响应交给分片上传，避免并行转存时堆积完整视频。
+    if (!res.body) throw new Error("供应商返回空视频")
+    const { uploadStream } = await import("@/lib/storage/upload")
     const key = storageKeys.projectAsset(projectId, `shot-${artifactId ?? crypto.randomUUID()}.mp4`)
     // 等待 OSS 写入，让异步拒绝也能走下方的临时链接兜底。
-    return await uploadBuffer(key, body, { contentType, acl: "public-read" })
+    return await uploadStream(key, res.body, { contentType, acl: "public-read" })
   } catch (e) {
     // 后台任务保留供应商编号，转存失败只重试原单。
     if (artifactId) throw e

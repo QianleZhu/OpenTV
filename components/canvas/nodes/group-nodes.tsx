@@ -94,28 +94,25 @@ function GroupShellInner({ id, data, selected }: NodeProps) {
   }
 
   // 打包下载:按分镜顺序命名的 zip(01.mp4、02.mp4…),给剪辑用。
-  // 不用 <a download> 裸链接:打包要几十秒且出错时浏览器装死(同工作流侧 export-button 的教训)
+  // 先校验导出条件，再交给浏览器下载，避免页面持有完整 ZIP。
   const downloadAll = async () => {
     if (!d.scriptNodeId || !kind || downloading) return
     setDownloading(true)
     try {
-      const res = await fetch(`/api/projects/${projectId}/storyboard/export?nodeId=${d.scriptNodeId}&kind=${kind}`)
+      const url = `/api/projects/${projectId}/storyboard/export?nodeId=${d.scriptNodeId}&kind=${kind}`
+      const res = await fetch(url + "&check")
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string }
         throw new Error(err.error ?? `HTTP ${res.status}`)
       }
-      const blob = await res.blob()
-      const url = URL.createObjectURL(blob)
       const a = document.createElement("a")
       a.href = url
       a.download = kind === "videos" ? "分镜视频包.zip" : "分镜图包.zip"
       document.body.appendChild(a)
       a.click()
       a.remove()
-      // 撤销要等下载真正开始,立刻 revoke 会把大文件掐断
-      setTimeout(() => URL.revokeObjectURL(url), 30_000)
       toast("素材包已开始下载", "success", {
-        description: `${(blob.size / 1024 / 1024).toFixed(0)}MB —— 按分镜顺序命名(01、02…),含分镜对照.txt`,
+        description: `按分镜顺序命名(01、02…),含分镜对照.txt`,
       })
     } catch (e) {
       toast("打包下载失败", "error", { description: e instanceof Error ? e.message : "请稍后重试" })

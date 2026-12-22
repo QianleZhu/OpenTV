@@ -1,4 +1,4 @@
-import { PutObjectCommand, CreateMultipartUploadCommand, UploadPartCommand, CompleteMultipartUploadCommand } from "@aws-sdk/client-s3"
+import { PutObjectCommand, AbortMultipartUploadCommand, CreateMultipartUploadCommand, UploadPartCommand, CompleteMultipartUploadCommand } from "@aws-sdk/client-s3"
 import { Readable } from "stream"
 import { getS3, OSS_BUCKET, publicUrl } from "./client"
 
@@ -32,67 +32,64 @@ export async function uploadBuffer(
 // 流式上传（大文件，分片阈值 5 MB，OSS 最大单片 5 GB）
 export async function uploadStream(
   key: string,
-  stream: Readable,
+  stream: Readable | ReadableStream<Uint8Array>,
   options: UploadOptions = {},
 ): Promise<string> {
   const PART_SIZE = 5 * 1024 * 1024 // 5 MB
 
-  const { UploadId } = await getS3().send(
-    new CreateMultipartUploadCommand({
-      Bucket: OSS_BUCKET(),
-      Key: key,
-      ContentType: options.contentType ?? "application/octet-stream",
-      ACL: options.acl ?? "private",
-      Metadata: options.metadata,
-    }),
-  )
-
+  const target = { Bucket: OSS_BUCKET(), Key: key }
   const parts: { ETag: string; PartNumber: number }[] = []
-  let partNumber = 1
-  let buffer = Buffer.alloc(0)
+  let uploadId: string | undefined
 
-  for await (const chunk of stream) {
-    buffer = Buffer.concat([buffer, chunk as Buffer])
-
-    while (buffer.length >= PART_SIZE) {
-      const part = buffer.subarray(0, PART_SIZE)
-      buffer = buffer.subarray(PART_SIZE)
-
-      const { ETag } = await getS3().send(
-        new UploadPartCommand({
-          Bucket: OSS_BUCKET(),
-          Key: key,
-          UploadId,
-          PartNumber: partNumber,
-          Body: part,
-        }),
-      )
-      parts.push({ ETag: ETag!, PartNumber: partNumber++ })
+  // 只有超过一片才创建分片任务，小文件沿用普通上传。
+  async function sendPart(body: Buffer) {
+    if (!uploadId) {
+      const result = await getS3().send(new CreateMultipartUploadCommand({
+        ...target,
+        ContentType: options.contentType ?? "application/octet-stream",
+        ACL: options.acl ?? "private",
+        Metadata: options.metadata,
+      }))
+      uploadId = result.UploadId
     }
+    const PartNumber = parts.length + 1
+    const { ETag } = await getS3().send(new UploadPartCommand({
+      ...target, UploadId: uploadId, PartNumber, Body: body,
+    }))
+    parts.push({ ETag: ETag!, PartNumber })
   }
 
-  // 上传最后一片（可以小于 5 MB）
-  if (buffer.length > 0) {
-    const { ETag } = await getS3().send(
-      new UploadPartCommand({
-        Bucket: OSS_BUCKET(),
-        Key: key,
-        UploadId,
-        PartNumber: partNumber,
-        Body: buffer,
-      }),
-    )
-    parts.push({ ETag: ETag!, PartNumber: partNumber })
+  // 复用一片内存，避免每收到一个网络块就重新拼接此前的所有字节。
+  const buffer = Buffer.allocUnsafe(PART_SIZE)
+  let used = 0
+  const source = stream instanceof Readable ? stream : Readable.fromWeb(stream as import("node:stream/web").ReadableStream<Uint8Array>)
+  try {
+    for await (const chunk of source) {
+      let offset = 0
+      while (offset < chunk.length) {
+        if (used === PART_SIZE) {
+          await sendPart(buffer)
+          used = 0
+        }
+        const length = Math.min(PART_SIZE - used, chunk.length - offset)
+        buffer.set(chunk.subarray(offset, offset + length), used)
+        used += length
+        offset += length
+      }
+    }
+    if (!used) throw new Error("上传文件为空")
+    const tail = buffer.subarray(0, used)
+    if (!uploadId) return uploadBuffer(key, tail, options)
+    await sendPart(tail)
+    await getS3().send(new CompleteMultipartUploadCommand({
+      ...target, UploadId: uploadId, MultipartUpload: { Parts: parts },
+    }))
+    return publicUrl(key)
+  } catch (error) {
+    // 上游断流时释放已经上传的分片。
+    if (uploadId) {
+      await getS3().send(new AbortMultipartUploadCommand({ ...target, UploadId: uploadId })).catch(() => {})
+    }
+    throw error
   }
-
-  await getS3().send(
-    new CompleteMultipartUploadCommand({
-      Bucket: OSS_BUCKET(),
-      Key: key,
-      UploadId,
-      MultipartUpload: { Parts: parts },
-    }),
-  )
-
-  return publicUrl(key)
 }

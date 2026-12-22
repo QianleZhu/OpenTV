@@ -8,7 +8,7 @@
 //   注意.txt            缺失清单(有格子没生成时才有)
 //
 // STORE 不压缩:mp4/png 本来就是压缩格式,DEFLATE 压不小还烧 CPU(同 episode export 的实测教训)。
-import JSZip from "jszip"
+import { exportZip, type ZipAsset } from "@/lib/media/export-zip"
 import { NextRequest } from "next/server"
 import { requireProjectAccess } from "@/lib/projects/access"
 import { getStoryboard } from "@/lib/script/store"
@@ -36,31 +36,26 @@ export async function GET(request: NextRequest, { params }: Ctx) {
     return Response.json({ error: `这一组还没有生成好的${label},没什么可下载的` }, { status: 400 })
   }
 
-  const zip = new JSZip()
+  // 下载前校验权限和素材状态，便于页面展示错误。
+  if (request.nextUrl.searchParams.has("check")) return new Response(null, { status: 204 })
+  const assets: ZipAsset[] = []
+  const notes: Record<string, string> = {}
   const missing: string[] = []
 
   // 按 shots 数组的位置命名,单格失败/缺失不挡整包
-  await Promise.all(
-    shots.map(async (shot, i) => {
-      const no = String(i + 1).padStart(2, "0")
-      const url = kind === "videos" ? shot.videoUrl : shot.frameUrl
-      if (!url) {
-        missing.push(`第 ${no} 镜还没有${label}`)
-        return
-      }
-      try {
-        const res = await fetch(url)
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const ext =
-          kind === "videos"
-            ? (url.match(/\.(mp4|webm|mov)(\?|$)/i)?.[1]?.toLowerCase() ?? "mp4")
-            : (url.match(/\.(png|jpe?g|webp)(\?|$)/i)?.[1]?.toLowerCase().replace("jpeg", "jpg") ?? "png")
-        zip.file(`${no}.${ext}`, await res.arrayBuffer())
-      } catch (e) {
-        missing.push(`第 ${no} 镜${label}下载失败:${e instanceof Error ? e.message : e}`)
-      }
-    }),
-  )
+  for (const [i, shot] of shots.entries()) {
+    const no = String(i + 1).padStart(2, "0")
+    const url = kind === "videos" ? shot.videoUrl : shot.frameUrl
+    if (!url) {
+      missing.push(`第 ${no} 镜还没有${label}`)
+      continue
+    }
+    const ext =
+      kind === "videos"
+        ? (url.match(/\.(mp4|webm|mov)(\?|$)/i)?.[1]?.toLowerCase() ?? "mp4")
+        : (url.match(/\.(png|jpe?g|webp)(\?|$)/i)?.[1]?.toLowerCase().replace("jpeg", "jpg") ?? "png")
+    assets.push({ name: `${no}.${ext}`, url, label: `第 ${no} 镜${label}` })
+  }
 
   // 分镜对照.txt:序号 ↔ 时长/景别/台词,剪辑排轨道时当对照表
   const sheet = shots
@@ -74,16 +69,11 @@ export async function GET(request: NextRequest, { params }: Ctx) {
       return parts.join("\n")
     })
     .join("\n\n")
-  zip.file("分镜对照.txt", sheet + "\n")
+  notes["分镜对照.txt"] = sheet + "\n"
 
-  if (missing.length > 0) {
-    zip.file("注意.txt", "以下素材缺失,包里没有:\n" + missing.map((m) => `- ${m}`).join("\n") + "\n")
-  }
-
-  const buffer = await zip.generateAsync({ type: "nodebuffer", compression: "STORE" })
   const filename = `分镜${label}包.zip`
 
-  return new Response(new Uint8Array(buffer), {
+  return new Response(exportZip(assets, notes, missing, request.signal), {
     headers: {
       "Content-Type": "application/zip",
       // 中文文件名走 RFC 5987 的 filename*,再给个 ASCII 兜底

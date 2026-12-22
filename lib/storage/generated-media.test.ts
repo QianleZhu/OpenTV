@@ -13,7 +13,7 @@ const { createImageTask, pollTask, uploadBuffer } = vi.hoisted(() => ({
 vi.mock("@/lib/ai/providers/registry", () => ({
   getConfiguredProvider: () => ({ gateway: () => ({ createImageTask, pollTask }) }),
 }))
-vi.mock("@/lib/storage/upload", () => ({ uploadBuffer }))
+vi.mock("@/lib/storage/upload", () => ({ uploadBuffer, uploadStream: uploadBuffer }))
 
 const providerUrl = "https://provider.example.test/result"
 

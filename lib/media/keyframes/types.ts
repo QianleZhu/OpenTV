@@ -3,8 +3,6 @@
 
 /// 候选帧:密集抽取阶段的产物(带感知指纹与锐度,供采样阶段决策)
 export type KeyframeCandidate = {
-  /// JPEG 图像数据
-  buffer: Buffer
   /// 在视频中的时间点(秒)
   timestampSec: number
   /// dHash 感知指纹(64 bit,8 字节):两帧的视觉差异 = 指纹的汉明距离

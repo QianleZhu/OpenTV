@@ -4,7 +4,7 @@
 // 始终 spawn 子进程调用,不把任何重型依赖引入 Next 打包图。服务端专用。
 
 import { spawn } from "node:child_process"
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -30,6 +30,22 @@ export async function extractCandidateFrames(
   videoPath: string,
   opts: { fps: number; maxWidth: number; durationSec?: number },
 ): Promise<{ buffer: Buffer; timestampSec: number }[]> {
+  // 宫格只处理截短片段，依次读取以限制打开的文件数。
+  return withCandidateFiles(videoPath, opts, async (files) => {
+    const frames = []
+    for (const file of files) {
+      frames.push({ buffer: await readFile(file.path), timestampSec: file.timestampSec })
+    }
+    return frames
+  })
+}
+
+// 采样完成前保留临时目录，长视频只需要在内存中保存候选帧的特征。
+export async function withCandidateFiles<T>(
+  videoPath: string,
+  opts: { fps: number; maxWidth: number; durationSec?: number },
+  select: (files: { path: string; timestampSec: number }[]) => Promise<T>,
+): Promise<T> {
   if (!ffmpegPath) throw new Error("ffmpeg 二进制不可用(ffmpeg-static 未安装成功)")
   const outDir = await mkdtemp(path.join(tmpdir(), "kf-"))
   try {
@@ -42,31 +58,20 @@ export async function extractCandidateFrames(
       // fps 抽样 + 等比缩放(-2 保证偶数高,JPEG 编码要求)
       "-vf", `fps=${opts.fps},scale=${opts.maxWidth}:-2`,
       "-qscale:v", "3", // JPEG 质量(2-5 视觉无损区间)
-      path.join(outDir, "f-%04d.jpg"),
+      path.join(outDir, "f-%08d.jpg"),
     ])
     const files = (await readdir(outDir)).filter((f) => f.endsWith(".jpg")).sort()
-    return Promise.all(
-      files.map(async (f, i) => ({
-        buffer: await readFile(path.join(outDir, f)),
-        // fps filter 输出第 i 帧对应源视频 [i/fps, (i+1)/fps) 窗口,取中点作时间戳
-        timestampSec: (i + 0.5) / opts.fps,
-      })),
-    )
+    // 等采样和入选帧读取完成后再清理目录。
+    return await select(files.map((name, i) => ({
+      path: path.join(outDir, name),
+      timestampSec: (i + 0.5) / opts.fps,
+    })))
   } finally {
     await rm(outDir, { recursive: true, force: true }).catch(() => {})
   }
 }
 
-/// 把远程视频(如 OSS URL)落到临时文件,返回 { path, cleanup }。
-/// 抽帧要 seek,流式喂 stdin 不可靠,统一先落盘。
-export async function downloadToTemp(url: string): Promise<{ path: string; cleanup: () => Promise<void> }> {
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`视频下载失败(HTTP ${res.status})`)
-  const dir = await mkdtemp(path.join(tmpdir(), "kfv-"))
-  const filePath = path.join(dir, "video.mp4")
-  await writeFile(filePath, new Uint8Array(await res.arrayBuffer()))
-  return { path: filePath, cleanup: () => rm(dir, { recursive: true, force: true }).catch(() => {}) }
-}
+export { downloadToTemp } from "../temp-download"
 
 /// ffmpeg 二进制路径(不可用时抛)。给同目录之外的 ffmpeg 用法复用(如 lib/media/trim.ts),
 /// 免得每个调用方各自复制一份「找二进制 + spawn + 收 stderr」。

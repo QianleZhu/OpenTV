@@ -20,7 +20,8 @@
 // 服务端专用(child_process/sharp),不得进客户端 bundle。
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { downloadToTemp, extractCandidateFrames } from "./ffmpeg"
+import { readFile } from "node:fs/promises"
+import { downloadToTemp, withCandidateFiles } from "./ffmpeg"
 import { dHash, hamming, sharpness } from "./hash"
 import { farthestPointSampling, filterBlurry } from "./sampling"
 import { DEFAULT_OPTIONS, type ExtractOptions, type Keyframe, type KeyframeCandidate } from "./types"
@@ -32,27 +33,27 @@ export { hamming } // 偶有调用方需要复用距离度量(如去重)
 export async function extractKeyframes(videoPath: string, options?: ExtractOptions): Promise<Keyframe[]> {
   const opts = { ...DEFAULT_OPTIONS, ...options }
 
-  // ① 密集候选(这一步的 fps 只是取材,不是结果)
-  const rawFrames = await extractCandidateFrames(videoPath, {
-    fps: opts.candidateFps,
-    maxWidth: opts.maxWidth,
+  // 逐帧计算特征，避免长视频的全部 JPEG 和解码任务同时驻留。
+  return withCandidateFiles(videoPath, { fps: opts.candidateFps, maxWidth: opts.maxWidth }, async (files) => {
+    const candidates: KeyframeCandidate[] = []
+    for (const file of files) {
+      const buffer = await readFile(file.path)
+      candidates.push({
+        timestampSec: file.timestampSec,
+        hash: await dHash(buffer),
+        sharpness: await sharpness(buffer),
+      })
+    }
+    const kept = filterBlurry(candidates, opts.count)
+    const picked = farthestPointSampling(candidates, kept, opts.count, opts.minHamming, opts.minGapSec)
+
+    // 只回读最终入选的图片。
+    const frames = []
+    for (const i of picked) {
+      frames.push({ buffer: await readFile(files[i].path), timestampSec: files[i].timestampSec })
+    }
+    return frames
   })
-  if (rawFrames.length === 0) return []
-
-  // ② 每帧算感知指纹 + 锐度(并行;小图,开销以毫秒计)
-  const candidates: KeyframeCandidate[] = await Promise.all(
-    rawFrames.map(async (f) => ({
-      ...f,
-      hash: await dHash(f.buffer),
-      sharpness: await sharpness(f.buffer),
-    })),
-  )
-
-  // ③ 糊帧过滤 → ④ 最远点采样(差异最大化,近重复早停 + 最小时间间隔)
-  const kept = filterBlurry(candidates, opts.count)
-  const picked = farthestPointSampling(candidates, kept, opts.count, opts.minHamming, opts.minGapSec)
-
-  return picked.map((i) => ({ buffer: candidates[i].buffer, timestampSec: candidates[i].timestampSec }))
 }
 
 /// 便捷入口:远程视频(OSS/临时 URL)→ 临时落盘 → 抽帧 → 清理
