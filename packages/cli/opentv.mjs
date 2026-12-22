@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs"
 import { createInterface } from "node:readline/promises"
-import { canvasRequest } from "../client/canvas.mjs"
+import { canvasRequest, projectsRequest } from "../client/canvas.mjs"
 import { callNode } from "../client/nodes.mjs"
 
 const CRED_DIR = join(homedir(), ".opentv")
@@ -35,6 +35,10 @@ function writeStoredToken(baseUrl, token) {
 }
 
 const TOOL_CATALOG = [
+  { name: "project_list", description: "列出当前用户有权访问的项目" },
+  { name: "project_get", description: "查看指定项目详情与画布统计" },
+  { name: "project_create", description: "创建新项目（需用户级令牌与 edit 权限）" },
+  { name: "project_delete", description: "软删除指定项目（需用户级令牌与 delete 权限）" },
   { name: "canvas_describe", description: "读取画布版本和节点摘要" },
   { name: "canvas_search", description: "按标题和类型分页查找节点" },
   { name: "canvas_get_types", description: "读取节点类型、端口和字段规则" },
@@ -54,11 +58,12 @@ const TOOL_CATALOG = [
   { name: "model_list", description: "查询当前可用图片/视频/对话模型能力" },
 ]
 
-// 读取命令文件或标准输入，写入始终要求明确项目和版本。
+// 凭证匹配用户即可查看/创建/删除任意项目；具体画布命令再按 --project 或默认项目定位。
 async function main() {
   const { values, positionals: [group, action, target, method] } = parseArgs({ allowPositionals: true, options: {
     project: { type: "string" }, file: { type: "string" }, json: { type: "boolean" },
-    "dry-run": { type: "boolean" }, type: { type: "string" }, query: { type: "string" },
+    "dry-run": { type: "boolean" }, type: { type: "string" }, kind: { type: "string" },
+    name: { type: "string" }, org: { type: "string" }, query: { type: "string" },
     offset: { type: "string" }, title: { type: "string" }, prompt: { type: "string" },
     content: { type: "string" }, "asset-id": { type: "string" }, x: { type: "string" },
     y: { type: "string" }, nodes: { type: "string" }, direction: { type: "string" },
@@ -71,7 +76,7 @@ async function main() {
 
   if (group === "login") {
     const rl = createInterface({ input: process.stdin, output: process.stderr })
-    const input = (await rl.question("请输入项目访问令牌: ")).trim()
+    const input = (await rl.question("请输入用户或项目访问令牌: ")).trim()
     rl.close()
     if (!input) fail("令牌不能为空", 3)
     writeStoredToken(baseUrl, input)
@@ -89,17 +94,47 @@ async function main() {
     return found
   }
 
-  const projectId = values.project || process.env.OPENTV_PROJECT_ID || config.projectId
   const token = process.env.OPENTV_TOKEN || readStoredToken(baseUrl)
-  if (!projectId || (!values.project && !process.env.OPENTV_PROJECT_ID && config.baseUrl !== baseUrl)) fail("请指定当前站点的项目")
   if (!token) fail("请设置 OPENTV_TOKEN 或先运行 opentv login", 3)
+  const auth = { baseUrl, token }
+  const sameSiteConfig = config.baseUrl === baseUrl ? config.projectId : undefined
+  const projectId = values.project || process.env.OPENTV_PROJECT_ID || sameSiteConfig
 
+  // ── 无需提前配置 projectId 的用户级命令 ──
+  if (group === "models" && action === "list") {
+    return projectsRequest(auth, { query: { resource: "models" } })
+  }
+  if (group === "projects") {
+    if (action === "list" || !action) {
+      return projectsRequest(auth, { query: { kind: values.kind } })
+    }
+    if (action === "get" && target) return projectsRequest(auth, { projectId: target })
+    if (action === "create") {
+      return projectsRequest(auth, {
+        method: "POST",
+        body: {
+          ...(values.name ? { name: values.name } : {}),
+          ...(values.kind ? { kind: values.kind } : {}),
+          ...(values.org ? { organizationId: values.org } : {}),
+        },
+      })
+    }
+    if (action === "delete" && target) {
+      return projectsRequest(auth, { method: "DELETE", projectId: target })
+    }
+    fail("支持 projects list / get <id> / create [--name] [--kind] [--org] / delete <id>")
+  }
+  if (group === "whoami" && !projectId) {
+    const info = await projectsRequest(auth)
+    return { userId: info.userId, scopes: info.scopes, boundProjectId: info.boundProjectId, projectCount: info.items.length }
+  }
   if (group === "mcp") {
     const serverPath = join(dirname(fileURLToPath(import.meta.url)), "..", "mcp", "server.mjs")
-    const child = spawn(process.execPath, [serverPath, "--project", projectId], {
-      stdio: "inherit",
-      env: { ...process.env, OPENTV_BASE_URL: baseUrl, OPENTV_PROJECT_ID: projectId, OPENTV_TOKEN: token },
-    })
+    const args = projectId ? [serverPath, "--project", projectId] : [serverPath]
+    const env = { ...process.env, OPENTV_BASE_URL: baseUrl, OPENTV_TOKEN: token }
+    if (projectId) env.OPENTV_PROJECT_ID = projectId
+    else delete env.OPENTV_PROJECT_ID
+    const child = spawn(process.execPath, args, { stdio: "inherit", env })
     await new Promise((resolve, reject) => {
       child.on("exit", code => code === 0 ? resolve() : reject(Object.assign(new Error("MCP 服务退出"), { exitCode: code ?? 1 })))
       child.on("error", reject)
@@ -107,10 +142,11 @@ async function main() {
     return null
   }
 
+  // ── 以下画布命令需要目标项目（--project / OPENTV_PROJECT_ID / .opentv/project.json）──
+  if (!projectId) fail("请先指定项目（--project <id>、opentv use <id>，或先执行 opentv projects list 查看）")
   const client = { baseUrl, token, projectId }
   const nextCommandId = () => values["command-id"] || ("cli-" + crypto.randomUUID())
 
-  if (group === "models" && action === "list") return canvasRequest(client, undefined, false, { resource: "models" })
   if (group === "assets" && action === "import" && target) {
     const mime = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
       ".mp4": "video/mp4", ".mov": "video/quicktime", ".mp3": "audio/mpeg", ".wav": "audio/wav" }[extname(target).toLowerCase()]
@@ -191,7 +227,7 @@ async function main() {
   if (group === "tools" && action === "call" && target) {
     const args = values.file ? JSON.parse(readFileSync(values.file === "-" ? 0 : values.file, "utf8")) : {}
     if (target === "canvas_validate") return canvasRequest(client, undefined, false, { resource: "validate" })
-    if (target === "model_list") return canvasRequest(client, undefined, false, { resource: "models" })
+    if (target === "model_list") return projectsRequest(auth, { query: { resource: "models" } })
     if (target === "canvas_apply") return canvasRequest(client, args, values["dry-run"])
     if (target === "node_get_tools") return callNode(client, args.id)
     if (target === "node_call") return callNode(client, args.id, args.name, args.args, values["dry-run"])
@@ -207,7 +243,7 @@ async function main() {
     if (!node) fail("节点不存在", 4)
     return { version, node }
   }
-  fail("支持 login、whoami、use、mcp、canvas describe/search/validate/layout/apply、nodes list/get/create/move/delete/tools/call、connect、edges list、assets/skills/models/tools")
+  fail("支持 login、whoami、use、projects list/get/create/delete、mcp、canvas describe/search/validate/layout/apply、nodes list/get/create/move/delete/tools/call、connect、edges list、assets/skills/models/tools")
 }
 
 try {

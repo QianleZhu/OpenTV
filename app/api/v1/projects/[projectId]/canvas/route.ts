@@ -1,8 +1,7 @@
 import { importAsset } from "@/lib/assets/import"
+import { verifyCanvasToken } from "@/lib/canvas/access-token"
 import { NODE_PORTS } from "@/lib/canvas/ports"
 import { prisma } from "@/lib/db"
-import { decryptSecret } from "@/lib/crypto/secret"
-import { findAccessibleProject } from "@/lib/projects/access"
 import { CommandError, commands, compileCommands } from "@/lib/canvas/commands"
 import { submitBatch } from "@/lib/canvas/submit"
 import { listCanvasModels, validateCanvasGraph } from "@/lib/canvas/validate"
@@ -20,19 +19,10 @@ const NODE_FIELDS: Record<string, string[]> = {
 // 每次调用检查令牌、项目和当前成员身份，退出组织后授权立即失效。
 async function external(request: Request, { params }: Context) {
   const { projectId } = await params
-  let id: string
-  try {
-    const value = decryptSecret(request.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1] ?? "")
-    if (!value.startsWith("canvas:")) throw new Error()
-    id = value.slice(7)
-  } catch {
-    return Response.json({ error: "项目令牌无效" }, { status: 401 })
-  }
-  const token = await prisma.canvasAccessToken.findUnique({ where: { id } })
-  const project = token?.projectId === projectId ? await findAccessibleProject(projectId, token.userId) : null
-  if (!token || !token.scopes.includes("read") || project?.kind !== "canvas") {
-    return Response.json({ error: "项目未授权" }, { status: 403 })
-  }
+  const auth = await verifyCanvasToken(request, projectId)
+  if (!auth.ok) return auth.response
+  const { tokenId: id, userId, organizationId, scopes } = auth.ctx
+  const token = { userId, organizationId, scopes }
   const query = new URL(request.url).searchParams
   const resource = query.get("resource")
   // 素材与技巧按独立权限查询，不随图快照一起下发。
@@ -57,7 +47,7 @@ async function external(request: Request, { params }: Context) {
     if (!token.scopes.includes("skills:read")) return Response.json({ error: "缺少技巧权限" }, { status: 403 })
     const skillId = query.get("id")
     return Response.json({ items: await prisma.promptSkill.findMany({
-      where: { organizationId: project.organizationId, deletedAt: null, ...(skillId ? { id: skillId } : {}) },
+      where: { organizationId: token.organizationId, deletedAt: null, ...(skillId ? { id: skillId } : {}) },
       select: { id: true, name: true, description: true, whenToUse: true, body: Boolean(skillId) },
     }) })
   }

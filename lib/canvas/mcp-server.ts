@@ -1,0 +1,516 @@
+import { McpServer, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { z } from "zod"
+import { prisma } from "@/lib/db"
+import { getStoryboard } from "@/lib/script/store"
+import { PROJECT_KINDS } from "@/lib/projects"
+import { resolveCanvasProject, type AccessTokenContext, type CanvasTokenContext } from "./access-token"
+import {
+  ProjectAccessError,
+  createTokenProject,
+  deleteTokenProject,
+  getTokenProject,
+  listTokenProjects,
+} from "./token-projects"
+import { CommandError, commands, compileCommands } from "./commands"
+import type { Graph } from "./delta"
+import { NODE_PORTS } from "./ports"
+import { submitBatch } from "./submit"
+import { listCanvasModels, validateCanvasGraph } from "./validate"
+
+const NODE_FIELDS: Record<string, string[]> = {
+  text: ["title", "content"],
+  image: ["title", "prompt", "model", "aspectRatio", "resolution"],
+  video: ["title", "prompt", "model", "aspectRatio", "duration", "audio"],
+}
+
+// 远端 MCP 暴露项目管理 + 可服务端直连的画布工具；读取用户本机文件的 asset_import 保留在本地 stdio 版。
+export const REMOTE_MCP_TOOLS = [
+  "project_list",
+  "project_get",
+  "project_create",
+  "project_delete",
+  "canvas_describe",
+  "canvas_search",
+  "canvas_get_types",
+  "canvas_get_nodes",
+  "canvas_get_edges",
+  "canvas_validate",
+  "canvas_layout",
+  "canvas_apply",
+  "node_get_tools",
+  "node_call",
+  "asset_list",
+  "asset_get",
+  "asset_attach",
+  "skill_list",
+  "skill_read",
+  "model_list",
+] as const
+
+export class McpToolError extends Error {
+  constructor(readonly status: number, readonly payload: Record<string, unknown>) {
+    super(String(payload.error ?? "工具调用失败"))
+  }
+}
+
+function stripHtml(html: unknown) {
+  return String(html ?? "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>\s*<p>/gi, "\n").replace(/<[^>]+>/g, "")
+}
+
+async function readCanvas(projectId: string) {
+  const row = await prisma.canvas.findUnique({ where: { projectId } })
+  const graph = (row?.graph ?? { nodes: [], edges: [] }) as unknown as Graph
+  const version = row?.updatedAt.toISOString() ?? null
+  return { graph, version }
+}
+
+// 与 /api/v1/projects/[projectId]/canvas 共用同一套权限、回执、乐观锁、合并与 SSE 通知逻辑。
+async function applyBatch(ctx: CanvasTokenContext, raw: unknown, dryRun = false) {
+  const parsed = commands.safeParse(raw)
+  if (!parsed.success) {
+    throw new McpToolError(400, { error: "命令参数错误", issues: parsed.error.issues })
+  }
+  const { commandId, baseVersion, operations } = parsed.data
+  if (
+    !ctx.scopes.includes("edit") ||
+    (operations.some(op => op.op === "delete_node") && !ctx.scopes.includes("delete"))
+  ) {
+    throw new McpToolError(403, { error: "缺少编辑或删除权限" })
+  }
+  const actorId = "token:" + ctx.tokenId
+  if (!dryRun) {
+    const saved = await prisma.canvasCommandReceipt.findUnique({
+      where: { projectId_commandId: { projectId: ctx.projectId, commandId } },
+    })
+    if (saved?.actorId === actorId) {
+      return { commandId, version: saved.version.toISOString(), result: saved.result }
+    }
+    if (saved) throw new McpToolError(409, { error: "命令编号已占用" })
+  }
+  const { graph, version } = await readCanvas(ctx.projectId)
+  if (version !== baseVersion) {
+    throw new McpToolError(409, {
+      error: "请重新读取画布",
+      code: "STALE_CONTENT",
+      version,
+      suggestion: "请先调用 canvas_describe 或 canvas_get_nodes 读取最新 version 和字段，再使用新 commandId 提交",
+    })
+  }
+  try {
+    const assetIds = operations.flatMap(op => op.op === "create_node" && op.assetId ? [op.assetId] : [])
+    if (assetIds.length && !ctx.scopes.includes("assets:read")) {
+      throw new McpToolError(403, { error: "缺少素材读取权限" })
+    }
+    const assets = assetIds.length
+      ? await prisma.asset.findMany({
+          where: { projectId: ctx.projectId, id: { in: assetIds }, deletedAt: null },
+          select: { id: true, kind: true, url: true },
+        })
+      : []
+    const { refs, skipped, nodes, edges } = compileCommands(graph, parsed.data, assets)
+    const result = {
+      refs,
+      skipped,
+      nodes: nodes.upsert.map(n => n.id),
+      removed: nodes.remove,
+      edges: edges.upsert.map(e => e.id),
+      link: "/canvas/" + ctx.projectId,
+    }
+    if (dryRun) return { commandId, version, dryRun, result, nodes, edges }
+    const saved = await submitBatch(ctx.projectId, actorId, { batchId: commandId, baseVersion, nodes, edges }, result)
+    if (saved.status !== 200) {
+      throw new McpToolError(saved.status, saved.body as Record<string, unknown>)
+    }
+    return {
+      commandId,
+      version: saved.body.version,
+      result: "result" in saved.body ? saved.body.result : result,
+    }
+  } catch (error) {
+    if (error instanceof McpToolError) throw error
+    if (!(error instanceof CommandError)) throw error
+    const latestNode = error.targetId ? graph.nodes.find(n => n.id === error.targetId) : undefined
+    throw new McpToolError(error.field ? 409 : 422, {
+      error: error.message,
+      operationIndex: error.operationIndex,
+      target: error.targetId,
+      field: error.field,
+      latest: error.field && latestNode ? latestNode.data[error.field] : undefined,
+      code: error.field ? "STALE_CONTENT" : "INVALID_OPERATION",
+      suggestion: error.field ? "请重读目标节点最新字段后重新构造命令" : "请修正对应 operationIndex 的参数或引用后重试",
+    })
+  }
+}
+
+async function callNodeServer(
+  ctx: CanvasTokenContext,
+  nodeId: string,
+  name?: string,
+  args: Record<string, unknown> = {},
+  dryRun = false,
+) {
+  const { graph, version } = await readCanvas(ctx.projectId)
+  const node = graph.nodes.find(n => n.id === nodeId)
+  if (!node) throw new McpToolError(404, { error: "未找到节点" })
+  const editable = ctx.scopes.includes("edit") && !node.data?.scriptNodeId && !node.parentId && !node.data?.uploaded
+  const tools = ["getConfig"]
+  if (node.type === "text") {
+    tools.push("getContent", "getText", ...(editable ? ["setContent", "setText", "appendContent", "replaceText"] : []))
+  } else if (node.type === "image" || node.type === "video") {
+    tools.push("getPrompt", "getReferences", "getOutput", ...(editable ? ["setPrompt", "setConfig"] : []))
+  } else if (node.type === "script") {
+    tools.push("getStory", "listShots", "getShot", "listAssets")
+  } else if (node.type === "videoScript") {
+    tools.push("getContent", "getOutput")
+  } else if (node.type === "audio" || node.type === "composition") {
+    tools.push("getOutput")
+  }
+  if (!name) return { id: nodeId, type: node.type, version, tools }
+  if (!tools.includes(name)) throw new McpToolError(403, { error: "节点未开放此函数" })
+  if (name === "getConfig") return { id: nodeId, version, fields: node.data }
+  if (name === "getText" || name === "getContent") {
+    const raw = String(node.data?.content ?? "")
+    return { id: nodeId, version, content: raw, text: stripHtml(raw) }
+  }
+  if (name === "getPrompt") return { id: nodeId, version, prompt: node.data?.prompt ?? "" }
+  if (name === "getReferences") {
+    const references = graph.edges
+      .filter(e => e.target === nodeId)
+      .map(e => {
+        const source = graph.nodes.find(n => n.id === e.source)
+        return {
+          edgeId: e.id,
+          nodeId: e.source,
+          type: source?.type,
+          title: source?.data?.title,
+          url: source?.data?.url ?? null,
+        }
+      })
+    return { id: nodeId, version, seedUrl: node.data?.seedUrl ?? null, references }
+  }
+  if (name === "getOutput") {
+    return { id: nodeId, version, url: node.data?.url ?? null, mediaType: node.data?.mediaType ?? null }
+  }
+  if (["getStory", "listShots", "getShot", "listAssets"].includes(name)) {
+    const record = await getStoryboard(ctx.projectId, nodeId)
+    if (!record) throw new McpToolError(404, { error: "分镜记录不存在" })
+    if (name === "getStory") {
+      return { id: nodeId, version: record.updatedAt ?? version, story: record.story, stage: record.stage, status: record.status }
+    }
+    if (name === "listShots") return { id: nodeId, version: record.updatedAt ?? version, shots: record.shots }
+    if (name === "listAssets") return { id: nodeId, version: record.updatedAt ?? version, assets: record.assets }
+    const shot = (record.shots ?? []).find(s => s.id === args.shotId)
+    if (!shot) throw new McpToolError(404, { error: "未找到分镜" })
+    return { id: nodeId, version: record.updatedAt ?? version, shot }
+  }
+  if (!args.commandId || !args.baseVersion || !args.expected) {
+    throw new McpToolError(400, { error: "写入需要 commandId、baseVersion 和 expected 原值" })
+  }
+  let fields: unknown
+  if (name === "setText" || name === "setContent") {
+    fields = { content: args.content }
+  } else if (name === "appendContent") {
+    const baseText = stripHtml(node.data?.content ?? "")
+    fields = { content: baseText ? baseText + "\n" + String(args.content ?? "") : String(args.content ?? "") }
+  } else if (name === "replaceText") {
+    const baseText = stripHtml(node.data?.content ?? "")
+    if (!args.find || !baseText.includes(String(args.find))) {
+      throw new McpToolError(422, { error: "未找到待替换文本" })
+    }
+    fields = { content: baseText.replace(String(args.find), String(args.replace ?? "")) }
+  } else if (name === "setPrompt") {
+    fields = { prompt: args.prompt }
+  } else {
+    fields = args.fields
+  }
+  return applyBatch(ctx, {
+    commandId: args.commandId,
+    baseVersion: args.baseVersion,
+    operations: [{ op: "update_node", id: nodeId, fields, expected: args.expected }],
+  }, dryRun)
+}
+
+function assertScope(ctx: CanvasTokenContext, scope: string, message: string) {
+  if (!ctx.scopes.includes(scope)) throw new McpToolError(403, { error: message })
+}
+
+// 兼容单项目上下文与用户级上下文：单项目上下文仍锁定其 boundProjectId。
+function normalizeAuth(input: AccessTokenContext | CanvasTokenContext): AccessTokenContext {
+  if ("defaultProjectId" in input) return input
+  return {
+    tokenId: input.tokenId,
+    userId: input.userId,
+    scopes: input.scopes,
+    boundProjectId: input.boundProjectId === undefined ? input.projectId : input.boundProjectId,
+    defaultProjectId: input.projectId,
+  }
+}
+
+// 为每次远程 MCP HTTP 请求构建绑定的 McpServer（支持用户级跨项目与旧版单项目令牌）。
+export function createCanvasMcpServer(input: AccessTokenContext | CanvasTokenContext) {
+  const auth = normalizeAuth(input)
+  const server = new McpServer({ name: "opentv-canvas", version: "1.0.0" })
+  const id = z.string().min(1)
+  const optionalProject = z.string().min(1).optional()
+  const record = z.record(z.string(), z.unknown())
+
+  async function withProject(requestedProjectId: string | undefined, fn: (ctx: CanvasTokenContext) => Promise<unknown>) {
+    const resolved = await resolveCanvasProject(auth, requestedProjectId)
+    if (!resolved.ok) {
+      const payload = (await resolved.response.json().catch(() => ({ error: "无权访问项目" }))) as Record<string, unknown>
+      throw new McpToolError(resolved.response.status, payload)
+    }
+    return fn(resolved.ctx)
+  }
+
+  // 统一把业务冲突和权限错误转成 MCP isError 载荷，方便模型重读并重新规划。
+  function tool<T extends z.ZodRawShape>(
+    name: string,
+    description: string,
+    inputSchema: T,
+    run: (args: z.infer<z.ZodObject<T>>) => Promise<unknown>,
+  ) {
+    const schema = z.object(inputSchema)
+    const cb: ToolCallback = async (args: unknown) => {
+      try {
+        const result = await run(schema.parse(args ?? {}))
+        return { content: [{ type: "text" as const, text: JSON.stringify(result) }] }
+      } catch (error) {
+        const payload = error instanceof McpToolError
+          ? error.payload
+          : error instanceof ProjectAccessError
+            ? { error: error.message }
+            : { error: error instanceof Error ? error.message : "工具执行失败" }
+        return { isError: true, content: [{ type: "text" as const, text: JSON.stringify(payload) }] }
+      }
+    }
+    server.registerTool(
+      name,
+      Object.keys(inputSchema).length > 0 ? { description, inputSchema } : { description },
+      cb as ToolCallback<T>,
+    )
+  }
+
+  // ── 项目管理（用户级令牌可查看/创建/删除任意所属项目）──
+  tool("project_list", "列出当前用户有权访问的项目（可按 kind 过滤）", {
+    kind: z.enum(PROJECT_KINDS).optional(),
+  }, async ({ kind }) => ({
+    userId: auth.userId,
+    boundProjectId: auth.boundProjectId,
+    items: await listTokenProjects(auth, kind),
+  }))
+
+  tool("project_get", "查看指定项目的详情与画布统计", {
+    projectId: id,
+  }, ({ projectId }) => getTokenProject(auth, projectId))
+
+  tool("project_create", "创建新项目（默认画布项目，需用户级令牌与 edit 权限）", {
+    name: z.string().trim().min(1).max(60).optional(),
+    kind: z.enum(PROJECT_KINDS).optional(),
+    organizationId: z.string().min(1).optional(),
+  }, input => createTokenProject(auth, input))
+
+  tool("project_delete", "软删除指定项目（需用户级令牌与 delete 权限）", {
+    projectId: id,
+  }, ({ projectId }) => deleteTokenProject(auth, projectId))
+
+  // ── 画布读写（用户级令牌通过 projectId 参数指定目标项目）──
+  tool("canvas_describe", "读取画布版本、链接和节点摘要", {
+    projectId: optionalProject,
+  }, ({ projectId }) => withProject(projectId, async ctx => {
+    const { graph, version } = await readCanvas(ctx.projectId)
+    return {
+      projectId: ctx.projectId,
+      link: "/canvas/" + ctx.projectId,
+      version,
+      nodes: graph.nodes.map(n => ({ id: n.id, type: n.type, title: n.data.title })),
+    }
+  }))
+
+  tool("canvas_search", "按标题或类型分页搜索节点", {
+    projectId: optionalProject,
+    query: z.string().optional(),
+    type: z.string().optional(),
+    offset: z.number().int().nonnegative().optional(),
+  }, ({ projectId, query, type, offset = 0 }) => withProject(projectId, async ctx => {
+    const { graph, version } = await readCanvas(ctx.projectId)
+    const q = (query ?? "").trim().toLowerCase()
+    const filtered = graph.nodes.filter(n =>
+      (!type || n.type === type) &&
+      (!q || String(n.data.title ?? "").toLowerCase().includes(q) || n.id.toLowerCase().includes(q)),
+    )
+    const page = filtered.slice(offset, offset + 30)
+    return {
+      projectId: ctx.projectId,
+      version,
+      total: filtered.length,
+      nextOffset: offset + 30 < filtered.length ? offset + 30 : null,
+      nodes: page.map(n => ({ id: n.id, type: n.type, title: n.data.title, position: n.position })),
+    }
+  }))
+
+  tool("canvas_get_types", "读取节点类型、端口和可编辑字段规则", {}, async () => ({
+    ports: NODE_PORTS,
+    create: ["text", "image", "video"],
+    fields: NODE_FIELDS,
+  }))
+
+  tool("canvas_get_nodes", "按 ID 读取节点详情，单节点长文本支持 offset 分页", {
+    projectId: optionalProject,
+    ids: z.array(id).min(1),
+    offset: z.number().int().nonnegative().optional(),
+  }, ({ projectId, ids, offset }) => withProject(projectId, async ctx => {
+    const { graph, version } = await readCanvas(ctx.projectId)
+    if (ids.length === 1 && offset !== undefined) {
+      const node = graph.nodes.find(n => n.id === ids[0])
+      if (!node) throw new McpToolError(404, { error: "节点不存在" })
+      const serialized = JSON.stringify(node)
+      const end = offset + 4000
+      return {
+        projectId: ctx.projectId,
+        version,
+        node,
+        content: serialized.slice(offset, end),
+        hasMore: end < serialized.length,
+        nextOffset: end < serialized.length ? end : null,
+        edges: graph.edges.filter(e => e.source === node.id || e.target === node.id),
+      }
+    }
+    return { projectId: ctx.projectId, version, nodes: graph.nodes.filter(n => ids.includes(n.id)) }
+  }))
+
+  tool("canvas_get_edges", "读取连线，可按节点过滤上下游", {
+    projectId: optionalProject,
+    nodeId: id.optional(),
+  }, ({ projectId, nodeId }) => withProject(projectId, async ctx => {
+    const { graph, version } = await readCanvas(ctx.projectId)
+    const edges = nodeId ? graph.edges.filter(e => e.source === nodeId || e.target === nodeId) : graph.edges
+    return { projectId: ctx.projectId, version, edges }
+  }))
+
+  tool("canvas_validate", "校验连线端口、模型约束与引用写法", {
+    projectId: optionalProject,
+  }, ({ projectId }) => withProject(projectId, async ctx => {
+    const { graph, version } = await readCanvas(ctx.projectId)
+    return { projectId: ctx.projectId, version, ...validateCanvasGraph(graph) }
+  }))
+
+  tool("canvas_layout", "排列指定节点，可传 skipIds 跳过人工移动节点", {
+    projectId: optionalProject,
+    commandId: id,
+    baseVersion: id.nullable(),
+    nodes: z.array(id).min(1),
+    direction: z.enum(["LR", "TB"]).default("LR"),
+    skipIds: z.array(id).optional(),
+    dryRun: z.boolean().optional(),
+  }, ({ projectId, commandId, baseVersion, nodes, direction, skipIds, dryRun }) =>
+    withProject(projectId, ctx => applyBatch(ctx, {
+      commandId,
+      baseVersion,
+      operations: [{ op: "layout", nodes, direction, ...(skipIds ? { skipIds } : {}) }],
+    }, dryRun)),
+  )
+
+  tool("canvas_apply", "批量创建、修改、移动、连线或布局，支持 dryRun", {
+    projectId: optionalProject,
+    commandId: id,
+    baseVersion: id.nullable(),
+    operations: z.array(record),
+    dryRun: z.boolean().optional(),
+  }, ({ projectId, dryRun, ...batch }) => withProject(projectId, ctx => applyBatch(ctx, batch, dryRun)))
+
+  tool("node_get_tools", "查询节点允许调用的函数", {
+    projectId: optionalProject,
+    id,
+  }, ({ projectId, id: nodeId }) => withProject(projectId, ctx => callNodeServer(ctx, nodeId)))
+
+  tool("node_call", "调用节点函数，写入需 commandId、baseVersion 和 expected", {
+    projectId: optionalProject,
+    id,
+    name: id,
+    args: record.optional(),
+    dryRun: z.boolean().optional(),
+  }, ({ projectId, id: nodeId, name, args, dryRun }) =>
+    withProject(projectId, ctx => callNodeServer(ctx, nodeId, name, args, dryRun)),
+  )
+
+  tool("asset_list", "列出项目素材库资产", {
+    projectId: optionalProject,
+  }, ({ projectId }) => withProject(projectId, async ctx => {
+    assertScope(ctx, "assets:read", "缺少素材权限")
+    return {
+      projectId: ctx.projectId,
+      items: await prisma.asset.findMany({
+        where: { projectId: ctx.projectId, deletedAt: null },
+        select: { id: true, kind: true, url: true, meta: true },
+      }),
+    }
+  }))
+
+  tool("asset_get", "读取单个素材详情", {
+    projectId: optionalProject,
+    id,
+  }, ({ projectId, id: assetId }) => withProject(projectId, async ctx => {
+    assertScope(ctx, "assets:read", "缺少素材权限")
+    const asset = await prisma.asset.findFirst({
+      where: { id: assetId, projectId: ctx.projectId, deletedAt: null },
+      select: { id: true, kind: true, url: true, meta: true, createdAt: true },
+    })
+    if (!asset) throw new McpToolError(404, { error: "素材不存在" })
+    return { item: asset }
+  }))
+
+  tool("asset_attach", "将已有项目素材以节点形式放到画布上", {
+    projectId: optionalProject,
+    commandId: id,
+    baseVersion: id.nullable(),
+    assetId: id,
+    type: z.enum(["image", "video"]),
+    title: z.string().optional(),
+    x: z.number().optional(),
+    y: z.number().optional(),
+    dryRun: z.boolean().optional(),
+  }, ({ projectId, commandId, baseVersion, assetId, type, title, x, y, dryRun }) =>
+    withProject(projectId, ctx => applyBatch(ctx, {
+      commandId,
+      baseVersion,
+      operations: [{
+        op: "create_node",
+        ref: "asset",
+        assetId,
+        type,
+        fields: title ? { title } : {},
+        ...(x !== undefined && y !== undefined ? { position: { x, y } } : {}),
+      }],
+    }, dryRun)),
+  )
+
+  tool("skill_list", "列出当前组织技巧库目录", {
+    projectId: optionalProject,
+  }, ({ projectId }) => withProject(projectId, async ctx => {
+    assertScope(ctx, "skills:read", "缺少技巧权限")
+    return {
+      items: await prisma.promptSkill.findMany({
+        where: { organizationId: ctx.organizationId, deletedAt: null },
+        select: { id: true, name: true, description: true, whenToUse: true },
+      }),
+    }
+  }))
+
+  tool("skill_read", "按技巧 ID 读取全文", {
+    projectId: optionalProject,
+    id,
+  }, ({ projectId, id: skillId }) => withProject(projectId, async ctx => {
+    assertScope(ctx, "skills:read", "缺少技巧权限")
+    return {
+      items: await prisma.promptSkill.findMany({
+        where: { organizationId: ctx.organizationId, deletedAt: null, id: skillId },
+        select: { id: true, name: true, description: true, whenToUse: true, body: true },
+      }),
+    }
+  }))
+
+  tool("model_list", "查询当前可用图片/视频/对话模型及约束", {}, async () => listCanvasModels())
+
+  return server
+}

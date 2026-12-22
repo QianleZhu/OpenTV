@@ -5,12 +5,13 @@ description: 通过 OpenTV CLI 或 MCP 在已有创意画布项目中读取节�
 
 # OpenTV 创意画布
 
-在仓库根目录通过 `npm run opentv -- ...` 或 `node packages/cli/opentv.mjs ...` 调用 CLI；也可通过 `node packages/cli/opentv.mjs mcp --project <projectId>` 启动 stdio MCP 服务。
+在仓库根目录通过 `npm run opentv -- ...` 或 `node packages/cli/opentv.mjs ...` 调用 CLI；也可通过 `node packages/cli/opentv.mjs mcp` 启动 stdio MCP 服务（无需预先绑定 `projectId`）。
 
 ## 认证与项目定位
-- 站点与项目优先级：显式 `--project` > 环境变量 `OPENTV_PROJECT_ID` > 当前目录 `.opentv/project.json`（可用 `opentv use <projectId>` 写入）。
-- 凭证优先级：`OPENTV_TOKEN` > `~/.opentv/credentials.json`（可用 `opentv login` 交互写入，不要把令牌写进命令行参数、仓库文件或输出）。
-- 第一步先用 `whoami` 核对目标项目与权限，再调用 `models list` 获取实时模型参数（不要凭记忆硬编码分辨率或时长）。
+- 推荐在网页「设置 → CLI / MCP 访问令牌」签发**用户级令牌**（匹配账户本人，无需预先绑定单个项目），可通过 `opentv login` 保存或用 `OPENTV_TOKEN` 注入。
+- 无需项目 ID 即可执行 `projects list`、`projects get <id>`、`projects create`、`projects delete <id>` 与 `models list`。
+- 画布级命令的项目优先级：显式 `--project` > 环境变量 `OPENTV_PROJECT_ID` > 当前目录 `.opentv/project.json`（可用 `opentv use <projectId>` 写入）。
+- MCP 工具同样支持在每次调用时传入 `projectId` 参数（不传则使用可选的默认项目）。
 
 ## 标准工作流
 1. `whoami` 核对项目与授权范围（`read` / `edit` / `delete` / `assets:read` / `assets:upload` / `skills:read`）。

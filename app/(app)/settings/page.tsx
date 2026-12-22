@@ -3,14 +3,17 @@
 import { useState } from "react"
 import { AlertTriangle } from "lucide-react"
 import { modelOptions } from "@/lib/ai/model-registry"
+import { UserTokensCard } from "@/components/app/user-tokens-card"
 
 export default function SettingsPage() {
   return (
     <div className="mx-auto max-w-3xl">
       <div className="mb-8">
         <h2 className="font-heading text-3xl font-semibold tracking-tight text-ink">设置</h2>
-        <p className="mt-1 text-sm text-muted-foreground">偏好、通知与账户管理。</p>
+        <p className="mt-1 text-sm text-muted-foreground">偏好、通知、CLI / MCP 令牌与账户管理。</p>
       </div>
+
+      <UserTokensCard />
 
       {/* AI 服务平台密钥统一由管理员在 /admin/ai 配置，下面保留用户个人偏好占位。 */}
       <Section title="偏好">
