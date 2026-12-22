@@ -50,6 +50,7 @@ export type ScriptAsset = {
 /// 分镜:一条镜头(与工作台表格列对应)。最终提示词在阶段3 合成(两段:分镜图 + 视频运动)。
 /// duration 受 Seedance 约束:4–15 秒;段内更细的动作切换写进 videoPrompt 的时间分段。
 export type Shot = {
+  /// 关联的场景资产 ID（指向 kind === "scene" 的 ScriptAsset.id），供角色按场景切换默认造型。
   sceneId?: string
   characters?: { characterId: string; appearanceId: string; versionId?: string }[]
   id: string

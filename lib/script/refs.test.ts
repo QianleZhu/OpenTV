@@ -42,6 +42,12 @@ describe("参考图锚定", () => {
     expect(out).not.toContain("@image1二")
   })
 
+  it("仅引用长名资产时不会误收前缀短名资产占槽位", () => {
+    const assets = [asset("咖啡馆", "https://x/1.jpg"), asset("咖啡馆二楼", "https://x/2.jpg")]
+    const refs = collectAssetRefs("@咖啡馆二楼 窗边，回头看 @咖啡馆二楼", assets)
+    expect(refs.map((r) => [r.asset.name, r.slot])).toEqual([["咖啡馆二楼", 1]])
+  })
+
   it("引用语法按模型解析:Seedance @imageN / Kling <<<image_N>>>", () => {
     expect(refToken(2, "seedance-ref")).toBe("@image2")
     expect(refToken(2, "kling-o3-ref")).toBe("<<<image_2>>>")

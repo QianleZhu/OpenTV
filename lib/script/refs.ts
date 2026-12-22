@@ -20,10 +20,21 @@ export type AssetRef = { asset: ScriptAsset; slot: number } // slot 从 1 起 = 
 /// 合成阶段产出的提示词本来就是「资产用 @规范名 逐字引用」(见 lib/script/prompts.ts),
 /// 所以要求 @ 才是与上游一致的语义。
 export function collectAssetRefs(prompt: string, assets: ScriptAsset[]): AssetRef[] {
-  return assets
+  // 长名优先占位匹配：防止「@咖啡馆二楼」把前缀「@咖啡馆」也误收进参考图，白占槽位。
+  // 等长替换成 \0 以保留原始字符下标，排序仍严格按首次出现位置。
+  let masked = prompt
+  const matches: { asset: ScriptAsset; pos: number }[] = []
+  const candidates = assets
     .filter((a) => a.imageUrl && a.name)
-    .map((a) => ({ asset: a, pos: prompt.indexOf(`@${a.name}`) }))
-    .filter((x) => x.pos >= 0)
+    .sort((a, b) => b.name.length - a.name.length)
+  for (const asset of candidates) {
+    const token = `@${asset.name}`
+    const pos = masked.indexOf(token)
+    if (pos < 0) continue
+    matches.push({ asset, pos })
+    masked = masked.split(token).join("\0".repeat(token.length))
+  }
+  return matches
     .sort((x, y) => x.pos - y.pos)
     .map((x, i) => ({ asset: x.asset, slot: i + 1 }))
 }

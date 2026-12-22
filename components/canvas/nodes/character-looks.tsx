@@ -70,10 +70,27 @@ export function CharacterLooks({ asset, script }: { asset: ScriptAsset; script: 
 // 逐人修改本镜覆盖，不改其他角色绑定或提示词里的语义名。
 export function ShotLooks({ script, shot, assets, prompt }: { script: string; shot: Shot; assets: ScriptAsset[]; prompt: string }) {
   const characters = shot.characters ?? []
-  const scene = shot.sceneId ?? shot.scene
-  const { missing } = resolveLooks(shot, assets, prompt)
+  const sceneAssets = assets.filter(a => a.kind === "scene" && a.name)
+  const { missing, sceneId } = resolveLooks(shot, assets, prompt)
+  const sceneName = sceneId ? sceneAssets.find(a => a.id === sceneId)?.name : undefined
+  const autoMatched = Boolean(!shot.sceneId && sceneId && sceneName)
+  const lookCharacters = assets.filter(a => a.kind === "character" && a.appearances?.length && prompt.includes("@" + a.name))
   return <div className="nodrag space-y-1 text-xs">
-    {assets.filter(a => a.kind === "character" && a.appearances?.length && prompt.includes("@" + a.name)).map(a => {
+    {(sceneAssets.length > 0 || shot.sceneId) && lookCharacters.length > 0 && (
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <span className="text-muted-foreground">场景</span>
+        <select
+          aria-label="分镜所属场景"
+          className="rounded border border-border bg-card px-1.5 py-0.5 text-ink"
+          value={shot.sceneId ?? ""}
+          onChange={e => patchShotPrompt(script, shot.id, { sceneId: e.target.value || undefined })}
+        >
+          <option value="">{autoMatched ? `自动识别 · ${sceneName}` : "未指定场景"}</option>
+          {sceneAssets.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+      </div>
+    )}
+    {lookCharacters.map(a => {
       const current = characters.find(c => c.characterId === a.id)
       const look = a.appearances!.find(l => l.id === current?.appearanceId)
       // 选择跟随时移除本镜覆盖，重新使用场景或角色默认值。
@@ -92,8 +109,10 @@ export function ShotLooks({ script, shot, assets, prompt }: { script: string; sh
           <option value="">跟随选图</option>
           {look.versions.map((v, i) => <option key={v.id} value={v.id}>固定 V{i + 1}</option>)}
         </select>}
-        {scene && look && <button className="text-vermilion" onClick={() => patchAssetData(script, a.id,
-          { sceneAppearances: { ...a.sceneAppearances, [scene]: look.id } })}>设为场景默认</button>}
+        {sceneId && look && <button className="text-vermilion" onClick={() => patchAssetData(script, a.id,
+          { sceneAppearances: { ...a.sceneAppearances, [sceneId]: look.id } })}>
+          {sceneName ? `设为「${sceneName}」默认` : "设为场景默认"}
+        </button>}
       </div>
     })}
     {missing.length > 0 && <p className="text-destructive">请补齐造型图 {missing.join("、")}</p>}

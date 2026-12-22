@@ -11,6 +11,7 @@ import { jsonSchema, Output, streamText, type JSONSchema7 } from "ai"
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph"
 import { getAgentModel } from "@/lib/ai/agent-model"
 import { SHOT_SIZES, type ScriptAsset, type Shot } from "./types"
+import { resolveShotSceneId } from "./looks"
 import { appendSkills, assetImageUser, assetUser, critiqueUser, reviseUser, shotUser } from "./prompts"
 import { getPromptBody } from "@/lib/prompts/store"
 
@@ -242,16 +243,20 @@ export async function generateStoryboard(input: {
     description: a.description,
     imagePrompt: a.imagePrompt,
   }))
-  const shots: Shot[] = (final.shots ?? []).map((s, i) => ({
-    id: String(i + 1),
-    // Seedance 硬约束:钳制到 4–15 秒(提示词已约束,这里兜底)
-    duration: typeof s.duration === "number" ? Math.min(15, Math.max(4, Math.round(s.duration))) : s.duration,
-    scene: s.scene,
-    shotSize: s.shotSize,
-    mood: s.mood,
-    dialogue: s.dialogue,
-    sfx: s.sfx,
-    camera: s.camera,
-  }))
+  const shots: Shot[] = (final.shots ?? []).map((s, i) => {
+    const base: Shot = {
+      id: String(i + 1),
+      // Seedance 硬约束:钳制到 4–15 秒(提示词已约束,这里兜底)
+      duration: typeof s.duration === "number" ? Math.min(15, Math.max(4, Math.round(s.duration))) : s.duration,
+      scene: s.scene,
+      shotSize: s.shotSize,
+      mood: s.mood,
+      dialogue: s.dialogue,
+      sfx: s.sfx,
+      camera: s.camera,
+    }
+    const sceneId = resolveShotSceneId(base, assets)
+    return sceneId ? { ...base, sceneId } : base
+  })
   return { assets, shots }
 }
