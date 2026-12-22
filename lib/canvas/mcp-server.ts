@@ -1,8 +1,11 @@
 import { McpServer, ResourceTemplate, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
+import { resolveActiveOrganization } from "@/lib/active-org"
+import { deleteAsset } from "@/lib/assets/store"
 import { prisma } from "@/lib/db"
-import { getStoryboard } from "@/lib/script/store"
+import { addAsset, deleteAsset as deleteStoryboardAsset, getStoryboard, patchAsset, patchShot } from "@/lib/script/store"
 import { PROJECT_KINDS } from "@/lib/projects"
+import { createPromptSkill, deletePromptSkill, updatePromptSkill } from "@/lib/skills/store"
 import { resolveCanvasProject, type AccessTokenContext, type CanvasTokenContext } from "./access-token"
 import {
   ProjectAccessError,
@@ -10,6 +13,7 @@ import {
   deleteTokenProject,
   getTokenProject,
   listTokenProjects,
+  updateTokenProject,
 } from "./token-projects"
 import { CommandError, commands, compileCommands } from "./commands"
 import type { Graph } from "./delta"
@@ -23,11 +27,12 @@ const NODE_FIELDS: Record<string, string[]> = {
   video: ["title", "prompt", "model", "aspectRatio", "duration", "audio"],
 }
 
-// 远端 MCP 暴露项目管理 + 可服务端直连的画布工具；读取用户本机文件的 asset_import 保留在本地 stdio 版。
+// 远端 MCP 暴露项目管理、画布/节点/连线/分镜/素材/技巧全套增删改查工具；读取用户本机文件的 asset_import 保留在本地 stdio 版。
 export const REMOTE_MCP_TOOLS = [
   "project_list",
   "project_get",
   "project_create",
+  "project_update",
   "project_delete",
   "canvas_describe",
   "canvas_search",
@@ -37,13 +42,28 @@ export const REMOTE_MCP_TOOLS = [
   "canvas_validate",
   "canvas_layout",
   "canvas_apply",
+  "node_create",
+  "node_update",
+  "node_move",
+  "node_delete",
   "node_get_tools",
   "node_call",
+  "edge_connect",
+  "edge_delete",
+  "storyboard_get",
+  "storyboard_update_shot",
+  "storyboard_add_asset",
+  "storyboard_update_asset",
+  "storyboard_delete_asset",
   "asset_list",
   "asset_get",
   "asset_attach",
+  "asset_delete",
   "skill_list",
   "skill_read",
+  "skill_create",
+  "skill_update",
+  "skill_delete",
   "model_list",
 ] as const
 
@@ -263,12 +283,51 @@ export function createCanvasMcpServer(auth: AccessTokenContext) {
     return fn(resolved.ctx)
   }
 
+  type ToolHints = { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean }
+  const READ: ToolHints = { readOnlyHint: true, destructiveHint: false, idempotentHint: true }
+  const CREATE: ToolHints = { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
+  const UPDATE: ToolHints = { readOnlyHint: false, destructiveHint: false, idempotentHint: true }
+  const DELETE: ToolHints = { readOnlyHint: false, destructiveHint: true, idempotentHint: true }
+
+  async function resolveOrgId(projectId?: string, organizationId?: string): Promise<string> {
+    if (projectId) {
+      return (await withProject(projectId, async ctx => ctx.organizationId)) as string
+    }
+    if (organizationId) {
+      const member = await prisma.member.findFirst({
+        where: { userId: auth.userId, organizationId, deletedAt: null, organization: { deletedAt: null } },
+        select: { organizationId: true },
+      })
+      if (!member) throw new McpToolError(403, { error: "无权访问该工作区" })
+      return member.organizationId
+    }
+    const active = await resolveActiveOrganization({ userId: auth.userId }, prisma)
+    if (!active) throw new McpToolError(403, { error: "没有可用的工作区" })
+    return active
+  }
+
+  function assertAuthScope(scope: string, message: string) {
+    if (!auth.scopes.includes(scope)) throw new McpToolError(403, { error: message })
+  }
+
+  // 单条画布增删改查快捷工具：省略 baseVersion 时自动读取最新版本，省略 commandId 时自动生成。
+  async function runSingleOp(
+    ctx: CanvasTokenContext,
+    operation: Record<string, unknown>,
+    opts: { commandId?: string; baseVersion?: string | null; dryRun?: boolean },
+  ) {
+    const baseVersion = opts.baseVersion !== undefined ? opts.baseVersion : (await readCanvas(ctx.projectId)).version
+    const commandId = opts.commandId ?? ("mcp-" + crypto.randomUUID())
+    return applyBatch(ctx, { commandId, baseVersion, operations: [operation] }, opts.dryRun)
+  }
+
   // 统一把业务冲突和权限错误转成 MCP isError 载荷，方便模型重读并重新规划。
   function tool<T extends z.ZodRawShape>(
     name: string,
     description: string,
     inputSchema: T,
     run: (args: z.infer<z.ZodObject<T>>) => Promise<unknown>,
+    annotations?: ToolHints,
   ) {
     const schema = z.object(inputSchema)
     const cb: ToolCallback = async (args: unknown) => {
@@ -286,32 +345,41 @@ export function createCanvasMcpServer(auth: AccessTokenContext) {
     }
     server.registerTool(
       name,
-      Object.keys(inputSchema).length > 0 ? { description, inputSchema } : { description },
+      {
+        description,
+        ...(Object.keys(inputSchema).length > 0 ? { inputSchema } : {}),
+        ...(annotations ? { annotations } : {}),
+      },
       cb as ToolCallback<T>,
     )
   }
 
-  // ── 项目管理（可查看/创建/删除任意所属项目）──
+  // ── 项目管理（增删改查齐全）──
   tool("project_list", "列出当前用户有权访问的项目（可按 kind 过滤）", {
     kind: z.enum(PROJECT_KINDS).optional(),
   }, async ({ kind }) => ({
     userId: auth.userId,
     items: await listTokenProjects(auth, kind),
-  }))
+  }), READ)
 
   tool("project_get", "查看指定项目的详情与画布统计", {
     projectId: id,
-  }, ({ projectId }) => getTokenProject(auth, projectId))
+  }, ({ projectId }) => getTokenProject(auth, projectId), READ)
 
   tool("project_create", "创建新项目（默认画布项目，需 edit 权限）", {
     name: z.string().trim().min(1).max(60).optional(),
     kind: z.enum(PROJECT_KINDS).optional(),
     organizationId: z.string().min(1).optional(),
-  }, input => createTokenProject(auth, input))
+  }, input => createTokenProject(auth, input), CREATE)
+
+  tool("project_update", "修改项目名称（需 edit 权限）", {
+    projectId: id,
+    name: z.string().trim().min(1).max(60),
+  }, ({ projectId, name }) => updateTokenProject(auth, projectId, { name }), UPDATE)
 
   tool("project_delete", "软删除指定项目（需 delete 权限）", {
     projectId: id,
-  }, ({ projectId }) => deleteTokenProject(auth, projectId))
+  }, ({ projectId }) => deleteTokenProject(auth, projectId), DELETE)
 
   // ── 画布读写（用户级令牌通过 projectId 参数指定目标项目）──
   tool("canvas_describe", "读取画布版本、链接和节点摘要", {
@@ -324,7 +392,7 @@ export function createCanvasMcpServer(auth: AccessTokenContext) {
       version,
       nodes: graph.nodes.map(n => ({ id: n.id, type: n.type, title: n.data.title })),
     }
-  }))
+  }), READ)
 
   tool("canvas_search", "按标题或类型分页搜索节点", {
     projectId: optionalProject,
@@ -346,13 +414,13 @@ export function createCanvasMcpServer(auth: AccessTokenContext) {
       nextOffset: offset + 30 < filtered.length ? offset + 30 : null,
       nodes: page.map(n => ({ id: n.id, type: n.type, title: n.data.title, position: n.position })),
     }
-  }))
+  }), READ)
 
   tool("canvas_get_types", "读取节点类型、端口和可编辑字段规则", {}, async () => ({
     ports: NODE_PORTS,
     create: ["text", "image", "video"],
     fields: NODE_FIELDS,
-  }))
+  }), READ)
 
   tool("canvas_get_nodes", "按 ID 读取节点详情，单节点长文本支持 offset 分页", {
     projectId: optionalProject,
@@ -376,7 +444,7 @@ export function createCanvasMcpServer(auth: AccessTokenContext) {
       }
     }
     return { projectId: ctx.projectId, version, nodes: graph.nodes.filter(n => ids.includes(n.id)) }
-  }))
+  }), READ)
 
   tool("canvas_get_edges", "读取连线，可按节点过滤上下游", {
     projectId: optionalProject,
@@ -385,14 +453,14 @@ export function createCanvasMcpServer(auth: AccessTokenContext) {
     const { graph, version } = await readCanvas(ctx.projectId)
     const edges = nodeId ? graph.edges.filter(e => e.source === nodeId || e.target === nodeId) : graph.edges
     return { projectId: ctx.projectId, version, edges }
-  }))
+  }), READ)
 
   tool("canvas_validate", "校验连线端口、模型约束与引用写法", {
     projectId: optionalProject,
   }, ({ projectId }) => withProject(projectId, async ctx => {
     const { graph, version } = await readCanvas(ctx.projectId)
     return { projectId: ctx.projectId, version, ...validateCanvasGraph(graph) }
-  }))
+  }), READ)
 
   tool("canvas_layout", "排列指定节点，可传 skipIds 跳过人工移动节点", {
     projectId: optionalProject,
@@ -408,20 +476,24 @@ export function createCanvasMcpServer(auth: AccessTokenContext) {
       baseVersion,
       operations: [{ op: "layout", nodes, direction, ...(skipIds ? { skipIds } : {}) }],
     }, dryRun)),
-  )
+  UPDATE)
 
-  tool("canvas_apply", "批量创建、修改、移动、连线或布局，支持 dryRun", {
+  tool("canvas_apply", "批量创建、修改、移动、连线、删连线、删除节点或布局，支持 dryRun", {
     projectId: optionalProject,
     commandId: id,
     baseVersion: id.nullable(),
     operations: z.array(record),
     dryRun: z.boolean().optional(),
-  }, ({ projectId, dryRun, ...batch }) => withProject(projectId, ctx => applyBatch(ctx, batch, dryRun)))
+  }, ({ projectId, dryRun, ...batch }) => withProject(projectId, ctx => applyBatch(ctx, batch, dryRun)), {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: false,
+  })
 
   tool("node_get_tools", "查询节点允许调用的函数", {
     projectId: optionalProject,
     id,
-  }, ({ projectId, id: nodeId }) => withProject(projectId, ctx => callNodeServer(ctx, nodeId)))
+  }, ({ projectId, id: nodeId }) => withProject(projectId, ctx => callNodeServer(ctx, nodeId)), READ)
 
   tool("node_call", "调用节点函数，写入需 commandId、baseVersion 和 expected", {
     projectId: optionalProject,
@@ -431,7 +503,179 @@ export function createCanvasMcpServer(auth: AccessTokenContext) {
     dryRun: z.boolean().optional(),
   }, ({ projectId, id: nodeId, name, args, dryRun }) =>
     withProject(projectId, ctx => callNodeServer(ctx, nodeId, name, args, dryRun)),
-  )
+  { readOnlyHint: false, destructiveHint: false, idempotentHint: false })
+
+  // ── 节点与连线快捷增删改查（自动补齐 commandId/baseVersion，仍走同一套校验与回执）──
+  const nodeFieldsSchema = z.object({
+    title: z.string().optional(),
+    prompt: z.string().optional(),
+    content: z.string().optional(),
+    model: id.optional(),
+    duration: z.number().int().optional(),
+    aspectRatio: id.optional(),
+    resolution: id.optional(),
+    audio: z.boolean().optional(),
+  })
+
+  tool("node_create", "在画布上创建独立 text / image / video 节点（需 edit 权限）", {
+    projectId: optionalProject,
+    type: z.enum(["text", "image", "video"]),
+    fields: nodeFieldsSchema.optional(),
+    assetId: id.optional(),
+    x: z.number().optional(),
+    y: z.number().optional(),
+    ref: id.optional(),
+    commandId: id.optional(),
+    baseVersion: id.nullable().optional(),
+    dryRun: z.boolean().optional(),
+  }, ({ projectId, type, fields, assetId, x, y, ref, commandId, baseVersion, dryRun }) =>
+    withProject(projectId, ctx => runSingleOp(ctx, {
+      op: "create_node",
+      ref: ref ?? "node",
+      type,
+      fields: fields ?? {},
+      ...(assetId ? { assetId } : {}),
+      ...(x !== undefined && y !== undefined ? { position: { x, y } } : {}),
+    }, { commandId, baseVersion, dryRun })),
+  CREATE)
+
+  tool("node_update", "修改独立节点的创作字段（需 edit 权限，可选 expected 防覆盖）", {
+    projectId: optionalProject,
+    id,
+    fields: nodeFieldsSchema,
+    expected: record.optional(),
+    commandId: id.optional(),
+    baseVersion: id.nullable().optional(),
+    dryRun: z.boolean().optional(),
+  }, ({ projectId, id: nodeId, fields, expected, commandId, baseVersion, dryRun }) =>
+    withProject(projectId, ctx => runSingleOp(ctx, {
+      op: "update_node",
+      id: nodeId,
+      fields,
+      ...(expected ? { expected } : {}),
+    }, { commandId, baseVersion, dryRun })),
+  UPDATE)
+
+  tool("node_move", "移动独立节点到指定坐标（需 edit 权限）", {
+    projectId: optionalProject,
+    id,
+    x: z.number(),
+    y: z.number(),
+    commandId: id.optional(),
+    baseVersion: id.nullable().optional(),
+    dryRun: z.boolean().optional(),
+  }, ({ projectId, id: nodeId, x, y, commandId, baseVersion, dryRun }) =>
+    withProject(projectId, ctx => runSingleOp(ctx, {
+      op: "move_node",
+      id: nodeId,
+      position: { x, y },
+    }, { commandId, baseVersion, dryRun })),
+  UPDATE)
+
+  tool("node_delete", "删除独立节点及其关联连线（需 delete 权限）", {
+    projectId: optionalProject,
+    id,
+    commandId: id.optional(),
+    baseVersion: id.nullable().optional(),
+    dryRun: z.boolean().optional(),
+  }, ({ projectId, id: nodeId, commandId, baseVersion, dryRun }) =>
+    withProject(projectId, ctx => runSingleOp(ctx, {
+      op: "delete_node",
+      id: nodeId,
+    }, { commandId, baseVersion, dryRun })),
+  DELETE)
+
+  tool("edge_connect", "连接两个节点（需 edit 权限）", {
+    projectId: optionalProject,
+    source: id,
+    target: id,
+    commandId: id.optional(),
+    baseVersion: id.nullable().optional(),
+    dryRun: z.boolean().optional(),
+  }, ({ projectId, source, target, commandId, baseVersion, dryRun }) =>
+    withProject(projectId, ctx => runSingleOp(ctx, {
+      op: "connect",
+      source,
+      target,
+    }, { commandId, baseVersion, dryRun })),
+  CREATE)
+
+  tool("edge_delete", "删除一条连线，按 edge id 或 source + target 定位（需 edit 权限）", {
+    projectId: optionalProject,
+    id: id.optional(),
+    source: id.optional(),
+    target: id.optional(),
+    commandId: id.optional(),
+    baseVersion: id.nullable().optional(),
+    dryRun: z.boolean().optional(),
+  }, ({ projectId, id: edgeId, source, target, commandId, baseVersion, dryRun }) =>
+    withProject(projectId, ctx => runSingleOp(ctx, {
+      op: "disconnect",
+      ...(edgeId ? { id: edgeId } : {}),
+      ...(source ? { source } : {}),
+      ...(target ? { target } : {}),
+    }, { commandId, baseVersion, dryRun })),
+  DELETE)
+
+  // ── 分镜记录增删改查（脚本节点的 story / shots / assets）──
+  tool("storyboard_get", "读取脚本节点的完整分镜记录（story / shots / assets）", {
+    projectId: optionalProject,
+    scriptNodeId: id,
+  }, ({ projectId, scriptNodeId }) => withProject(projectId, async ctx => {
+    const rec = await getStoryboard(ctx.projectId, scriptNodeId)
+    if (!rec) throw new McpToolError(404, { error: "分镜记录不存在" })
+    return rec
+  }), READ)
+
+  tool("storyboard_update_shot", "更新单个分镜字段（如 sceneId / scene / imagePrompt / videoPrompt / duration / characters）", {
+    projectId: optionalProject,
+    scriptNodeId: id,
+    shotId: id,
+    patch: record,
+  }, ({ projectId, scriptNodeId, shotId, patch }) => withProject(projectId, async ctx => {
+    assertScope(ctx, "edit", "缺少编辑权限，无法修改分镜")
+    await patchShot(ctx.projectId, scriptNodeId, shotId, patch)
+    return { ok: true, scriptNodeId, shotId }
+  }), UPDATE)
+
+  tool("storyboard_add_asset", "向分镜脚本新增资产（人物 / 场景 / 道具，需 edit 权限）", {
+    projectId: optionalProject,
+    scriptNodeId: id,
+    asset: z.object({
+      id: id.optional(),
+      kind: z.enum(["character", "scene", "prop"]),
+      name: z.string().trim().min(1),
+      description: z.string().optional(),
+      imagePrompt: z.string().optional(),
+      imageUrl: z.string().optional(),
+    }),
+  }, ({ projectId, scriptNodeId, asset }) => withProject(projectId, async ctx => {
+    assertScope(ctx, "edit", "缺少编辑权限，无法新增分镜资产")
+    const entry = { ...asset, id: asset.id ?? crypto.randomUUID() }
+    await addAsset(ctx.projectId, scriptNodeId, entry)
+    return { ok: true, scriptNodeId, asset: entry }
+  }), CREATE)
+
+  tool("storyboard_update_asset", "更新分镜资产字段（名称/描述/造型 appearances/sceneAppearances 等，需 edit 权限）", {
+    projectId: optionalProject,
+    scriptNodeId: id,
+    assetId: id,
+    patch: record,
+  }, ({ projectId, scriptNodeId, assetId, patch }) => withProject(projectId, async ctx => {
+    assertScope(ctx, "edit", "缺少编辑权限，无法修改分镜资产")
+    const assets = await patchAsset(ctx.projectId, scriptNodeId, assetId, patch)
+    return { ok: true, scriptNodeId, assetId, count: assets.length }
+  }), UPDATE)
+
+  tool("storyboard_delete_asset", "删除分镜资产（需 delete 权限）", {
+    projectId: optionalProject,
+    scriptNodeId: id,
+    assetId: id,
+  }, ({ projectId, scriptNodeId, assetId }) => withProject(projectId, async ctx => {
+    assertScope(ctx, "delete", "缺少删除权限，无法删除分镜资产")
+    await deleteStoryboardAsset(ctx.projectId, scriptNodeId, assetId)
+    return { ok: true, scriptNodeId, assetId }
+  }), DELETE)
 
   tool("asset_list", "列出项目素材库资产", {
     projectId: optionalProject,
@@ -444,7 +688,7 @@ export function createCanvasMcpServer(auth: AccessTokenContext) {
         select: { id: true, kind: true, url: true, meta: true },
       }),
     }
-  }))
+  }), READ)
 
   tool("asset_get", "读取单个素材详情", {
     projectId: optionalProject,
@@ -457,12 +701,12 @@ export function createCanvasMcpServer(auth: AccessTokenContext) {
     })
     if (!asset) throw new McpToolError(404, { error: "素材不存在" })
     return { item: asset }
-  }))
+  }), READ)
 
   tool("asset_attach", "将已有项目素材以节点形式放到画布上", {
     projectId: optionalProject,
-    commandId: id,
-    baseVersion: id.nullable(),
+    commandId: id.optional(),
+    baseVersion: id.nullable().optional(),
     assetId: id,
     type: z.enum(["image", "video"]),
     title: z.string().optional(),
@@ -470,46 +714,108 @@ export function createCanvasMcpServer(auth: AccessTokenContext) {
     y: z.number().optional(),
     dryRun: z.boolean().optional(),
   }, ({ projectId, commandId, baseVersion, assetId, type, title, x, y, dryRun }) =>
-    withProject(projectId, ctx => applyBatch(ctx, {
-      commandId,
-      baseVersion,
-      operations: [{
-        op: "create_node",
-        ref: "asset",
-        assetId,
-        type,
-        fields: title ? { title } : {},
-        ...(x !== undefined && y !== undefined ? { position: { x, y } } : {}),
-      }],
-    }, dryRun)),
-  )
+    withProject(projectId, ctx => runSingleOp(ctx, {
+      op: "create_node",
+      ref: "asset",
+      assetId,
+      type,
+      fields: title ? { title } : {},
+      ...(x !== undefined && y !== undefined ? { position: { x, y } } : {}),
+    }, { commandId, baseVersion, dryRun })),
+  CREATE)
+
+  tool("asset_delete", "软删除项目素材库中的指定素材（需 delete 与 assets:read 权限）", {
+    projectId: optionalProject,
+    id,
+  }, ({ projectId, id: assetId }) => withProject(projectId, async ctx => {
+    assertScope(ctx, "assets:read", "缺少素材权限")
+    assertScope(ctx, "delete", "缺少删除权限，无法删除素材")
+    const removed = await deleteAsset({ projectId: ctx.projectId, id: assetId }, prisma, new Date())
+    if (!removed) throw new McpToolError(404, { error: "素材不存在" })
+    return { ok: true, id: removed.id }
+  }), DELETE)
 
   tool("skill_list", "列出当前组织技巧库目录", {
     projectId: optionalProject,
-  }, ({ projectId }) => withProject(projectId, async ctx => {
-    assertScope(ctx, "skills:read", "缺少技巧权限")
+    organizationId: id.optional(),
+  }, async ({ projectId, organizationId }) => {
+    assertAuthScope("skills:read", "缺少技巧权限")
+    const orgId = await resolveOrgId(projectId, organizationId)
     return {
+      organizationId: orgId,
       items: await prisma.promptSkill.findMany({
-        where: { organizationId: ctx.organizationId, deletedAt: null },
-        select: { id: true, name: true, description: true, whenToUse: true },
+        where: { organizationId: orgId, deletedAt: null },
+        select: { id: true, name: true, description: true, whenToUse: true, category: true },
       }),
     }
-  }))
+  }, READ)
 
   tool("skill_read", "按技巧 ID 读取全文", {
     projectId: optionalProject,
+    organizationId: id.optional(),
     id,
-  }, ({ projectId, id: skillId }) => withProject(projectId, async ctx => {
-    assertScope(ctx, "skills:read", "缺少技巧权限")
+  }, async ({ projectId, organizationId, id: skillId }) => {
+    assertAuthScope("skills:read", "缺少技巧权限")
+    const orgId = await resolveOrgId(projectId, organizationId)
     return {
       items: await prisma.promptSkill.findMany({
-        where: { organizationId: ctx.organizationId, deletedAt: null, id: skillId },
-        select: { id: true, name: true, description: true, whenToUse: true, body: true },
+        where: { organizationId: orgId, deletedAt: null, id: skillId },
+        select: { id: true, name: true, description: true, whenToUse: true, category: true, body: true },
       }),
     }
-  }))
+  }, READ)
 
-  tool("model_list", "查询当前可用图片/视频/对话模型及约束", {}, async () => listCanvasModels())
+  tool("skill_create", "新建组织级提示词技巧（需 edit 与 skills:read 权限）", {
+    projectId: optionalProject,
+    organizationId: id.optional(),
+    name: z.string().trim().min(1).max(80),
+    body: z.string().min(1),
+    description: z.string().optional(),
+    whenToUse: z.string().optional(),
+    category: z.string().optional(),
+  }, async ({ projectId, organizationId, name, body, description, whenToUse, category }) => {
+    assertAuthScope("skills:read", "缺少技巧权限")
+    assertAuthScope("edit", "缺少编辑权限，无法创建技巧")
+    const orgId = await resolveOrgId(projectId, organizationId)
+    const created = await createPromptSkill(
+      { organizationId: orgId, createdById: auth.userId, name, body, description, whenToUse, category },
+      prisma,
+    )
+    return { ok: true, id: created.id, organizationId: orgId }
+  }, CREATE)
+
+  tool("skill_update", "更新组织级提示词技巧（需 edit 与 skills:read 权限）", {
+    projectId: optionalProject,
+    organizationId: id.optional(),
+    id,
+    name: z.string().trim().min(1).max(80).optional(),
+    body: z.string().min(1).optional(),
+    description: z.string().optional(),
+    whenToUse: z.string().optional(),
+    category: z.string().optional(),
+  }, async ({ projectId, organizationId, id: skillId, ...patch }) => {
+    assertAuthScope("skills:read", "缺少技巧权限")
+    assertAuthScope("edit", "缺少编辑权限，无法修改技巧")
+    const orgId = await resolveOrgId(projectId, organizationId)
+    const updated = await updatePromptSkill({ organizationId: orgId, id: skillId, patch }, prisma)
+    if (!updated) throw new McpToolError(404, { error: "技巧不存在" })
+    return { ok: true, id: updated.id }
+  }, UPDATE)
+
+  tool("skill_delete", "软删除组织级提示词技巧（需 delete 与 skills:read 权限）", {
+    projectId: optionalProject,
+    organizationId: id.optional(),
+    id,
+  }, async ({ projectId, organizationId, id: skillId }) => {
+    assertAuthScope("skills:read", "缺少技巧权限")
+    assertAuthScope("delete", "缺少删除权限，无法删除技巧")
+    const orgId = await resolveOrgId(projectId, organizationId)
+    const removed = await deletePromptSkill({ organizationId: orgId, id: skillId }, prisma, new Date())
+    if (!removed) throw new McpToolError(404, { error: "技巧不存在" })
+    return { ok: true, id: removed.id }
+  }, DELETE)
+
+  tool("model_list", "查询当前可用图片/视频/对话模型及约束", {}, async () => listCanvasModels(), READ)
 
   // ── 只读资源（Resources）：适合静态规则与按 URI 挂载的上下文，无副作用 ──
   server.registerResource(

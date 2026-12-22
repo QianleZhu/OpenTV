@@ -21,6 +21,9 @@ export function permitted(run: Pick<CanvasAgentRun, "mode" | "scope" | "refs">, 
     if (op.op === "delete_node") return false
     if (run.scope === "canvas") return true
     if (op.op === "create_node") return false
+    if (op.op === "disconnect") {
+      return Boolean(op.source && op.target && run.refs.includes(op.source) && run.refs.includes(op.target))
+    }
     const ids = op.op === "layout" ? op.nodes : op.op === "connect" ? [op.source, op.target] : [op.id]
     return ids.every(id => run.refs.includes(id))
   })

@@ -136,6 +136,43 @@ export async function createTokenProject(
   }
 }
 
+// 重命名项目（与网页端 PATCH /api/projects/[id] 一致）；要求 edit 权限。
+export async function updateTokenProject(
+  auth: AccessTokenContext,
+  projectId: string,
+  input: { name: string },
+) {
+  if (!auth.scopes.includes("edit")) throw new ProjectAccessError(403, "缺少编辑权限，无法修改项目")
+  const name = input.name.trim()
+  if (!name) throw new ProjectAccessError(400, "项目名称不能为空")
+  const project = await findAccessibleProject(projectId, auth.userId)
+  if (!project) throw new ProjectAccessError(404, "项目不存在或无权访问")
+
+  const updated = await prisma.project.update({
+    where: { id: projectId },
+    data: { name },
+    select: { id: true, name: true, kind: true, organizationId: true, createdAt: true, updatedAt: true },
+  })
+
+  await prisma.auditLog.create({
+    data: {
+      organizationId: project.organizationId,
+      actorId: auth.userId,
+      action: "project.update",
+      targetType: "Project",
+      targetId: projectId,
+      metadata: { name, via: "token", tokenId: auth.tokenId },
+    },
+  })
+
+  return {
+    ...updated,
+    link: updated.kind === "canvas" ? `/canvas/${updated.id}` : `/workflow/${updated.id}`,
+    createdAt: updated.createdAt.toISOString(),
+    updatedAt: updated.updatedAt.toISOString(),
+  }
+}
+
 // 软删除项目（与网页端 DELETE /api/projects/[id] 一致）；要求 delete 权限。
 export async function deleteTokenProject(auth: AccessTokenContext, projectId: string) {
   if (!auth.scopes.includes("delete")) throw new ProjectAccessError(403, "缺少删除权限，无法删除项目")

@@ -170,45 +170,103 @@ it.runIf(process.env.RUN_CANVAS_DB === "1")("Streamable HTTP MCP 鉴权、跨项
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     })).status).toBe(403)
 
-    // 含 delete 权限的用户令牌：列出/创建/编辑/删除任意所属项目
+    // 含全部权限的用户令牌：验证项目/节点/连线/分镜/素材/技巧全套增删改查
     const { id: userTokenId, token: userToken } = await (await issueUser(new Request("http://localhost", {
       method: "POST",
-      body: JSON.stringify({ scopes: ["read", "edit", "delete"] }),
+      body: JSON.stringify({ scopes: ["read", "edit", "delete", "assets:read", "skills:read"] }),
     }))).json()
     const userMcp = new Client({ name: "user-mcp-test", version: "1.0.0" })
     let createdProjectId = ""
+    const callJson = async (name: string, args: Record<string, unknown>) => {
+      const res = await userMcp.callTool({ name, arguments: args })
+      expect(res.isError, `${name}: ${(res.content as { text: string }[])[0].text}`).toBeFalsy()
+      return JSON.parse((res.content as { text: string }[])[0].text)
+    }
     try {
       await userMcp.connect(new StreamableHTTPClientTransport(url, {
         requestInit: { headers: { Authorization: "Bearer " + userToken } },
       }))
-      const created = JSON.parse(((await userMcp.callTool({
-        name: "project_create",
-        arguments: { name: "MCP新建画布" },
-      })).content as { text: string }[])[0].text)
+      const created = await callJson("project_create", { name: "MCP新建画布" })
       createdProjectId = created.id
       expect(created.name).toBe("MCP新建画布")
 
-      const listed = JSON.parse(((await userMcp.callTool({ name: "project_list", arguments: {} })).content as { text: string }[])[0].text)
+      const renamed = await callJson("project_update", { projectId: createdProjectId, name: "MCP重命名画布" })
+      expect(renamed.name).toBe("MCP重命名画布")
+
+      const listed = await callJson("project_list", {})
       expect(listed.items.map((p: { id: string }) => p.id)).toEqual(expect.arrayContaining([projectId, createdProjectId]))
 
-      const info = JSON.parse(((await userMcp.callTool({ name: "project_get", arguments: { projectId: createdProjectId } })).content as { text: string }[])[0].text)
-      expect(info.name).toBe("MCP新建画布")
+      const info = await callJson("project_get", { projectId: createdProjectId })
+      expect(info.name).toBe("MCP重命名画布")
 
-      const editRes = await userMcp.callTool({
-        name: "canvas_apply",
-        arguments: {
+      // 节点与连线增删改查
+      const n1 = await callJson("node_create", { projectId: createdProjectId, type: "image", fields: { title: "首图", prompt: "晨光" } })
+      const n2 = await callJson("node_create", { projectId: createdProjectId, type: "video", fields: { title: "镜头", duration: 5 } })
+      const n1Id = n1.result.nodes[0]
+      const n2Id = n2.result.nodes[0]
+      await callJson("node_update", { projectId: createdProjectId, id: n1Id, fields: { prompt: "暮色" } })
+      await callJson("node_move", { projectId: createdProjectId, id: n1Id, x: 120, y: 240 })
+      const connected = await callJson("edge_connect", { projectId: createdProjectId, source: n1Id, target: n2Id })
+      const edgeId = connected.result.edges[0]
+      expect(edgeId).toBeTruthy()
+      await callJson("edge_delete", { projectId: createdProjectId, id: edgeId })
+      await callJson("node_delete", { projectId: createdProjectId, id: n2Id })
+
+      // 分镜记录增删改查
+      const sbNodeId = "script-1"
+      await prisma.storyboard.create({
+        data: {
           projectId: createdProjectId,
-          commandId: "user-mcp-1",
-          baseVersion: info.canvasVersion,
-          operations: [{ op: "create_node", ref: "t", type: "text", fields: { title: "你好", content: "跨项目编辑成功" } }],
+          nodeId: sbNodeId,
+          story: "测试故事",
+          shots: [{ id: "s1", scene: "咖啡馆", imagePrompt: "初始" }],
+          assets: [],
         },
       })
-      expect(editRes.isError).toBeFalsy()
+      const sb = await callJson("storyboard_get", { projectId: createdProjectId, scriptNodeId: sbNodeId })
+      expect(sb.story).toBe("测试故事")
+      const addedAsset = await callJson("storyboard_add_asset", {
+        projectId: createdProjectId,
+        scriptNodeId: sbNodeId,
+        asset: { kind: "character", name: "林默", description: "主角" },
+      })
+      await callJson("storyboard_update_asset", {
+        projectId: createdProjectId,
+        scriptNodeId: sbNodeId,
+        assetId: addedAsset.asset.id,
+        patch: { description: "主角更新" },
+      })
+      await callJson("storyboard_update_shot", {
+        projectId: createdProjectId,
+        scriptNodeId: sbNodeId,
+        shotId: "s1",
+        patch: { imagePrompt: "更新后的提示词" },
+      })
+      await callJson("storyboard_delete_asset", {
+        projectId: createdProjectId,
+        scriptNodeId: sbNodeId,
+        assetId: addedAsset.asset.id,
+      })
 
-      const deleted = JSON.parse(((await userMcp.callTool({ name: "project_delete", arguments: { projectId: createdProjectId } })).content as { text: string }[])[0].text)
+      // 素材软删除
+      const asset = await prisma.asset.create({
+        data: { projectId: createdProjectId, createdById: actor.id, kind: "image", url: "https://example.org/a.png", storageKey: "test/a.png", source: "canvas" },
+      })
+      const deletedAsset = await callJson("asset_delete", { projectId: createdProjectId, id: asset.id })
+      expect(deletedAsset.ok).toBe(true)
+
+      // 技巧库增删改查（无需传 projectId）
+      const sk = await callJson("skill_create", { name: "测试技巧", body: "内容 v1", description: "描述" })
+      expect(sk.id).toBeTruthy()
+      await callJson("skill_update", { id: sk.id, body: "内容 v2" })
+      const skRead = await callJson("skill_read", { id: sk.id })
+      expect(skRead.items[0].body).toBe("内容 v2")
+      await callJson("skill_delete", { id: sk.id })
+
+      const deleted = await callJson("project_delete", { projectId: createdProjectId })
       expect(deleted.ok).toBe(true)
 
-      const afterDelete = JSON.parse(((await userMcp.callTool({ name: "project_list", arguments: {} })).content as { text: string }[])[0].text)
+      const afterDelete = await callJson("project_list", {})
       expect(afterDelete.items.map((p: { id: string }) => p.id)).not.toContain(createdProjectId)
     } finally {
       await userMcp.close()

@@ -21,6 +21,7 @@ export const commands = z.strictObject({
     z.strictObject({ op: z.literal("move_node"), id, position }),
     z.strictObject({ op: z.literal("delete_node"), id }),
     z.strictObject({ op: z.literal("connect"), source: id, target: id }),
+    z.strictObject({ op: z.literal("disconnect"), id: id.optional(), source: id.optional(), target: id.optional() }),
     z.strictObject({ op: z.literal("layout"), nodes: z.array(id).min(1), direction: z.enum(["LR", "TB"]),
       skipIds: z.array(id).optional() }),
   ])).min(1),
@@ -105,6 +106,19 @@ export function compileCommands(graph: Graph, input: z.infer<typeof commands>,
       }
       const id = crypto.randomUUID()
       edges.set(id, { id, type: "flow", source: source.id, target: target.id })
+    } else if (op.op === "disconnect") {
+      if (op.id) {
+        if (!edges.has(op.id)) throw new CommandError(index, "连线不存在")
+        edges.delete(op.id)
+      } else if (op.source && op.target) {
+        const sourceId = lookup(op.source).id
+        const targetId = lookup(op.target).id
+        const targetEdge = [...edges.values()].find(e => e.source === sourceId && e.target === targetId)
+        if (!targetEdge) throw new CommandError(index, "连线不存在")
+        edges.delete(targetEdge.id)
+      } else {
+        throw new CommandError(index, "删除连线需提供 id 或 source+target")
+      }
     } else if (op.op === "layout") {
       const skip = new Set(op.skipIds ?? [])
       op.nodes.forEach((key, i) => {
