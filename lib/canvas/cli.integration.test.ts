@@ -7,7 +7,7 @@ import { expect, it, vi } from "vitest"
 import { prisma } from "@/lib/db"
 import { GET as subscribe } from "@/app/api/projects/[projectId]/canvas/events/route"
 import { POST } from "@/app/api/v1/projects/[projectId]/canvas/route"
-import { POST as issue, DELETE as revoke } from "@/app/api/projects/[projectId]/canvas/tokens/route"
+import { POST as issue, DELETE as revoke } from "@/app/api/account/tokens/route"
 
 // 只替代网页登录会话，成员、授权、回执和 CLI 进程均使用真实实现。
 const session = vi.hoisted(() => ({ user: { id: "" } }))
@@ -35,9 +35,9 @@ it.runIf(process.env.RUN_CANVAS_DB === "1" && Boolean(process.env.REDIS_URL))("�
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
     const address = server.address()
     if (!address || typeof address === "string") throw new Error("监听失败")
-    const { token } = await (await issue(new Request("http://localhost", {
+    const { id: tokenId, token } = await (await issue(new Request("http://localhost", {
       method: "POST", body: JSON.stringify({ scopes: ["read", "edit"] }),
-    }), ctx)).json()
+    }))).json()
     const headers = { authorization: "Bearer " + token }
     const url = "http://127.0.0.1:" + address.port
     const cli = (...args: string[]) => promisify(execFile)(process.execPath, ["packages/cli/opentv.mjs", ...args], {
@@ -102,8 +102,7 @@ it.runIf(process.env.RUN_CANVAS_DB === "1" && Boolean(process.env.REDIS_URL))("�
     } finally {
       await mcp.close()
     }
-    const grant = await prisma.canvasAccessToken.findFirstOrThrow({ where: { projectId } })
-    await revoke(new Request(url + "?id=" + grant.id, { method: "DELETE" }), ctx)
+    await revoke(new Request(url + "?id=" + tokenId, { method: "DELETE" }))
     await expect(cli("whoami")).rejects.toMatchObject({ code: 3 })
   } finally {
     server.close()

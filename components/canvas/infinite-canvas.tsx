@@ -8,7 +8,6 @@ import { createCanvasStore, type CanvasProject } from "./store/canvas-store"
 import { CanvasViewport } from "./canvas-viewport"
 import { CanvasEditWorkspace } from "./nodes/composition-node"
 import { ComposeSelection } from "./nodes/compose-video"
-import { CanvasTokens } from "./canvas-tokens"
 import { useCanvasSave } from "./store/use-canvas-save"
 export type { CanvasGraph } from "./store/canvas-store"
 import "@xyflow/react/dist/style.css"
@@ -301,7 +300,6 @@ function CanvasInner() {
               <span className="h-4 w-px bg-border" />
               <span className="h-1.5 w-1.5 rounded-full bg-vermilion" aria-hidden />
               <span className="ml-1.5 max-w-[28vw] truncate text-sm font-medium text-ink">{projectName}</span>
-              <CanvasTokens projectId={projectId} />
               <span role="status" className="ml-2 text-xs text-muted-foreground">{label}</span>
               {(failed || status === "unauthorized") && (
                 <button type="button" className="text-xs text-vermilion" onClick={() => void flush(true)}>重试</button>

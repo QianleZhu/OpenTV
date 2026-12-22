@@ -10,13 +10,12 @@ export class ProjectAccessError extends Error {
   }
 }
 
-// 列出当前令牌可访问的项目。用户级令牌返回所属全部有效组织的项目；项目级令牌仅返回绑定项目。
+// 列出当前用户有权访问的全部有效项目。
 export async function listTokenProjects(auth: AccessTokenContext, kind?: ProjectKind) {
   const items = await prisma.project.findMany({
     where: {
       deletedAt: null,
       ...(kind ? { kind } : {}),
-      ...(auth.boundProjectId ? { id: auth.boundProjectId } : {}),
       organization: {
         deletedAt: null,
         members: { some: { userId: auth.userId, deletedAt: null } },
@@ -42,9 +41,6 @@ export async function listTokenProjects(auth: AccessTokenContext, kind?: Project
 
 // 读取单个项目详情；画布项目额外返回当前版本与节点/连线数量。
 export async function getTokenProject(auth: AccessTokenContext, projectId: string) {
-  if (auth.boundProjectId && auth.boundProjectId !== projectId) {
-    throw new ProjectAccessError(403, "当前令牌仅授权访问指定项目")
-  }
   const accessible = await findAccessibleProject(projectId, auth.userId)
   if (!accessible) throw new ProjectAccessError(404, "项目不存在或无权访问")
   const project = await prisma.project.findFirst({
@@ -79,12 +75,11 @@ export async function getTokenProject(auth: AccessTokenContext, projectId: strin
   }
 }
 
-// 为用户级令牌创建项目，默认落到用户的个人/首个组织；项目级令牌禁止创建新项目。
+// 创建项目，默认落到用户的个人/首个组织。
 export async function createTokenProject(
   auth: AccessTokenContext,
   input: { name?: string; kind?: ProjectKind; organizationId?: string },
 ) {
-  if (auth.boundProjectId) throw new ProjectAccessError(403, "项目级令牌无权创建新项目，请使用用户级令牌")
   if (!auth.scopes.includes("edit")) throw new ProjectAccessError(403, "缺少编辑权限，无法创建项目")
 
   const kind: ProjectKind = input.kind ?? "canvas"
@@ -141,9 +136,8 @@ export async function createTokenProject(
   }
 }
 
-// 软删除项目（与网页端 DELETE /api/projects/[id] 一致）；要求用户级令牌 + delete 权限。
+// 软删除项目（与网页端 DELETE /api/projects/[id] 一致）；要求 delete 权限。
 export async function deleteTokenProject(auth: AccessTokenContext, projectId: string) {
-  if (auth.boundProjectId) throw new ProjectAccessError(403, "项目级令牌无权删除项目，请使用用户级令牌")
   if (!auth.scopes.includes("delete")) throw new ProjectAccessError(403, "缺少删除权限，无法删除项目")
   const project = await findAccessibleProject(projectId, auth.userId)
   if (!project) throw new ProjectAccessError(404, "项目不存在或无权访问")

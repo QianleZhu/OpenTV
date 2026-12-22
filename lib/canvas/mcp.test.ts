@@ -8,21 +8,12 @@ describe("createCanvasMcpServer", () => {
     expect(REMOTE_MCP_TOOLS).toContain("project_create")
     expect(REMOTE_MCP_TOOLS).toContain("project_delete")
     expect(REMOTE_MCP_TOOLS).not.toContain("asset_import")
-    const userServer = createCanvasMcpServer({
+    const server = createCanvasMcpServer({
       tokenId: "t-user",
       userId: "u1",
       scopes: ["read", "edit", "delete"],
-      boundProjectId: null,
       defaultProjectId: null,
     })
-    expect(userServer).toBeDefined()
-    const projectServer = createCanvasMcpServer({
-      tokenId: "t-proj",
-      projectId: "p1",
-      organizationId: "o1",
-      userId: "u1",
-      scopes: ["read"],
-    })
-    expect(projectServer).toBeDefined()
+    expect(server).toBeDefined()
   })
 })

@@ -23,7 +23,7 @@ const ACCEPTED: Record<string, { kind: "image" | "video" | "audio"; ext: string 
 }
 const MAX_BYTES = 100 * 1024 * 1024 // 100 MB(短片段够用;更大文件后续走预签名直传)
 
-// 登录会话和项目令牌分别鉴权后，复用素材类型检查、上传和记录创建。
+// 登录会话和访问令牌分别鉴权后，复用素材类型检查、上传和记录创建。
 export async function importAsset(request: Request, projectId: string, userId: string) {
   // 先按 content-length 粗筛,避免把超大 body 读进内存
   const contentLength = Number(request.headers.get("content-length"))

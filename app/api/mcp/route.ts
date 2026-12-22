@@ -2,7 +2,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { verifyAccessToken } from "@/lib/canvas/access-token"
 import { createCanvasMcpServer } from "@/lib/canvas/mcp-server"
 
-// 无状态 Streamable HTTP MCP 入口：支持用户级令牌（无需预先配置 projectId）和旧版单项目令牌。
+// 无状态 Streamable HTTP MCP 入口：使用用户级访问令牌，按需访问用户所属组织的任意项目。
 export async function POST(request: Request) {
   const auth = await verifyAccessToken(request)
   if (!auth.ok) return auth.response

@@ -14,7 +14,7 @@ const createSchema = z.object({
   organizationId: z.string().min(1).optional(),
 })
 
-// 无需预先指定 projectId：用户级令牌列出/创建所属组织的任意项目；项目级令牌仅能看到绑定项目。
+// 无需预先指定 projectId：按用户令牌列出或创建所属组织的任意项目。
 export async function GET(request: Request) {
   const auth = await verifyAccessToken(request)
   if (!auth.ok) return auth.response
@@ -26,7 +26,6 @@ export async function GET(request: Request) {
   return Response.json({
     userId: auth.ctx.userId,
     scopes: auth.ctx.scopes,
-    boundProjectId: auth.ctx.boundProjectId,
     items,
   })
 }

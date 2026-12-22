@@ -37,8 +37,8 @@ function writeStoredToken(baseUrl, token) {
 const TOOL_CATALOG = [
   { name: "project_list", description: "列出当前用户有权访问的项目" },
   { name: "project_get", description: "查看指定项目详情与画布统计" },
-  { name: "project_create", description: "创建新项目（需用户级令牌与 edit 权限）" },
-  { name: "project_delete", description: "软删除指定项目（需用户级令牌与 delete 权限）" },
+  { name: "project_create", description: "创建新项目（需 edit 权限）" },
+  { name: "project_delete", description: "软删除指定项目（需 delete 权限）" },
   { name: "canvas_describe", description: "读取画布版本和节点摘要" },
   { name: "canvas_search", description: "按标题和类型分页查找节点" },
   { name: "canvas_get_types", description: "读取节点类型、端口和字段规则" },
@@ -76,7 +76,7 @@ async function main() {
 
   if (group === "login") {
     const rl = createInterface({ input: process.stdin, output: process.stderr })
-    const input = (await rl.question("请输入用户或项目访问令牌: ")).trim()
+    const input = (await rl.question("请输入访问令牌: ")).trim()
     rl.close()
     if (!input) fail("令牌不能为空", 3)
     writeStoredToken(baseUrl, input)
@@ -126,7 +126,7 @@ async function main() {
   }
   if (group === "whoami" && !projectId) {
     const info = await projectsRequest(auth)
-    return { userId: info.userId, scopes: info.scopes, boundProjectId: info.boundProjectId, projectCount: info.items.length }
+    return { userId: info.userId, scopes: info.scopes, projectCount: info.items.length }
   }
   if (group === "mcp") {
     const serverPath = join(dirname(fileURLToPath(import.meta.url)), "..", "mcp", "server.mjs")

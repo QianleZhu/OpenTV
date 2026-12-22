@@ -397,7 +397,6 @@ model Project {
   agentConfigs AgentConfig[]
   canvas       Canvas?
   canvasReceipts CanvasCommandReceipt[]
-  canvasTokens CanvasAccessToken[]
   canvasEdits CanvasEdit[]
   canvasTasks CanvasTask[]
   workflow     Workflow?
@@ -454,16 +453,13 @@ model CanvasEdit {
   @@map("canvas_edit")
 }
 
-/// 外部 CLI/MCP 访问令牌：projectId 为空表示用户级令牌（可访问用户所属组织的任意项目），非空则仅限单项目。
+/// 用户级 CLI/MCP 访问令牌：匹配用户本人，可按组织成员身份访问所属组织的任意项目。
 model CanvasAccessToken {
   id String @id @default(cuid())
-  projectId String?
-  project Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
   userId String
   scopes String[]
   createdAt DateTime @default(now())
 
-  @@index([projectId, userId])
   @@index([userId])
   @@map("canvas_access_token")
 }

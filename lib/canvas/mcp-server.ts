@@ -234,21 +234,8 @@ function assertScope(ctx: CanvasTokenContext, scope: string, message: string) {
   if (!ctx.scopes.includes(scope)) throw new McpToolError(403, { error: message })
 }
 
-// 兼容单项目上下文与用户级上下文：单项目上下文仍锁定其 boundProjectId。
-function normalizeAuth(input: AccessTokenContext | CanvasTokenContext): AccessTokenContext {
-  if ("defaultProjectId" in input) return input
-  return {
-    tokenId: input.tokenId,
-    userId: input.userId,
-    scopes: input.scopes,
-    boundProjectId: input.boundProjectId === undefined ? input.projectId : input.boundProjectId,
-    defaultProjectId: input.projectId,
-  }
-}
-
-// 为每次远程 MCP HTTP 请求构建绑定的 McpServer（支持用户级跨项目与旧版单项目令牌）。
-export function createCanvasMcpServer(input: AccessTokenContext | CanvasTokenContext) {
-  const auth = normalizeAuth(input)
+// 为每次远程 MCP HTTP 请求构建绑定的 McpServer（基于用户级令牌，跨项目实时鉴权）。
+export function createCanvasMcpServer(auth: AccessTokenContext) {
   const server = new McpServer({ name: "opentv-canvas", version: "1.0.0" })
   const id = z.string().min(1)
   const optionalProject = z.string().min(1).optional()
@@ -291,12 +278,11 @@ export function createCanvasMcpServer(input: AccessTokenContext | CanvasTokenCon
     )
   }
 
-  // ── 项目管理（用户级令牌可查看/创建/删除任意所属项目）──
+  // ── 项目管理（可查看/创建/删除任意所属项目）──
   tool("project_list", "列出当前用户有权访问的项目（可按 kind 过滤）", {
     kind: z.enum(PROJECT_KINDS).optional(),
   }, async ({ kind }) => ({
     userId: auth.userId,
-    boundProjectId: auth.boundProjectId,
     items: await listTokenProjects(auth, kind),
   }))
 
@@ -304,13 +290,13 @@ export function createCanvasMcpServer(input: AccessTokenContext | CanvasTokenCon
     projectId: id,
   }, ({ projectId }) => getTokenProject(auth, projectId))
 
-  tool("project_create", "创建新项目（默认画布项目，需用户级令牌与 edit 权限）", {
+  tool("project_create", "创建新项目（默认画布项目，需 edit 权限）", {
     name: z.string().trim().min(1).max(60).optional(),
     kind: z.enum(PROJECT_KINDS).optional(),
     organizationId: z.string().min(1).optional(),
   }, input => createTokenProject(auth, input))
 
-  tool("project_delete", "软删除指定项目（需用户级令牌与 delete 权限）", {
+  tool("project_delete", "软删除指定项目（需 delete 权限）", {
     projectId: id,
   }, ({ projectId }) => deleteTokenProject(auth, projectId))
 

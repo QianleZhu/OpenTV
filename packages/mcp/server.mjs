@@ -14,7 +14,7 @@ const baseUrl = process.env.OPENTV_BASE_URL || projectCfg.baseUrl
 const credPath = join(homedir(), ".opentv", "credentials.json")
 const storedToken = existsSync(credPath) ? JSON.parse(readFileSync(credPath, "utf8"))?.[baseUrl] : undefined
 
-// 凭证只在进程启动时读取，projectId 改为可选默认项（用户级令牌可在工具调用中按需指定任意项目）。
+// 凭证只在进程启动时读取，projectId 改为可选默认项（可在工具调用中按需指定任意有权访问的项目）。
 const defaultProjectId = values.project || process.env.OPENTV_PROJECT_ID || (projectCfg.baseUrl === baseUrl ? projectCfg.projectId : undefined)
 const auth = { baseUrl, token: process.env.OPENTV_TOKEN || storedToken }
 const clientFor = projectId => {
@@ -49,13 +49,13 @@ tool("project_get", "查看指定项目的详情与画布统计", {
   projectId: id,
 }, ({ projectId }) => projectsRequest(auth, { projectId }))
 
-tool("project_create", "创建新项目（默认画布项目，需用户级令牌与 edit 权限）", {
+tool("project_create", "创建新项目（默认画布项目，需 edit 权限）", {
   name: z.string().trim().min(1).max(60).optional(),
   kind: z.enum(["canvas", "workflow"]).optional(),
   organizationId: id.optional(),
 }, body => projectsRequest(auth, { method: "POST", body }))
 
-tool("project_delete", "软删除指定项目（需用户级令牌与 delete 权限）", {
+tool("project_delete", "软删除指定项目（需 delete 权限）", {
   projectId: id,
 }, ({ projectId }) => projectsRequest(auth, { method: "DELETE", projectId }))
 

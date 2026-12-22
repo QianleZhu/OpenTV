@@ -14,7 +14,7 @@ const scopesSchema = z.object({
 async function manage(request: Request) {
   const session = await auth.api.getSession({ headers: request.headers })
   if (!session) return jsonError("未登录", 401)
-  const where = { userId: session.user.id, projectId: null }
+  const where = { userId: session.user.id }
 
   if (request.method === "GET") {
     const items = await prisma.canvasAccessToken.findMany({

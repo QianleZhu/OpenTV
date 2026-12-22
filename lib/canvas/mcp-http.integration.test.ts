@@ -4,21 +4,19 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { expect, it, vi } from "vitest"
 import { GET, POST } from "@/app/api/mcp/route"
 import { DELETE as revokeUser, POST as issueUser } from "@/app/api/account/tokens/route"
-import { DELETE as revoke, POST as issue } from "@/app/api/projects/[projectId]/canvas/tokens/route"
 import { prisma } from "@/lib/db"
 import { REMOTE_MCP_TOOLS } from "./mcp-server"
 
 const session = vi.hoisted(() => ({ user: { id: "" } }))
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession: async () => session } } }))
 
-it.runIf(process.env.RUN_CANVAS_DB === "1")("Streamable HTTP MCP 鉴权、工具发现、读写、冲突与撤销", async () => {
+it.runIf(process.env.RUN_CANVAS_DB === "1")("Streamable HTTP MCP 鉴权、跨项目增删查、画布读写、冲突与撤销", async () => {
   vi.stubEnv("BETTER_AUTH_SECRET", crypto.randomUUID())
   const actor = await prisma.user.create({ data: { name: "作者", email: crypto.randomUUID() + "@example.org" } })
   session.user.id = actor.id
   const org = await prisma.organization.create({ data: { name: "测试", members: { create: { userId: actor.id } } } })
   const project = await prisma.project.create({ data: { name: "测试", createdById: actor.id, organizationId: org.id } })
   const projectId = project.id
-  const ctx = { params: Promise.resolve({ projectId }) }
 
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = []
@@ -49,11 +47,11 @@ it.runIf(process.env.RUN_CANVAS_DB === "1")("Streamable HTTP MCP 鉴权、工具
     expect((await fetch(url, { method: "POST", body: "{}" })).status).toBe(401)
     expect((await fetch(url, { method: "GET" })).status).toBe(405)
 
-    // 签发仅含 read + edit 的令牌
-    const { token } = await (await issue(new Request("http://localhost", {
+    // 签发仅含 read + edit 的用户级令牌
+    const { id: tokenId, token } = await (await issueUser(new Request("http://localhost", {
       method: "POST",
       body: JSON.stringify({ scopes: ["read", "edit"] }),
-    }), ctx)).json()
+    }))).json()
 
     const mcp = new Client({ name: "remote-mcp-test", version: "1.0.0" })
     try {
@@ -66,18 +64,19 @@ it.runIf(process.env.RUN_CANVAS_DB === "1")("Streamable HTTP MCP 鉴权、工具
       expect(tools.map(t => t.name).sort()).toEqual([...REMOTE_MCP_TOOLS].sort())
       expect(tools.map(t => t.name)).not.toContain("asset_import")
 
-      // 旧版单项目令牌禁止创建新项目
-      const deniedCreate = await mcp.callTool({ name: "project_create", arguments: { name: "越权" } })
-      expect(deniedCreate.isError).toBe(true)
+      // 缺少 delete scope 时禁止删除项目
+      const deniedDelete = await mcp.callTool({ name: "project_delete", arguments: { projectId } })
+      expect(deniedDelete.isError).toBe(true)
 
       // 初始空画布描述
-      const desc0 = JSON.parse(((await mcp.callTool({ name: "canvas_describe", arguments: {} })).content as { text: string }[])[0].text)
+      const desc0 = JSON.parse(((await mcp.callTool({ name: "canvas_describe", arguments: { projectId } })).content as { text: string }[])[0].text)
       expect(desc0).toMatchObject({ projectId, version: null, nodes: [] })
 
       // 创建两个节点并连线（直接走服务端 compileCommands + submitBatch）
       const applied = await mcp.callTool({
         name: "canvas_apply",
         arguments: {
+          projectId,
           commandId: "mcp-cmd-1",
           baseVersion: null,
           operations: [
@@ -96,6 +95,7 @@ it.runIf(process.env.RUN_CANVAS_DB === "1")("Streamable HTTP MCP 鉴权、工具
       const replay = JSON.parse(((await mcp.callTool({
         name: "canvas_apply",
         arguments: {
+          projectId,
           commandId: "mcp-cmd-1",
           baseVersion: null,
           operations: [{ op: "create_node", ref: "img", type: "image", fields: { title: "重复" } }],
@@ -107,6 +107,7 @@ it.runIf(process.env.RUN_CANVAS_DB === "1")("Streamable HTTP MCP 鉴权、工具
       const stale = await mcp.callTool({
         name: "canvas_apply",
         arguments: {
+          projectId,
           commandId: "mcp-cmd-stale",
           baseVersion: null,
           operations: [{ op: "move_node", id: imgId, position: { x: 100, y: 100 } }],
@@ -118,18 +119,18 @@ it.runIf(process.env.RUN_CANVAS_DB === "1")("Streamable HTTP MCP 鉴权、工具
       // 节点函数发现与读取 + 画布校验 + 模型能力
       const nodePrompt = JSON.parse(((await mcp.callTool({
         name: "node_call",
-        arguments: { id: imgId, name: "getPrompt" },
+        arguments: { projectId, id: imgId, name: "getPrompt" },
       })).content as { text: string }[])[0].text)
       expect(nodePrompt.prompt).toBe("晨光照在木桌上")
 
-      const valid = JSON.parse(((await mcp.callTool({ name: "canvas_validate", arguments: {} })).content as { text: string }[])[0].text)
+      const valid = JSON.parse(((await mcp.callTool({ name: "canvas_validate", arguments: { projectId } })).content as { text: string }[])[0].text)
       expect(valid.valid).toBe(true)
 
       const models = JSON.parse(((await mcp.callTool({ name: "model_list", arguments: {} })).content as { text: string }[])[0].text)
       expect(models.image.length).toBeGreaterThan(0)
 
       // 缺少 assets:read scope 时拒绝读取素材
-      const deniedAsset = await mcp.callTool({ name: "asset_list", arguments: {} })
+      const deniedAsset = await mcp.callTool({ name: "asset_list", arguments: { projectId } })
       expect(deniedAsset.isError).toBe(true)
       expect((deniedAsset.content as { text: string }[])[0].text).toContain("缺少素材权限")
     } finally {
@@ -137,15 +138,14 @@ it.runIf(process.env.RUN_CANVAS_DB === "1")("Streamable HTTP MCP 鉴权、工具
     }
 
     // 撤销令牌后立刻返回 403
-    const grant = await prisma.canvasAccessToken.findFirstOrThrow({ where: { projectId } })
-    await revoke(new Request(url.origin + "?id=" + grant.id, { method: "DELETE" }), ctx)
+    await revokeUser(new Request(url.origin + "?id=" + tokenId, { method: "DELETE" }))
     expect((await fetch(url, {
       method: "POST",
       headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     })).status).toBe(403)
 
-    // 用户级令牌无需预先绑定 projectId：可列出/创建/编辑/删除任意所属项目
+    // 含 delete 权限的用户令牌：列出/创建/编辑/删除任意所属项目
     const { id: userTokenId, token: userToken } = await (await issueUser(new Request("http://localhost", {
       method: "POST",
       body: JSON.stringify({ scopes: ["read", "edit", "delete"] }),
