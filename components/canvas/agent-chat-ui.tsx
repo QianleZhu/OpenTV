@@ -47,11 +47,13 @@ export function useStickToBottom<S extends HTMLElement, C extends HTMLElement>()
   const scrollerRef = useRef<S>(null)
   const contentRef = useRef<C>(null)
   const pinnedRef = useRef(true)
+  const [detached, setDetached] = useState(false)
   const boundRef = useRef<{ s: S | null; c: C | null }>({ s: null, c: null })
   const cleanupRef = useRef<(() => void) | null>(null)
 
   const scrollToBottom = useCallback(() => {
     pinnedRef.current = true
+    setDetached(false)
     const el = scrollerRef.current
     if (el) el.scrollTop = el.scrollHeight
   }, [])
@@ -72,18 +74,22 @@ export function useStickToBottom<S extends HTMLElement, C extends HTMLElement>()
       if (pinnedRef.current) scroller.scrollTop = scroller.scrollHeight
     })
     ro.observe(content)
+    ro.observe(scroller)
 
     let lastTop = scroller.scrollTop
+    // 记录阅读方向，长回答进入阅读模式后保持用户的位置。
     const onScroll = () => {
       const top = scroller.scrollTop
       const goingUp = top < lastTop - 1
       lastTop = top
-      if (goingUp) {
+      if (goingUp && scroller.scrollHeight - top - scroller.clientHeight > 1) {
+        setDetached(true)
         pinnedRef.current = false
         return
       }
       const distance = scroller.scrollHeight - top - scroller.clientHeight
       if (distance <= 64 && !pinnedRef.current) {
+        setDetached(false)
         pinnedRef.current = true
         scroller.scrollTop = scroller.scrollHeight
       }
@@ -91,6 +97,8 @@ export function useStickToBottom<S extends HTMLElement, C extends HTMLElement>()
     scroller.addEventListener("scroll", onScroll, { passive: true })
 
     cleanupRef.current = () => {
+      // 严格模式会在同一个 DOM 上重挂副作用，清理时同步释放绑定记录。
+      boundRef.current = { s: null, c: null }
       ro.disconnect()
       scroller.removeEventListener("scroll", onScroll)
     }
@@ -98,7 +106,7 @@ export function useStickToBottom<S extends HTMLElement, C extends HTMLElement>()
 
   useEffect(() => () => cleanupRef.current?.(), [])
 
-  return { scrollerRef, contentRef, scrollToBottom }
+  return { scrollerRef, contentRef, scrollToBottom, detached }
 }
 
 /* ---------------- 模型菜单(向上弹出,含深度思考开关) ---------------- */
@@ -124,20 +132,30 @@ export function ModelMenu({
     function onPointerDown(e: PointerEvent) {
       if (!rootRef.current?.contains(e.target as Node)) setOpen(false)
     }
-    window.addEventListener("pointerdown", onPointerDown)
-    return () => window.removeEventListener("pointerdown", onPointerDown)
+    // 鼠标和键盘共用关闭规则。
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return
+      setOpen(false)
+      rootRef.current?.querySelector("button")?.focus()
+    }
+    document.addEventListener("pointerdown", onPointerDown, true)
+    document.addEventListener("keydown", escape)
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true)
+      document.removeEventListener("keydown", escape)
+    }
   }, [open])
 
   const selected = CHAT_MODELS.find((m) => m.value === value)
   const canThink = chatModelReasoning(value) === "optional"
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="relative" onBlur={e => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         disabled={disabled}
-        aria-haspopup="menu"
+        aria-label="选择模型" aria-haspopup="listbox"
         aria-expanded={open}
         className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-ink disabled:opacity-40"
       >
@@ -147,7 +165,7 @@ export function ModelMenu({
       </button>
 
       {open && (
-        <div className="absolute bottom-full right-0 z-40 mb-1.5 w-60 overflow-hidden rounded-xl border border-border bg-card p-1 shadow-lg">
+        <div className="absolute bottom-full right-0 z-40 mb-1.5 w-60 max-h-[45vh] overflow-auto rounded-xl border border-border bg-card p-1 shadow-lg">
           <ul role="listbox" className="flex flex-col">
             {CHAT_MODELS.map((option) => {
               const active = option.value === value
@@ -430,10 +448,10 @@ function ReasoningWithheld() {
 }
 
 const MARKDOWN_PROSE =
-  "max-w-full text-sm leading-relaxed text-ink [&_a]:text-vermilion [&_a]:underline [&_code]:rounded [&_code]:bg-accent [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[12px] [&_h1]:mb-2 [&_h1]:mt-3 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-3 [&_h2]:text-[15px] [&_h2]:font-semibold [&_h3]:mb-1.5 [&_h3]:mt-2 [&_h3]:font-medium [&_li]:my-0.5 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1.5 [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-border [&_pre]:bg-background [&_pre]:p-3 [&_strong]:font-semibold [&_table]:my-2 [&_table]:w-full [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:bg-accent/60 [&_th]:px-2 [&_th]:py-1 [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5"
+  "max-w-full [overflow-wrap:anywhere] text-sm leading-relaxed text-ink [&_table]:block [&_table]:overflow-x-auto [&_a]:text-vermilion [&_a]:underline [&_code]:rounded [&_code]:bg-accent [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[12px] [&_h1]:mb-2 [&_h1]:mt-3 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-3 [&_h2]:text-[15px] [&_h2]:font-semibold [&_h3]:mb-1.5 [&_h3]:mt-2 [&_h3]:font-medium [&_li]:my-0.5 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1.5 [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-border [&_pre]:bg-background [&_pre]:p-3 [&_strong]:font-semibold [&_table]:my-2 [&_table]:w-full [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:bg-accent/60 [&_th]:px-2 [&_th]:py-1 [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5"
 
 const REMARK = [remarkGfm]
-const STREAM_REVEAL_MS = 600
+const STREAM_REVEAL_MS = 80
 
 const SettledMarkdown = memo(function SettledMarkdown({ content }: { content: string }) {
   return <ReactMarkdown remarkPlugins={REMARK}>{content}</ReactMarkdown>
@@ -443,10 +461,6 @@ function Markdown({ text, streaming = false }: { text: string; streaming?: boole
   const [visibleText, setVisibleText] = useState(text)
   const latestTextRef = useRef(text)
   const visibleTextRef = useRef(text)
-  const markdownRef = useRef<HTMLDivElement>(null)
-  const lastAnimatedTextRef = useRef(text)
-  const seenElementsRef = useRef(new WeakSet<HTMLElement>())
-
   useEffect(() => {
     latestTextRef.current = text
   }, [text])
@@ -462,56 +476,14 @@ function Markdown({ text, streaming = false }: { text: string; streaming?: boole
     return () => clearInterval(timer)
   }, [streaming])
 
+  // 流结束直接显示最后一块，避免定时器在卸载前丢掉尾句。
   const renderedText = streaming && text.startsWith(visibleText) ? visibleText : text
 
-  useEffect(() => {
-    const el = markdownRef.current
-    const previousText = lastAnimatedTextRef.current
-    const nextText = renderedText
-
-    if (!el || !streaming || nextText.length <= previousText.length || !nextText.startsWith(previousText)) {
-      lastAnimatedTextRef.current = nextText
-      if (el) {
-        for (const item of markdownAnimationTargets(el)) {
-          seenElementsRef.current.add(item)
-        }
-      }
-      return
-    }
-
-    const blocks = markdownAnimationTargets(el)
-    const freshBlocks = blocks.filter((item) => !seenElementsRef.current.has(item))
-
-    if (freshBlocks.length > 0) {
-      gsap.killTweensOf(freshBlocks)
-      gsap.fromTo(
-        freshBlocks,
-        { autoAlpha: 0, y: 8 },
-        { autoAlpha: 1, y: 0, duration: 0.34, ease: "power3.out", overwrite: "auto", stagger: 0.035, clearProps: "opacity,visibility,transform" },
-      )
-    } else {
-      const lastBlock = blocks.at(-1)
-      if (lastBlock) {
-        gsap.killTweensOf(lastBlock)
-        gsap.fromTo(lastBlock, { autoAlpha: 0.92 }, { autoAlpha: 1, duration: 0.18, ease: "power1.out", overwrite: "auto", clearProps: "opacity,visibility" })
-      }
-    }
-
-    for (const item of blocks) {
-      seenElementsRef.current.add(item)
-    }
-    lastAnimatedTextRef.current = nextText
-  }, [renderedText, streaming])
-
   return (
-    <div ref={markdownRef} className={MARKDOWN_PROSE}>
+    <div className={MARKDOWN_PROSE}>
       <SettledMarkdown content={renderedText} />
     </div>
   )
-}
-
-function markdownAnimationTargets(root: HTMLElement) {
-  return Array.from(root.querySelectorAll<HTMLElement>("p, li, pre, table, blockquote, h1, h2, h3"))
 }
 
 type ToolPart = {

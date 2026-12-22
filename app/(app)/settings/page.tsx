@@ -1,5 +1,6 @@
 "use client"
 
+import { Select } from "@/components/ui/select"
 import { useState } from "react"
 import { AlertTriangle } from "lucide-react"
 import { modelOptions } from "@/lib/ai/model-registry"
@@ -44,8 +45,8 @@ export default function SettingsPage() {
             <p className="text-sm font-medium text-ink">删除账户</p>
             <p className="text-sm text-muted-foreground">永久删除账户及所有项目、资产,无法恢复。</p>
           </div>
-          <button className="shrink-0 rounded-full border border-destructive/50 px-4 py-2 text-sm text-destructive transition-colors hover:bg-destructive hover:text-paper">
-            删除账户
+          <button disabled className="shrink-0 cursor-not-allowed rounded-full border border-border px-4 py-2 text-sm text-muted-foreground">
+            暂未开放
           </button>
         </div>
       </section>
@@ -79,7 +80,7 @@ function ToggleRow({
         <p className="text-xs text-muted-foreground">{desc}</p>
       </div>
       <button
-        role="switch"
+        role="switch" aria-label={label}
         aria-checked={on}
         onClick={() => setOn((v) => !v)}
         className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${on ? "bg-vermilion" : "bg-muted"}`}
@@ -95,14 +96,12 @@ function ToggleRow({
 }
 
 function SelectRow({ label, options }: { label: string; options: string[] }) {
+  const [value, setValue] = useState(options[0])
   return (
     <div className="flex items-center justify-between border-b border-border py-3.5 last:border-0">
-      <span className="text-sm text-ink">{label}</span>
-      <select className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-ink outline-none transition-colors focus:border-foreground/40">
-        {options.map((o) => (
-          <option key={o}>{o}</option>
-        ))}
-      </select>
+      <span className="mr-3 shrink-0 text-sm text-ink">{label}</span>
+      <Select compact label={label} value={value} onChange={setValue}
+        options={options.map(value => ({ value, label: value }))} />
     </div>
   )
 }

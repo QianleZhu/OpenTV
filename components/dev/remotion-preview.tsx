@@ -195,12 +195,16 @@ export function RemotionPreview() {
               </Field>
 
               <Field label="强调色 accentColor" hint="产品卡描边 / 字幕高亮。">
-                <input
-                  type="color"
-                  value={accentColor}
-                  onChange={(e) => setAccentColor(e.target.value)}
-                  className="h-8 w-16 cursor-pointer rounded border border-border bg-paper"
-                />
+                <div className="flex items-center gap-2">
+                  <span aria-hidden className="size-6 rounded-md border border-border" style={{ backgroundColor: accentColor }} />
+                  <input aria-label="强调色" defaultValue={accentColor} maxLength={7}
+                    className="w-24 rounded-lg border border-border bg-background px-2 py-1 font-mono text-sm text-ink focus:border-ink"
+                    onChange={event => {
+                      const value = event.target.value.trim()
+                      if (/^#[0-9a-f]{6}$/i.test(value)) setAccentColor(value)
+                    }}
+                    onBlur={event => { event.target.value = accentColor }} />
+                </div>
               </Field>
             </div>
           </section>

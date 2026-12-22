@@ -1,3 +1,5 @@
+import { useToast } from "@/components/ui/toast"
+import { askAction } from "@/components/ui/action-dialog"
 import { useMediaTasks } from "./use-media-tasks"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useCanvasApi } from "../canvas-context"
@@ -6,6 +8,7 @@ import { createCanvasSync } from "./canvas-sync"
 
 /// 同步器的生命周期与项目绑定，首次读完本地批次之前不接受画布编辑。
 export function useCanvasSave() {
+  const toast = useToast()
   const store = useCanvasApi()
   const ref = useRef<ReturnType<typeof createCanvasSync> | null>(null)
   const [ready, setReady] = useState(false)
@@ -59,12 +62,12 @@ export function useCanvasSave() {
   // 冲突时用户明确放弃本地编辑后才清除草稿。
   async function discard() {
     const sync = ref.current
-    if (!sync || !window.confirm("放弃未同步的画布编辑并加载服务器版本？")) return
+    if (!sync || !await askAction("放弃未同步的画布编辑并加载服务器版本？")) return
     try {
       await flushStoryboards(store.getState().projectId)
       await sync.stop(true)
     } catch {
-      window.alert("无法清除草稿，请确认分镜已保存并重试")
+      toast("无法清除草稿，请确认分镜已保存并重试", "error")
       return
     }
     store.getState().setSaveStatus("saved")
@@ -90,15 +93,15 @@ export function useCanvasSave() {
     const sync = ref.current
     if (!sync) return false
     const ok = await sync.keepLocal()
-    if (!ok) window.alert("保留本地提交失败（远端仍在更新），请稍后重试或先下载备份")
+    if (!ok) toast("保留本地提交失败（远端仍在更新），请稍后重试或先下载备份", "error")
     return ok
   }
   // 冲突决策：采用服务器最新版本，无需整页刷新。
   async function adoptRemote() {
     const sync = ref.current
-    if (!sync || !window.confirm("采用服务器最新版本并丢弃本地未同步修改？")) return false
+    if (!sync || !await askAction("采用服务器最新版本并丢弃本地未同步修改？")) return false
     const ok = await sync.adoptRemote()
-    if (!ok) window.alert("拉取服务器版本失败，请重试")
+    if (!ok) toast("拉取服务器版本失败，请重试", "error")
     return ok
   }
 

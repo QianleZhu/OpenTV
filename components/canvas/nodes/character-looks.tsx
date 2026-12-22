@@ -1,5 +1,7 @@
 "use client"
 
+import { askAction } from "@/components/ui/action-dialog"
+import { Select } from "@/components/ui/select"
 import { useState } from "react"
 import { uid } from "@/lib/uid"
 import { resolveLooks } from "@/lib/script/looks"
@@ -17,7 +19,7 @@ export function CharacterLooks({ asset, script }: { asset: ScriptAsset; script: 
   // 上传成功后一次写入造型和选中版本，失败时继续使用旧图。
   async function add(file: File, lookId?: string) {
     const existing = looks.find(a => a.id === lookId)
-    const name = existing?.name ?? window.prompt("造型名称，例如白色西装")?.trim()
+    const name = existing?.name ?? await askAction("造型名称，例如白色西装", true)
     if (!name) return
     setBusy(true)
     setError("")
@@ -47,11 +49,9 @@ export function CharacterLooks({ asset, script }: { asset: ScriptAsset; script: 
 
   return <section className="nodrag mb-2 space-y-2 text-xs">
     <div className="flex items-center justify-between">
-      <select aria-label="角色默认造型" className="bg-card" value={asset.defaultAppearanceId ?? ""}
-        onChange={e => patchAssetData(script, asset.id, { defaultAppearanceId: e.target.value })}>
-        <option value="">默认使用定妆图</option>
-        {looks.map(a => <option key={a.id} value={a.id}>默认 · {a.name}</option>)}
-      </select>
+      <Select compact label="角色默认造型" value={asset.defaultAppearanceId ?? ""}
+        onChange={next => patchAssetData(script, asset.id, { defaultAppearanceId: next })}
+              options={[{ value: "", label: "默认使用定妆图" }, ...looks.map(a => ({ value: a.id, label: "默认 · " + a.name }))]} />
       {busy ? "上传中…" : upload()}
     </div>
     {looks.map(a => <div key={a.id} className="flex items-center gap-2">
@@ -79,15 +79,10 @@ export function ShotLooks({ script, shot, assets, prompt }: { script: string; sh
     {(sceneAssets.length > 0 || shot.sceneId) && lookCharacters.length > 0 && (
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <span className="text-muted-foreground">场景</span>
-        <select
-          aria-label="分镜所属场景"
-          className="rounded border border-border bg-card px-1.5 py-0.5 text-ink"
+        <Select compact label="分镜所属场景"
           value={shot.sceneId ?? ""}
-          onChange={e => patchShotPrompt(script, shot.id, { sceneId: e.target.value || undefined })}
-        >
-          <option value="">{autoMatched ? `自动识别 · ${sceneName}` : "未指定场景"}</option>
-          {sceneAssets.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
+          onChange={next => patchShotPrompt(script, shot.id, { sceneId: next || undefined })}
+              options={[{ value: "", label: autoMatched ? `自动识别 · ${sceneName}` : "未指定场景" }, ...sceneAssets.map(s => ({ value: s.id, label: s.name }))]} />
       </div>
     )}
     {lookCharacters.map(a => {
@@ -100,15 +95,11 @@ export function ShotLooks({ script, shot, assets, prompt }: { script: string; sh
       }
       return <div key={a.id} className="mb-2 flex flex-wrap items-center gap-2">
         <span>{a.name}</span>
-        <select aria-label={a.name + "造型"} className="bg-card" value={current?.appearanceId ?? ""} onChange={e => choose(e.target.value)}>
-          <option value="">跟随默认</option>
-          {a.appearances!.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
-        </select>
-        {look && <select aria-label={a.name + "版本"} className="bg-card" value={current?.versionId ?? ""}
-          onChange={e => choose(look.id, e.target.value || undefined)}>
-          <option value="">跟随选图</option>
-          {look.versions.map((v, i) => <option key={v.id} value={v.id}>固定 V{i + 1}</option>)}
-        </select>}
+        <Select compact label={a.name + "造型"} value={current?.appearanceId ?? ""} onChange={next => choose(next)}
+              options={[{ value: "", label: "跟随默认" }, ...a.appearances!.map(l => ({ value: l.id, label: l.name }))]} />
+        {look && <Select compact label={a.name + "版本"} value={current?.versionId ?? ""}
+          onChange={next => choose(look.id, next || undefined)}
+              options={[{ value: "", label: "跟随选图" }, ...look.versions.map((v, i) => ({ value: v.id, label: "固定 V" + (i + 1) }))]} />}
         {sceneId && look && <button className="text-vermilion" onClick={() => patchAssetData(script, a.id,
           { sceneAppearances: { ...a.sceneAppearances, [sceneId]: look.id } })}>
           {sceneName ? `设为「${sceneName}」默认` : "设为场景默认"}

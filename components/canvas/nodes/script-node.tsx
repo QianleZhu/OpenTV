@@ -6,6 +6,7 @@
 //   进节点先 GET 记录;running 轮询;done 显状态线;离开/刷新都不丢、能看进度。
 // 空态给三种输入形式(目前仅「剧本生成分镜脚本」)。
 
+import { askAction } from "@/components/ui/action-dialog"
 import { flushStoryboards, writeStoryboard } from "./storyboard-writes"
 import { memo, useCallback, useEffect, useRef, useState } from "react"
 import { NodeToolbar, Position, useNodeConnections, useNodesData, type Edge, type Node, type NodeProps } from "@xyflow/react"
@@ -184,7 +185,7 @@ function ScriptNodeInner({ id, data, selected }: NodeProps) {
     const script = (inputText || text).trim()
     if (!script) return
     // 已有分镜时再发送 = 重新生成脚本(覆盖现有分镜/资产),先确认
-    if (hasResult && !window.confirm("重新生成会覆盖当前的分镜与资产,继续吗?")) return
+    if (hasResult && !await askAction("重新生成会覆盖当前的分镜与资产,继续吗?")) return
     const instruction = hasInput ? text.trim() : ""
     setErr(null)
     justSubmitted.current = true

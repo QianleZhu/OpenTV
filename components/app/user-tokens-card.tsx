@@ -1,5 +1,6 @@
 "use client"
 
+import { Select } from "@/components/ui/select"
 import { useEffect, useState } from "react"
 import { KeyRound } from "lucide-react"
 
@@ -65,16 +66,10 @@ export function UserTokensCard() {
         绑定当前账户，无需预先指定项目 ID。凭此令牌可在 CLI 或 MCP 中查看你有权访问的任意项目，并按授权范围创建或删除项目、编辑画布。
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        <select
-          aria-label="授权范围"
+        <Select label="授权范围"
           value={level}
-          onChange={e => setLevel(e.target.value)}
-          className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-ink"
-        >
-          <option value="read">只读（查看项目与画布）</option>
-          <option value="edit">读写（可创建项目与编辑画布）</option>
-          <option value="delete">完全控制（含删除项目与节点）</option>
-        </select>
+          onChange={next => setLevel(next)}
+              options={[{ value: "read", label: "只读（查看项目与画布）" }, { value: "edit", label: "读写（可创建项目与编辑画布）" }, { value: "delete", label: "完全控制（含删除项目与节点）" }]} />
         <button
           type="button"
           disabled={busy}

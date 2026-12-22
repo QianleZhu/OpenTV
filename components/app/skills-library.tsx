@@ -3,6 +3,7 @@
 // 技巧库管理(工作区级):在 workspace 增删改技巧。归当前活跃工作区,该工作区下所有画布的 Agent 可启用。
 // 走组织级 API /api/skills;编辑态有「返回列表」。
 
+import { Select } from "@/components/ui/select"
 import { useState } from "react"
 import { ArrowLeft, Loader2, Plus, Trash2, Wand2 } from "lucide-react"
 import { useConfirm } from "@/components/ui/confirm-dialog"
@@ -173,21 +174,10 @@ export function SkillsLibrary({ initialItems }: { initialItems: SkillSummary[] }
             <span className="mb-1.5 block text-[13px] font-medium text-ink">
               分类 <span className="font-normal text-muted-foreground">(决定在脚本生成器哪一步可选)</span>
             </span>
-            <select
-              value={draft.category}
-              onChange={(e) => setDraft({ ...draft, category: e.target.value })}
-              className={inputCls}
-            >
-              {SKILL_CATEGORIES.map((c) => (
-                <option key={c.value} value={c.value}>
-                  {c.label}
-                </option>
-              ))}
-              {/* 历史遗留分类(如 video):保留可选,避免旧数据丢分类 */}
-              {!SKILL_CATEGORIES.some((c) => c.value === draft.category) && (
-                <option value={draft.category}>{draft.category}(旧分类)</option>
-              )}
-            </select>
+            <Select value={draft.category}
+              onChange={next => setDraft({ ...draft, category: next })}
+             label="技巧分类"
+              options={[...SKILL_CATEGORIES, ...(!SKILL_CATEGORIES.some(c => c.value === draft.category) ? [{ value: draft.category, label: draft.category + "(旧分类)" }] : [])]} />
           </label>
           <label className="block">
             <span className="mb-1.5 block text-[13px] font-medium text-ink">提示词正文 (Markdown)</span>

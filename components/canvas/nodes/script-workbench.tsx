@@ -6,6 +6,7 @@
 // 数据来自 data(脚本节点提交后由 AI 生成);编辑经 onChange({shots|assets|stage}) 落库。
 // 三段全部完成后「批量生视频」可点:经 onBatchVideo 关掉工作台、在画布上拉出分镜视频组。
 
+import { Select } from "@/components/ui/select"
 import { Fragment, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { ArrowRight, Check, ChevronLeft, FolderOpen, Image as ImageIcon, Loader2, Plus, Sparkles, Trash2, Upload, X, ZoomIn } from "lucide-react"
@@ -720,18 +721,10 @@ function DialogueEditor({
               {r.kind === "line" ? "台词" : "旁白"}
             </span>
             {r.kind === "line" && (
-              <select
-                value={r.role}
-                onChange={(e) => setRow(i, { role: e.target.value })}
-                className="shrink-0 rounded-md border border-border bg-background px-1.5 py-1 text-xs text-ink outline-none"
-              >
-                {(characters.length ? characters : [r.role || "角色"]).map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-                {r.role && !characters.includes(r.role) && <option value={r.role}>{r.role}</option>}
-              </select>
+              <Select compact value={r.role}
+                onChange={next => setRow(i, { role: next })}
+               label="对白角色"
+              options={Array.from(new Set([...characters, r.role || "角色"])).map(value => ({ value, label: value }))} />
             )}
             <input
               value={r.text}

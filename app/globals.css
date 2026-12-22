@@ -257,3 +257,49 @@
   background: var(--accent);
   color: var(--ink);
 }
+
+/* 保留键盘步进，滑杆和多选框统一使用工作区配色。 */
+input[type="number"] { appearance: textfield }
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button { appearance: none }
+input[type="range"] {
+  appearance: none;
+  height: 1.25rem;
+  cursor: pointer;
+  background: linear-gradient(var(--border), var(--border)) center / 100% 4px no-repeat;
+}
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: .875rem;
+  height: .875rem;
+  border-radius: 50%;
+  background: var(--vermilion);
+}
+input[type="range"]::-moz-range-thumb {
+  border: none;
+  width: .875rem;
+  height: .875rem;
+  border-radius: 50%;
+  background: var(--vermilion);
+}
+input[type="checkbox"] {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  width: 1rem;
+  height: 1rem;
+  border: 1px solid var(--border);
+  border-radius: .25rem;
+  background: var(--background);
+  cursor: pointer;
+}
+input[type="checkbox"]:checked { background: var(--ink) }
+input[type="checkbox"]:checked::after {
+  content: "";
+  width: .35rem;
+  height: .6rem;
+  transform: translateY(-1px) rotate(45deg);
+  border: solid var(--paper);
+  border-width: 0 2px 2px 0;
+}
+input[type="checkbox"]:disabled { cursor: default; opacity: .45 }

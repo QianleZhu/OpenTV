@@ -5,6 +5,7 @@
 // 「切换会话就是切换集数」—— 所以这里没有「会话」这个词,只有集。画布侧当年砍掉过
 // 「一个项目多个会话线程」的模型(导航成本高、没人真去切),这里避开同一个坑:
 // 用户本来就在切集,会话跟着走,导航成本为零。
+import { askAction } from "@/components/ui/action-dialog"
 import { useRouter } from "next/navigation"
 import { useState, useTransition } from "react"
 import { Check, ImageIcon, Loader2, Plus, Trash2, Volume2 } from "lucide-react"
@@ -76,7 +77,7 @@ export function EpisodeList({
       toast("至少要留一集", "error", { description: "整档节目不能一集都没有" })
       return
     }
-    if (!window.confirm(`删除「${title}」?这一集的剧本、插画和配音都会一起没掉,不能撤销。`)) {
+    if (!await askAction(`删除「${title}」?这一集的剧本、插画和配音都会一起没掉,不能撤销。`)) {
       return
     }
     try {

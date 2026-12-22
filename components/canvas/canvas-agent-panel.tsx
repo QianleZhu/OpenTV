@@ -5,6 +5,7 @@
 //   「/」引用技巧库(选中生成 chip,发送时把该技巧全文随本轮交给 Agent)。
 // 后端与旧 chat 页共用同一套 API(/api/projects/[id]/chat··· + agent-config;技巧库为工作区级 /api/skills)。
 
+import { Select } from "@/components/ui/select"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useChat } from "@ai-sdk/react"
 import { useReactFlow } from "@xyflow/react"
@@ -103,6 +104,10 @@ export function CanvasAgentPanel({
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
+  const historyButton = useRef<HTMLButtonElement>(null)
+  const historyMenu = useRef<HTMLDivElement>(null)
+  const skillList = useRef<HTMLDivElement>(null)
+  const composer = useRef<HTMLTextAreaElement>(null)
   const [sessionsOpen, setSessionsOpen] = useState(false)
   const [sessions, setSessions] = useState<{ id: string; title: string; updatedAt: string }[]>([])
   const [loading, setLoading] = useState(true)
@@ -119,7 +124,34 @@ export function CanvasAgentPanel({
     index: 0,
   })
   const fileRef = useRef<HTMLInputElement>(null)
-  const { scrollerRef, contentRef, scrollToBottom } = useStickToBottom<HTMLDivElement, HTMLDivElement>()
+  // 监听捕获阶段，画布阻止冒泡时也能收起浮层。
+  useEffect(() => {
+    if (!sessionsOpen && !skillMenu.open && !configOpen) return
+    function dismiss(event: Event) {
+      const target = event.target as Node
+      if (!historyButton.current?.contains(target) && !historyMenu.current?.contains(target)) setSessionsOpen(false)
+      if (skillMenu.open && !skillList.current?.contains(target) && target !== composer.current) {
+        setSkillMenu(prev => ({ ...prev, open: false }))
+      }
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return
+      if (sessionsOpen) historyButton.current?.focus()
+      setSessionsOpen(false)
+      setConfigOpen(false)
+      setSkillMenu(prev => ({ ...prev, open: false }))
+    }
+    document.addEventListener("pointerdown", dismiss, true)
+    document.addEventListener("focusin", dismiss, true)
+    document.addEventListener("keydown", escape)
+    return () => {
+      document.removeEventListener("pointerdown", dismiss, true)
+      document.removeEventListener("focusin", dismiss, true)
+      document.removeEventListener("keydown", escape)
+    }
+  }, [sessionsOpen, skillMenu.open, configOpen])
+
+  const { scrollerRef, contentRef, scrollToBottom, detached } = useStickToBottom<HTMLDivElement, HTMLDivElement>()
 
   const { data: session } = useSession()
   const userName = session?.user?.name ?? "你"
@@ -356,7 +388,7 @@ export function CanvasAgentPanel({
         })
         if (r.ok) {
           const p = (await r.json()) as { config: AgentConfigData }
-          setAgentConfig(p.config)
+          if (p.config) setAgentConfig(p.config)
         }
       } catch {
         /* 保存失败:本地乐观值仍可用 */
@@ -371,6 +403,7 @@ export function CanvasAgentPanel({
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error())))
       .then((p: { config: AgentConfigData }) => {
         if (!alive) return
+        if (!p.config) return
         setAgentConfig(p.config)
         if (p.config.model) setModel(resolveCanonicalModel("chat", p.config.model))
         setThinking(p.config.thinking)
@@ -422,6 +455,11 @@ export function CanvasAgentPanel({
     }
   }
 
+  // 方向键选到折叠区以外的技巧时，仅滚动候选列表。
+  useEffect(() => {
+    if (skillMenu.open) skillList.current?.querySelectorAll("button")[skillMenu.index]?.scrollIntoView({ block: "nearest" })
+  }, [skillMenu.open, skillMenu.index])
+
   // 输入变化:检测末尾的 /query(行首或空格后的 /,query 无空格)→ 开技巧选择器
   function onInputChange(v: string) {
     setInput(v)
@@ -438,6 +476,7 @@ export function CanvasAgentPanel({
     setReferencedSkills((prev) => (prev.some((r) => r.id === s.id) ? prev : [...prev, { id: s.id, name: s.name }]))
     setInput((prev) => prev.replace(/\/[^\s/]*$/, "")) // 去掉刚输入的 /query
     setSkillMenu({ open: false, query: "", index: 0 })
+    composer.current?.focus()
   }
 
   const filteredSkills = skillMenu.open
@@ -618,14 +657,14 @@ export function CanvasAgentPanel({
           <button
             onClick={() => void openSessions()}
             disabled={busy}
-            aria-label="历史会话"
+            ref={historyButton} aria-expanded={sessionsOpen} aria-label="历史会话"
             title="切换会话"
             className="flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-ink disabled:opacity-40"
           >
             <History className="h-4 w-4" />
           </button>
           {sessionsOpen && (
-            <div className="absolute right-0 top-full z-40 mt-1.5 w-60 overflow-hidden rounded-xl border border-border bg-card p-1 shadow-lg">
+            <div ref={historyMenu} className="absolute right-0 top-full z-40 mt-1.5 w-60 overflow-hidden rounded-xl border border-border bg-card p-1 shadow-lg">
               {sessions.length === 0 ? (
                 <p className="px-2.5 py-2 text-xs text-muted-foreground">暂无历史会话</p>
               ) : (
@@ -712,7 +751,10 @@ export function CanvasAgentPanel({
                 userName={userName}
                 isLastAssistant={i === messages.length - 1 && m.role === "assistant"}
                 busy={busy}
-                onRegenerate={() => void regenerate()}
+                onRegenerate={() => {
+                  scrollToBottom()
+                  void regenerate({ body: { sessionId: activeSessionId, model, thinking, mode, scope, refs: nodeRefs } })
+                }}
                 onFocusNode={focusNode}
               />
             ))
@@ -741,6 +783,10 @@ export function CanvasAgentPanel({
         </div>
       </div>
 
+      {detached && <div className="relative flex justify-center">
+        <button className="absolute bottom-2 rounded-full border border-border bg-card px-3 py-1 text-xs text-ink shadow-md hover:bg-accent"
+          onClick={scrollToBottom}>回到最新消息 ↓</button>
+      </div>}
       {/* composer */}
       <div className="relative shrink-0 border-t border-border p-3">
         {uploadError && <p className="mb-2 px-1 text-xs text-destructive">{uploadError}</p>}
@@ -769,7 +815,7 @@ export function CanvasAgentPanel({
 
         {/* 「/」技巧选择器(向上弹) */}
         {skillMenu.open && (
-          <div className="absolute inset-x-3 bottom-full z-40 mb-2 overflow-hidden rounded-xl border border-border bg-card p-1 shadow-lg">
+          <div ref={skillList} className="absolute inset-x-3 bottom-full z-40 mb-2 max-h-64 overflow-auto rounded-xl border border-border bg-card p-1 shadow-lg">
             {filteredSkills.length === 0 ? (
               <div className="px-3 py-2.5 text-xs text-muted-foreground">
                 {allSkills.length === 0 ? "工作区暂无技巧(去「技巧库」添加)" : "没有匹配的技巧"}
@@ -921,20 +967,17 @@ export function CanvasAgentPanel({
             </div>
           )}
           <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <select aria-label="工作模式" disabled={busy || !!waiting} value={waiting?.mode ?? mode}
-              className="rounded bg-card p-1" onChange={e => setMode(e.target.value)}>
-              <option value="chat">聊天</option><option value="plan">规划</option><option value="agent">执行</option>
-            </select>
-            {(waiting?.mode ?? mode) !== "chat" && <select aria-label="编辑范围" disabled={busy || !!waiting}
-              value={waiting?.scope ?? scope} className="rounded bg-card p-1" onChange={e => setScope(e.target.value)}>
-              <option value="none">仅建议</option><option value="refs">只改本轮引用</option><option value="canvas">整张画布</option>
-            </select>}
+            <Select compact label="工作模式" disabled={busy || !!waiting} value={waiting?.mode ?? mode} onChange={next => setMode(next)}
+              options={[{ value: "chat", label: "聊天" }, { value: "plan", label: "规划" }, { value: "agent", label: "执行" }]} />
+            {(waiting?.mode ?? mode) !== "chat" && <Select compact label="编辑范围" disabled={busy || !!waiting}
+              value={waiting?.scope ?? scope} onChange={next => setScope(next)}
+              options={[{ value: "none", label: "仅建议" }, { value: "refs", label: "只改本轮引用" }, { value: "canvas", label: "整张画布" }]} />}
             {busy && run?.status === "running" && input.trim() && <>
               <button onClick={() => void intervene("steer")}>修改当前要求</button>
               <button onClick={() => void intervene("followUp")}>完成后再做</button>
             </>}
           </div>
-          <textarea
+          <textarea ref={composer}
             value={input}
             onChange={(e) => onInputChange(e.target.value)}
             onKeyDown={(e) => {
@@ -997,7 +1040,13 @@ export function CanvasAgentPanel({
               <ModelMenu value={model} onChange={pickModel} thinking={thinking} onThinkingChange={pickThinking} disabled={busy} />
               {busy ? (
                 <button
-                  onClick={() => { if (run?.status === "running") void control("stop"); else void stop() }}
+                  onClick={async () => {
+                    if (run?.status === "running" && !await control("stop")) {
+                      toast("停止请求未确认，请重试", "error")
+                      return
+                    }
+                    await stop()
+                  }}
                   aria-label="停止"
                   className="flex h-8 w-8 items-center justify-center rounded-full bg-ink text-paper transition-opacity hover:opacity-90"
                 >

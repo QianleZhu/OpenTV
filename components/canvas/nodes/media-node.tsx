@@ -1,5 +1,6 @@
 "use client"
 
+import { askAction } from "@/components/ui/action-dialog"
 import { CharacterLooks, ShotLooks } from "./character-looks"
 import { ComposeVideo } from "./compose-video"
 
@@ -953,8 +954,8 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
             {["queued", "running", "retrying"].includes(task.status) && (
               <button
                 className="text-muted-foreground hover:text-destructive"
-                onClick={() => {
-                  if (task.status !== "queued" && !window.confirm("任务已提交或正在执行，取消仅停止自动应用结果，不保证免除已产生的供应商费用。确认取消？")) return
+                onClick={async () => {
+                  if (task.status !== "queued" && !await askAction("任务已提交或正在执行，取消仅停止自动应用结果，不保证免除已产生的供应商费用。确认取消？")) return
                   void controlMedia(task.id, "cancel").catch(error => toast(error.message, "error"))
                 }}
               >
@@ -964,9 +965,9 @@ const MediaNode = memo(function MediaNode({ id, data, selected, kind }: Pick<Nod
             {["uncertain", "dead_letter"].includes(task.status) && (
               <button
                 className="text-vermilion"
-                onClick={() => {
+                onClick={async () => {
                   const action = task.providerTaskId ? "resume" : "release"
-                  if (action === "release" && !window.confirm("请先核对供应商订单。解除占用不会撤销已受理的订单，再次生成会产生新费用。确认解除？")) return
+                  if (action === "release" && !await askAction("请先核对供应商订单。解除占用不会撤销已受理的订单，再次生成会产生新费用。确认解除？")) return
                   void controlMedia(task.id, action).catch(error => toast(error.message, "error"))
                 }}
               >

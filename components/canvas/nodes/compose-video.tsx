@@ -1,5 +1,7 @@
 "use client"
 
+import { askAction } from "@/components/ui/action-dialog"
+import { Select } from "@/components/ui/select"
 import { useRef, useState } from "react"
 import { useReactFlow } from "@xyflow/react"
 import { uid } from "@/lib/uid"
@@ -48,7 +50,7 @@ export function ComposeVideo({ ids, sources, label, onDone }: { ids: string[]; s
   // 先读元数据并确认缺镜；遇混合画幅时弹出画幅与适配选择，再创建独立工程和画布连线。
   async function compose() {
     const missing = sources.filter(s => !s.url).map(s => s.name)
-    if (missing.length && !window.confirm(`${missing.join("、")} 尚未完成，仅合成已完成镜头？`)) return
+    if (missing.length && !await askAction(`${missing.join("、")} 尚未完成，仅合成已完成镜头？`)) return
     setBusy(true)
     try {
       const { measureSource } = await import("@/components/workflow/edit-assets")
@@ -64,7 +66,7 @@ export function ComposeVideo({ ids, sources, label, onDone }: { ids: string[]; s
           })
           measured.push({ ...source, url: source.url, frames, aspect })
         } catch {
-          if (!window.confirm(`${source.name} 无法读取，跳过此镜头？`)) return
+          if (!await askAction(`${source.name} 无法读取，跳过此镜头？`)) return
         }
       }
       if (!measured.length) throw new Error("没有可用视频")
@@ -97,16 +99,10 @@ export function ComposeVideo({ ids, sources, label, onDone }: { ids: string[]; s
       <div className="mt-4 space-y-3 text-xs">
         <label className="flex items-center justify-between gap-3">
           <span>输出画幅</span>
-          <select
-            aria-label="输出画幅"
+          <Select compact label="输出画幅"
             value={outputAspect}
-            onChange={e => setOutputAspect(e.target.value as EditDoc["aspect"])}
-            className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-ink"
-          >
-            <option value="16:9">16:9 横屏</option>
-            <option value="9:16">9:16 竖屏</option>
-            <option value="1:1">1:1 方形</option>
-          </select>
+            onChange={next => setOutputAspect(next as EditDoc["aspect"])}
+              options={[{ value: "16:9", label: "16:9 横屏" }, { value: "9:16", label: "9:16 竖屏" }, { value: "1:1", label: "1:1 方形" }]} />
         </label>
         <div className="flex items-center justify-between gap-3">
           <span>适配方式</span>

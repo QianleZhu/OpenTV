@@ -3,7 +3,8 @@
 // 轻量下拉(替代原生 select):参数条 / 模型选择共用。
 // RichDropdown:LibTV 式富下拉——图标块 + 名称 + 一句话描述 + 右侧预估时长徽标,支持灰显占位项。
 
-import { useState, type ComponentType } from "react"
+import { Select } from "@/components/ui/select"
+import { useRef, useEffect, useState, type ComponentType } from "react"
 import { ChevronDown } from "lucide-react"
 import { cn } from "@/lib/utils"
 
@@ -12,7 +13,6 @@ export function Dropdown({
   options,
   onChange,
   disabled,
-  size = "sm",
 }: {
   value?: string
   options: { value: string; label: string }[]
@@ -20,47 +20,7 @@ export function Dropdown({
   disabled?: boolean
   size?: "sm" | "xs"
 }) {
-  const [open, setOpen] = useState(false)
-  const cur = options.find((o) => o.value === value)?.label ?? "选择"
-  return (
-    <div className="relative">
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => setOpen((o) => !o)}
-        className={cn(
-          "flex items-center gap-1 rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:text-ink disabled:opacity-40",
-          size === "sm" ? "px-2.5 py-1.5 text-xs" : "px-2 py-1 text-[11px]",
-        )}
-      >
-        {cur}
-        <ChevronDown className="h-3 w-3" />
-      </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-[70]" onClick={() => setOpen(false)} />
-          <div className="absolute left-0 top-full z-[71] mt-1 max-h-56 min-w-[130px] overflow-y-auto rounded-lg border border-border bg-card p-1 shadow-lg">
-            {options.map((o) => (
-              <button
-                key={o.value}
-                type="button"
-                onClick={() => {
-                  onChange(o.value)
-                  setOpen(false)
-                }}
-                className={cn(
-                  "flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent",
-                  o.value === value ? "text-ink" : "text-muted-foreground",
-                )}
-              >
-                {o.label}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-    </div>
-  )
+  return <Select compact value={value} options={options} onChange={onChange} disabled={disabled} />
 }
 
 export type RichOption = {
@@ -89,12 +49,31 @@ export function RichDropdown({
   triggerIcon?: ComponentType<{ className?: string }>
 }) {
   const [open, setOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  // 画布有缩放变换，节点内的固定遮罩不能覆盖整个视口。
+  useEffect(() => {
+    if (!open) return
+    function outside(event: Event) {
+      if (!root.current?.contains(event.target as Node)) setOpen(false)
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false)
+    }
+    document.addEventListener("pointerdown", outside, true)
+    document.addEventListener("focusin", outside, true)
+    document.addEventListener("keydown", escape)
+    return () => {
+      document.removeEventListener("pointerdown", outside, true)
+      document.removeEventListener("focusin", outside, true)
+      document.removeEventListener("keydown", escape)
+    }
+  }, [open])
   const cur = options.find((o) => o.value === value)
   return (
-    <div className="relative">
+    <div ref={root} className="relative">
       <button
         type="button"
-        disabled={disabled}
+        disabled={disabled} aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className="flex items-center gap-1 rounded-lg border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:text-ink disabled:opacity-40"
       >
@@ -104,7 +83,7 @@ export function RichDropdown({
       </button>
       {open && (
         <>
-          <div className="fixed inset-0 z-[70]" onClick={() => setOpen(false)} />
+
           <div className="absolute bottom-full left-0 z-[71] mb-1 max-h-72 w-64 overflow-y-auto rounded-xl border border-border bg-card p-1.5 shadow-xl">
             {header && <p className="px-2.5 pb-1 pt-1.5 text-[11px] text-muted-foreground">{header}</p>}
             {options.map((o) => {
