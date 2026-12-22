@@ -1,4 +1,4 @@
-import { McpServer, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { McpServer, ResourceTemplate, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { prisma } from "@/lib/db"
 import { getStoryboard } from "@/lib/script/store"
@@ -45,6 +45,19 @@ export const REMOTE_MCP_TOOLS = [
   "skill_list",
   "skill_read",
   "model_list",
+] as const
+
+// 只读资源与提示词模板同样是无状态的，可直接挂在现有 POST /api/mcp 上。
+// 资源订阅、SSE 推送与有状态会话（Mcp-Session-Id）需要跨进程会话和长连接基础设施，暂不启用。
+export const REMOTE_MCP_RESOURCES = [
+  "canvas_types",
+  "models",
+  "project_canvas",
+] as const
+
+export const REMOTE_MCP_PROMPTS = [
+  "canvas_review",
+  "canvas_plan_shots",
 ] as const
 
 export class McpToolError extends Error {
@@ -497,6 +510,142 @@ export function createCanvasMcpServer(auth: AccessTokenContext) {
   }))
 
   tool("model_list", "查询当前可用图片/视频/对话模型及约束", {}, async () => listCanvasModels())
+
+  // ── 只读资源（Resources）：适合静态规则与按 URI 挂载的上下文，无副作用 ──
+  server.registerResource(
+    "canvas_types",
+    "opentv://schema/canvas-types",
+    {
+      title: "画布节点类型与端口规则",
+      description: "节点类型、端口连接规则和可编辑字段定义",
+      mimeType: "application/json",
+    },
+    async uri => ({
+      contents: [{
+        uri: uri.href,
+        mimeType: "application/json",
+        text: JSON.stringify({ ports: NODE_PORTS, create: ["text", "image", "video"], fields: NODE_FIELDS }),
+      }],
+    }),
+  )
+
+  server.registerResource(
+    "models",
+    "opentv://catalog/models",
+    {
+      title: "可用模型目录",
+      description: "当前可用图片/视频/对话模型及其参数约束",
+      mimeType: "application/json",
+    },
+    async uri => ({
+      contents: [{
+        uri: uri.href,
+        mimeType: "application/json",
+        text: JSON.stringify(listCanvasModels()),
+      }],
+    }),
+  )
+
+  server.registerResource(
+    "project_canvas",
+    new ResourceTemplate("opentv://projects/{projectId}/canvas", {
+      list: async () => {
+        const projects = await listTokenProjects(auth, "canvas")
+        return {
+          resources: projects.map(p => ({
+            uri: `opentv://projects/${p.id}/canvas`,
+            name: p.name,
+            title: p.name,
+            description: `画布项目 ${p.name} 的当前版本与节点摘要`,
+            mimeType: "application/json",
+          })),
+        }
+      },
+    }),
+    {
+      title: "项目画布摘要",
+      description: "按项目 ID 读取画布当前版本、节点摘要与连线数量（实时校验项目访问权限）",
+      mimeType: "application/json",
+    },
+    async (uri, variables) => {
+      const rawId = Array.isArray(variables.projectId) ? variables.projectId[0] : variables.projectId
+      const resolved = await resolveCanvasProject(auth, rawId)
+      if (!resolved.ok) {
+        const payload = (await resolved.response.json().catch(() => ({ error: "无权访问项目" }))) as Record<string, unknown>
+        throw new Error(String(payload.error ?? "无权访问项目"))
+      }
+      const { graph, version } = await readCanvas(resolved.ctx.projectId)
+      return {
+        contents: [{
+          uri: uri.href,
+          mimeType: "application/json",
+          text: JSON.stringify({
+            projectId: resolved.ctx.projectId,
+            link: "/canvas/" + resolved.ctx.projectId,
+            version,
+            edgeCount: graph.edges.length,
+            nodes: graph.nodes.map(n => ({ id: n.id, type: n.type, title: n.data.title })),
+          }),
+        }],
+      }
+    },
+  )
+
+  // ── 提示词模板（Prompts）：把高频画布操作规范固化为可复用模板 ──
+  // MCP 协议要求 prompt 参数均为字符串，这里统一用 z.string() 避免客户端传参校验冲突。
+  server.registerPrompt(
+    "canvas_review",
+    {
+      title: "审阅画布结构",
+      description: "读取并校验指定画布的节点、连线和模型配置，输出问题清单与修复建议",
+      argsSchema: {
+        projectId: z.string().min(1).describe("目标画布项目 ID"),
+        goal: z.string().optional().describe("本次审阅重点（可选）"),
+      },
+    },
+    ({ projectId, goal }) => ({
+      description: "画布结构审阅指令",
+      messages: [{
+        role: "user",
+        content: {
+          type: "text",
+          text: [
+            `请审阅 OpenTV 画布项目 ${projectId}。`,
+            goal ? `审阅重点：${goal}` : null,
+            "请按顺序执行：1) 调用 canvas_describe 读取版本与节点摘要；2) 调用 canvas_validate 检查端口、模型约束与引用写法；3) 如有问题，调用 canvas_get_nodes / canvas_get_edges 定位具体节点与连线。",
+            "最后输出问题清单、影响说明和可执行的修复建议；未经确认不要直接修改画布。",
+          ].filter(Boolean).join("\n"),
+        },
+      }],
+    }),
+  )
+
+  server.registerPrompt(
+    "canvas_plan_shots",
+    {
+      title: "规划分镜并写入画布",
+      description: "按主题规划分镜节点，先 dryRun 预演再安全提交到画布",
+      argsSchema: {
+        projectId: z.string().min(1).describe("目标画布项目 ID"),
+        topic: z.string().min(1).describe("短片主题或创意"),
+        shotCount: z.string().optional().describe("期望镜头数，例如 3（可选）"),
+      },
+    },
+    ({ projectId, topic, shotCount }) => ({
+      description: "分镜规划与安全写入指令",
+      messages: [{
+        role: "user",
+        content: {
+          type: "text",
+          text: [
+            `请为 OpenTV 画布项目 ${projectId} 规划${shotCount ? ` ${shotCount} 镜` : "多镜"}短片方案，主题：${topic}。`,
+            "操作步骤：1) 读取 canvas_describe 获取最新 version；2) 读取 model_list 与 canvas_get_types 确认可用模型与端口规则；3) 构造带唯一 commandId、baseVersion 和 $ref 引用的 canvas_apply 操作，先传 dryRun: true 预演校验；4) 确认无误后正式提交。",
+            "若遇到 STALE_CONTENT 冲突，请重读最新 version 和目标字段后换新 commandId 重试。",
+          ].join("\n"),
+        },
+      }],
+    }),
+  )
 
   return server
 }

@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest"
 import { GET, POST } from "@/app/api/mcp/route"
 import { DELETE as revokeUser, POST as issueUser } from "@/app/api/account/tokens/route"
 import { prisma } from "@/lib/db"
-import { REMOTE_MCP_TOOLS } from "./mcp-server"
+import { REMOTE_MCP_PROMPTS, REMOTE_MCP_TOOLS } from "./mcp-server"
 
 const session = vi.hoisted(() => ({ user: { id: "" } }))
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession: async () => session } } }))
@@ -63,6 +63,31 @@ it.runIf(process.env.RUN_CANVAS_DB === "1")("Streamable HTTP MCP 鉴权、跨项
       const { tools } = await mcp.listTools()
       expect(tools.map(t => t.name).sort()).toEqual([...REMOTE_MCP_TOOLS].sort())
       expect(tools.map(t => t.name)).not.toContain("asset_import")
+
+      // 验证只读资源（静态 + 动态模板）与提示词模板
+      const { resources } = await mcp.listResources()
+      expect(resources.map(r => r.uri)).toEqual(expect.arrayContaining([
+        "opentv://schema/canvas-types",
+        "opentv://catalog/models",
+        `opentv://projects/${projectId}/canvas`,
+      ]))
+      const schemaRes = await mcp.readResource({ uri: "opentv://schema/canvas-types" })
+      const schemaContent = schemaRes.contents[0]
+      if (!("text" in schemaContent)) throw new Error("预期返回文本资源")
+      expect(JSON.parse(schemaContent.text).create).toEqual(["text", "image", "video"])
+
+      const canvasRes = await mcp.readResource({ uri: `opentv://projects/${projectId}/canvas` })
+      const canvasContent = canvasRes.contents[0]
+      if (!("text" in canvasContent)) throw new Error("预期返回文本资源")
+      expect(JSON.parse(canvasContent.text)).toMatchObject({ projectId, version: null, edgeCount: 0, nodes: [] })
+
+      const { prompts } = await mcp.listPrompts()
+      expect(prompts.map(p => p.name).sort()).toEqual([...REMOTE_MCP_PROMPTS].sort())
+      const reviewPrompt = await mcp.getPrompt({ name: "canvas_review", arguments: { projectId, goal: "检查连线" } })
+      const reviewContent = reviewPrompt.messages[0].content
+      if (reviewContent.type !== "text") throw new Error("预期返回文本提示词")
+      expect(reviewContent.text).toContain(projectId)
+      expect(reviewContent.text).toContain("检查连线")
 
       // 缺少 delete scope 时禁止删除项目
       const deniedDelete = await mcp.callTool({ name: "project_delete", arguments: { projectId } })
